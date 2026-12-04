@@ -363,7 +363,8 @@ In a worktree, `scripts/dev.sh` replaces `docker compose` (`scripts/dev.sh build
 sh`…): it refuses any setting that would reach production or leave the stack's own `DATA_DIR`, and the docker compose
 commands and options that could (`cp`, `run -v`, `exec --privileged`…). The guards and their limits are described in
 [`docs/SECURITY.md`](docs/SECURITY.md). The repository's rules are in [`.agents/rules/`](.agents/rules/),
-indexed in [`AGENTS.md`](AGENTS.md). A rehearsal of a deployment, on a throwaway stack, is described in the header of
+indexed in [`AGENTS.md`](AGENTS.md), the manual of the AI agents that work here, which Claude Code, Codex and
+Antigravity share. A rehearsal of a deployment, on a throwaway stack, is described in the header of
 `scripts/deploy.sh`.
 
 `scripts/check.sh` is the gate, and runs its areas in this order: `lint`, the formatters, linters and type checker of
@@ -454,7 +455,7 @@ nothing else while it is open. Once it is merged, `.github/workflows/release.yml
 (or on the last edit of its notes right after it; later commits belong to the next release) and publishes a GitHub
 release with that section as its notes. If a feature, fix or breaking change was merged in between, the notes miss it:
 the workflow publishes nothing and says so, and `scripts/release.py`, run again on `main`, completes the release with
-it in a new pull request. With Claude Code, the release skill (`.agents/skills/release/`) runs these steps, and merges
+it in a new pull request. With an AI agent, the release skill (`.agents/skills/release/`) runs these steps, and merges
 the release pull request itself when `.agents/rules/releases.md` allows it.
 
 ## Technical documentation

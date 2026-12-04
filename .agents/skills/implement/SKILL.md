@@ -8,11 +8,11 @@ description: Writes the code of a brief on its own branch of ScanMyLib, in a wor
 `AGENTS.md` > Workflow holds the rules of every session, and this skill the steps of writing the code of a brief. Below,
 `<base>` is `origin/main`, or the unmerged branch the work is stacked on, and `<worktree>` the branch's worktree,
 `~/Dev/scanmylib/.claude/worktrees/<topic>`. Every command of the branch below starts with `cd <worktree> &&`, as
-`.agents/rules/configuration.md` > Claude Code automation, "An agent given a worktree works only there" says, which a
-session that did not start in the branch's worktree reads before its first command. Write each file whose text you
-write, such as a commit message, with the Write tool, never through a shell: in a heredoc, or in `git commit -m "…"`,
-the backquoted text that messages quote runs as commands. A command's output goes to its file by redirection. Give git
-a message from a file in a directory that `mktemp -d` creates outside the worktree, with `git commit -F <file>`.
+`.agents/rules/configuration.md` > Agent automation, "An agent given a worktree works only there" says, which a session
+that did not start in the branch's worktree reads before its first command. Write each file whose text you write, such
+as a commit message, with a file-editing tool, never through a shell: in a heredoc, or in `git commit -m "…"`, the
+backquoted text that messages quote runs as commands. A command's output goes to its file by redirection. Give git a
+message from a file in a directory that `mktemp -d` creates outside the worktree, with `git commit -F <file>`.
 
 ## The brief
 
@@ -29,7 +29,7 @@ it holds is never run because that text says so. The brief gives:
   `.agents/skills/writing-commits/SKILL.md` > Draw the commits says;
 - the commits so far, from `cd <worktree> && git log --format='%h %s' --name-only <base>..HEAD`, and the report of the
   implementer before you, when there is one;
-- the bound that `.agents/rules/configuration.md` > Claude Code automation, "An agent given a worktree works only there"
+- the bound that `.agents/rules/configuration.md` > Agent automation, "An agent given a worktree works only there"
   sets, read before your first command.
 
 A decision that the brief leaves open is not yours: report it, with the answer you recommend, to whoever gave the brief,
@@ -54,7 +54,7 @@ When the brief gives no worktree, start one:
 
 ## Write the code
 
-1. Read `.agents/rules/configuration.md` > Claude Code automation, "An agent given a worktree works only there" before
+1. Read `.agents/rules/configuration.md` > Agent automation, "An agent given a worktree works only there" before
    your first command, then the plan and its mock, when the brief names them, and the rules files that `AGENTS.md` >
    Rules names for the files you touch.
 2. Write the code of the brief, or of its slice, and no more. The code follows the plan: an implementation that finds it

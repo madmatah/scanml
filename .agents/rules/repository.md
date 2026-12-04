@@ -23,7 +23,8 @@ pull request, is published.
 - **A change updates every document that describes what it changes, in the same change:** the rules file of a rule,
   `docs/foundations.md` for the design and its reasons, the references of `docs/` (`ARCHITECTURE.md`, `API.md`,
   `OCR_SANDBOX.md`, `SECURITY.md`) for what they describe, the skill of a procedure, `README.md` for setup, usage and
-  scripts, and `AGENTS.md` for how a session works.
+  scripts, `AGENTS.md` for how a session works, and the runtime guide of a client (`.claude/runtime.md`,
+  `.codex/runtime.md`, `.gemini/runtime.md`) for how that client works.
 
 ## No real document names
 

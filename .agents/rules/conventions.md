@@ -1,5 +1,8 @@
 ---
 paths:
+  - ".codex/**"
+  - ".claude/runtime.md"
+  - ".gemini/**"
   - "server/**"
   - "ocr/**"
   - "android/**"

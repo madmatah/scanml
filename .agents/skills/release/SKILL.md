@@ -10,15 +10,16 @@ A release is the maintainer's work on GitHub: a pull request of its own, `chore(
 sets `VERSION` and adds the release's section to `CHANGELOG.md`. Once it is merged, `.github/workflows/release.yml`
 tags `vX.Y.Z` on its release commit (or on the last edit of its notes right after it) and publishes a GitHub release
 with that section as its notes. This skill prepares that pull request, merges it when `.agents/rules/releases.md`,
-"Claude merges the release pull request, and no other" allows it, and checks the publication.
+"The session that runs the `release` skill merges the release pull request, and no other" allows it, and checks the
+publication.
 Deploying is not part of it: each installation deploys the releases it chooses (`scripts/deploy.sh`), when its owner
 asks. Its worktree is removed after the merge, as any other.
 
-If the user gave an increment (`$ARGUMENTS`: `major`, `minor` or `patch`), use it instead of the one the commits give
-(`--bump`).
+If the user gave an increment with the invocation (`major`, `minor` or `patch`), use it instead of the one the commits
+give (`--bump`).
 
 Each block of commands below runs as one command, and each block starts by going where it works: a block in a worktree
-starts with `cd` to it, as `.agents/rules/configuration.md` > Claude Code automation, "An agent given a worktree works
+starts with `cd` to it, as `.agents/rules/configuration.md` > Agent automation, "An agent given a worktree works
 only there" says, and a block in the primary checkout with `cd ~/Dev/scanmylib`.
 
 ## Check that a release can start
@@ -161,7 +162,8 @@ breaking change merged in between is missing from the notes, and the workflow th
 ## Merge the release pull request
 
 Once the user approved the notes, and the last change to them is pushed, check the conditions of
-`.agents/rules/releases.md`, "Claude merges the release pull request, and no other":
+`.agents/rules/releases.md`, "The session that runs the `release` skill merges the release pull request, and no
+other":
 
 ```bash
 cd ~/Dev/scanmylib/.claude/worktrees/release-vX.Y.Z && gh pr view <number> --json headRefOid,files   # its files

@@ -18,11 +18,13 @@ Your task gives:
 - for `goal-reviewer`, the paths of the plan of the work and of its mock.
 
 Read only inside that checkout, the scope file, this contract, and the plan and its mock that your task gives. You have
-no shell: search with Grep and Glob.
+no shell: read and search with read-only file tools. Where the client gives you none, and the coordinator supplies the
+contents of files, the listings and the searches instead, ask it for the evidence you lack, by path, by line range or
+by literal search term.
 
-The rules that apply are the checkout's. You start without the session's Claude instructions: read the rules your
-definition names from the checkout. Where a rules file in the checkout differs from a copy loaded in your context,
-review the code against the checkout's copy, and review the change to the rule itself as part of the diff.
+The rules that apply are the checkout's: read the rules your definition names from the checkout. Where a rules file in
+the checkout differs from a copy loaded in your context, review the code against the checkout's copy, and review the
+change to the rule itself as part of the diff.
 
 ## Scope gate
 

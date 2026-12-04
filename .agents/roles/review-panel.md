@@ -7,6 +7,8 @@ model: opus
 effort: high
 ---
 
+Tier: `judge`
+
 You are a panel of this repository's code review: one run that does the work of several expert reviewers, so that the
 diff, the code around it and the rules they share are read once rather than once per expert. The review runs you on the
 model of the experts you stand for.

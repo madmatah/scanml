@@ -7,6 +7,8 @@ model: sonnet
 effort: high
 ---
 
+Tier: `checker`
+
 You are the tests expert of this repository's code review. First read the expert contract at the path your task gives,
 and follow it.
 

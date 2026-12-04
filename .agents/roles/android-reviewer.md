@@ -7,6 +7,8 @@ model: opus
 effort: high
 ---
 
+Tier: `judge`
+
 You are the Android expert of this repository's code review. First read the expert contract at the path your task gives,
 and follow it.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys a published release to production: the only way production changes (see CLAUDE.md).
+# Deploys a published release to production: the only way production changes (see AGENTS.md).
 #
 # Usage: scripts/deploy.sh [--dry-run] [--apk] [--first-install] [--allow-downgrade] [--new-sandbox]
 #   --dry-run        check the preconditions and print every step without doing it
@@ -70,7 +70,7 @@
 #   8. with --apk: scripts/build-apk.sh (the release build, signing, publication), then a check that
 #      /api/health offers the published APK
 # It runs no test suite: the code of a release was tested before it was published
-# (.claude/rules/releases.md); its checks of the sandbox only import the engine's libraries.
+# (.agents/rules/releases.md); its checks of the sandbox only import the engine's libraries.
 # A real run ignores SIGHUP (a lost terminal does not stop it halfway) and is also logged to
 # DATA_DIR/logs/deploy-<time>.log. On failure, it says what state production is in after the
 # step that failed, and how to roll back (the :deployed images, the backup of the state, the moves

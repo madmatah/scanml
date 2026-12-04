@@ -16,18 +16,18 @@
 #   ocr         the sandbox's unit tests, in its image, without network or models
 #   android     the app's unit and screenshot tests, lint and ktlint (scripts/build-apk.sh, never signed)
 #   integration the integration tests of the scripts (scripts/integration_tests/): the scripts themselves, those the
-#               project writes for its skills (.claude/skills/*/scripts/) included, on the host's python3, against
+#               project writes for its skills (.agents/skills/*/scripts/) included, on the host's python3, against
 #               throwaway repositories and a docker stand-in that builds and starts nothing
 #
 # --fix formats the code and applies the linters' safe fixes instead of checking. ktlint formats android/ in place.
-# The other formatters work on a copy of the tracked files they format in server/, ocr/, scripts/ and .claude/skills/
+# The other formatters work on a copy of the tracked files they format in server/, ocr/, scripts/ and .agents/skills/
 # (git add a new file first), and only their changes to those files come back (scripts/lib/formatting.py): read git diff
 # before running what they changed. Every tool runs even after one that leaves findings, and the script then fails.
 #
 # --last-commit checks only the areas that read what the last commit changes (scripts/lib/commit_areas.py), none for
 # documents and agent guidance, and skips a fixup, which is checked once folded into its commit, and a commit whose tree
 # and parent's tree already passed on a clean working tree (scripts/lib/passed_commit_check.py, whose record lies in the
-# common git directory: delete it after a change outside the repository that the areas depend on). CLAUDE.md >
+# common git directory: delete it after a change outside the repository that the areas depend on). AGENTS.md >
 # Workflow, "Run each check once, at its level" says when each mode runs.
 #
 # Usage: scripts/check.sh [AREA...]
@@ -44,15 +44,15 @@ readonly SHELLCHECK_DIGEST=sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed5
 readonly SHELLCHECK_IMAGE=koalaman/shellcheck:v0.11.0@$SHELLCHECK_DIGEST
 readonly SHFMT_DIGEST=sha256:8c06884a35683d8763fba6c0d9484d11a61a96da65f8d497d6f625825a6043f2
 readonly SHFMT_IMAGE=mvdan/shfmt:v3.14.1@$SHFMT_DIGEST
-readonly FORMATTED_DIRECTORIES=(server ocr scripts .claude/skills)
-# The copy of a template's script, which no formatter or type checker reads (.claude/rules/conventions.md, "A script
+readonly FORMATTED_DIRECTORIES=(server ocr scripts .agents/skills)
+# The copy of a template's script, which no formatter or type checker reads (.agents/rules/conventions.md, "A script
 # copied from a template is kept as it ships").
-readonly TEMPLATE_SCRIPT=.claude/skills/pull-request/scripts/pr_screenshots.py
+readonly TEMPLATE_SCRIPT=.agents/skills/pull-request/scripts/pr_screenshots.py
 # The files the formatters of the copy format, and nothing else: no other file comes back, such as a lock or an image,
 # whose change git diff would not let a reader judge. Biome formats the web UI's GritQL plugins too, and cannot run
 # without them.
-readonly FORMATTED_PATHSPECS=('server/*.py' 'ocr/*.py' 'scripts/*.py' '.claude/skills/*.py' 'ocr/*.sh' 'scripts/*.sh'
-    '.claude/skills/*.sh' ":(exclude)$TEMPLATE_SCRIPT"
+readonly FORMATTED_PATHSPECS=('server/*.py' 'ocr/*.py' 'scripts/*.py' '.agents/skills/*.py' 'ocr/*.sh' 'scripts/*.sh'
+    '.agents/skills/*.sh' ":(exclude)$TEMPLATE_SCRIPT"
     'server/scanmylib/web/*.js' 'server/scanmylib/web/*.ts' 'server/scanmylib/web/*.tsx' 'server/scanmylib/web/*.json'
     'server/scanmylib/web/*.css' 'server/scanmylib/web/*.grit')
 # Without .env (CI only), scripts/build-apk.sh reads its settings from the environment, which
@@ -133,7 +133,7 @@ check_lint() {
         --config-file ../mypy.ini lib release.py e2e_test.py tests integration_tests
     # As the shell scripts: new ones included, deleted ones left out.
     mapfile -d '' -t listed_scripts < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- \
-        '.claude/skills/*/scripts/*.py' ":(exclude)$TEMPLATE_SCRIPT")
+        '.agents/skills/*/scripts/*.py' ":(exclude)$TEMPLATE_SCRIPT")
     wait "$!" || die "cannot list the scripts of the skills: see git's error above"
     skill_scripts=()
     for script in "${listed_scripts[@]}"; do
@@ -305,7 +305,7 @@ fi
 checkout=$(production_checkout) || die "cannot tell production's checkout (see above)"
 if is_production_checkout "$ROOT" "$checkout"; then
     die "$ROOT is production's checkout, which holds production's release: check a worktree \
-(see CLAUDE.md > Production)"
+(see AGENTS.md > Production)"
 fi
 
 if ((checks_last_commit)); then

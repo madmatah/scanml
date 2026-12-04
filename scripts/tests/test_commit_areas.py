@@ -23,11 +23,12 @@ EVERY_AREA = ["lint", "scripts", "web", "server", "api-image", "ocr", "android",
 
 # One path for each rule of commit_areas.PATH_RULES, and the areas a commit that changes it alone is checked on.
 AREAS_OF_EACH_PATH = {
-    ".claude/skills/pull-request/scripts/pr_screenshots.py": [],
-    ".claude/skills/deliver-branch/scripts/tool.py": ["lint", "integration"],
-    ".claude/rules/tests.md": [],
+    ".agents/skills/pull-request/scripts/pr_screenshots.py": [],
+    ".agents/skills/deliver-branch/scripts/tool.py": ["lint", "integration"],
+    ".agents/rules/tests.md": [],
+    ".claude/settings.json": [],
     "docs/foundations.md": [],
-    "CLAUDE.md": [],
+    "AGENTS.md": [],
     "README.md": [],
     "CREDITS.md": [],
     "CHANGELOG.md": [],

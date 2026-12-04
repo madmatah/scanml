@@ -273,7 +273,7 @@ Tools that build and test the project, run in containers and never shipped.
 
 ## Agent guidance
 
-- **mattpocock/skills:** parts of the agent guidance in `.claude/` draw on https://github.com/mattpocock/skills, by Matt
+- **mattpocock/skills:** parts of the agent guidance in `.agents/` draw on https://github.com/mattpocock/skills, by Matt
   Pocock, under the MIT License:
 
   ```

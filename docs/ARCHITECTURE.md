@@ -27,7 +27,7 @@ organize the results on disk as Markdown + illustrations that AI agents can read
 Nothing is installed on the host itself. Host paths are configured in `.env` (a strict `KEY=VALUE` format that every
 script checks, `scripts/lib/stack.py`), which also names the stack (`COMPOSE_PROJECT_NAME`, `IMAGE_PREFIX`: `scanmylib`
 in production, written by `scripts/setup.sh`; a worktree's development stack is `scanmylib-dev`, written by
-`scripts/dev-env.sh`, see `CLAUDE.md`):
+`scripts/dev-env.sh`, see `AGENTS.md`):
 
 - `DATA_DIR` (e.g. `/data/USER/scanmylib`) → `run/` (Unix socket), `ocr-cache/`, `state/` (api DB, token, thumbnails), `app/` (built APK and its metadata `scanmylib.json`, relayed by `/api/health`), `backups/` (state copies made by `scripts/deploy.sh`), `logs/`.
 - `SANDBOX_DIR` (e.g. `DATA_DIR/sandbox`) → the OCR venvs and models, mounted read-only; `SANDBOX_SETUP_DIR` (production only, the same directory) is where `ocr-setup` writes them at the first installation. `scripts/deploy.sh --new-sandbox` installs a new one in `SANDBOX_DIR.new`, then renames the running one `SANDBOX_DIR.replaced-<time>`, kept for a rollback, and the new one `SANDBOX_DIR`.

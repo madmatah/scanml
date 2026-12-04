@@ -209,7 +209,7 @@ def _find_change_problem(root: Path, tree: Path, path: str, copied_file: CopiedF
     if checkout_place:
         return (
             f"{path} holds a character a terminal does not show ({checkout_place}): write it as an escape, or remove "
-            "it (.claude/rules/conventions.md > Characters a reader cannot see)"
+            "it (.agents/rules/conventions.md > Characters a reader cannot see)"
         )
     formatted_place = _find_hiding_character(
         formatted_text, uses_carriage_return_line_ends=uses_carriage_return_line_ends

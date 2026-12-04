@@ -1,5 +1,5 @@
 # Each job runs one area of scripts/check.sh, the whole gate, which runs here, on every pull request and every push to
-# main, rather than on each machine at each rewrite of a branch (CLAUDE.md > Workflow, "Run each check once, at its
+# main, rather than on each machine at each rewrite of a branch (AGENTS.md > Workflow, "Run each check once, at its
 # level"), and the areas run in parallel.
 name: CI
 

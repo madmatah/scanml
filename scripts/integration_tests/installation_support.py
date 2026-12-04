@@ -68,8 +68,8 @@ COPIED = (
     "server/scanmylib/web/package.json",
     "server/scanmylib/web/pnpm-lock.yaml",
     "server/scanmylib/web/pnpm-workspace.yaml",
-    # A skill, so that .claude/skills/ exists to mount, as in the repository.
-    ".claude/skills/deliver-branch/SKILL.md",
+    # A skill, so that .agents/skills/ exists to mount, as in the repository.
+    ".agents/skills/deliver-branch/SKILL.md",
 )
 VERSION = (REPO / "VERSION").read_text().strip()
 VERSION_CODE = sum(int(part) * factor for part, factor in zip(VERSION.split("."), (10000, 100, 1), strict=True))

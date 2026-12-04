@@ -123,7 +123,7 @@ a 1202×1012 one is page xii.
 
 The development stack of a worktree runs the api with this fake sandbox, as the
 compose service `ocr-fake`: `scripts/dev-env.sh`, then `scripts/dev.sh up`
-(`http://localhost:8770`, see `CLAUDE.md`). For quick web UI iterations, two
+(`http://localhost:8770`, see `AGENTS.md`). For quick web UI iterations, two
 standalone containers can share a socket directory instead; use your own names,
 port and directories, never production's (`scanmylib-api:latest`, port 8765,
 production's `DATA_DIR`).

@@ -144,7 +144,7 @@ the Dockerfiles before running it.
 
 ### What is checked
 
-Branches are tried on a development stack (`CLAUDE.md`), next to production.
+Branches are tried on a development stack (`AGENTS.md`), next to production.
 Its `.env`, like production's, keeps to a strict format that every script
 checks, so that docker compose and the scripts read the same values (no
 quotes, `$`, comments after a value, `export`...), and the scripts run docker

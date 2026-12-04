@@ -1,8 +1,8 @@
 # ScanMyLib — Foundations
 
 This document explains the design of ScanMyLib and the reasons behind it: the stack, the architecture, the repository
-layout and the testing approach. The rules that follow from it live in `.claude/rules/`, indexed in `CLAUDE.md`, and the
-procedures in `.claude/skills/`. The references of `docs/` describe the parts in detail: `ARCHITECTURE.md` the
+layout and the testing approach. The rules that follow from it live in `.agents/rules/`, indexed in `AGENTS.md`, and the
+procedures in `.agents/skills/`. The references of `docs/` describe the parts in detail: `ARCHITECTURE.md` the
 components, the data flow and the library's layout, `API.md` the HTTP API, `OCR_SANDBOX.md` the sandbox protocol, and
 `SECURITY.md` the threat model and the guarantees.
 
@@ -103,19 +103,19 @@ Notes:
   from their authors' images, by digest.
   ktlint runs through Gradle in the app's build container, with its network and its writable `android/`, and Gradle's
   verification metadata checks it as it checks the app's dependencies. `scripts/check.sh --fix` runs the other
-  formatters on a copy of the tracked files they format in `server/`, `ocr/`, `scripts/` and `.claude/skills/` (never a
+  formatters on a copy of the tracked files they format in `server/`, `ocr/`, `scripts/` and `.agents/skills/` (never a
   lock or the script copied from a template), and brings back only their changes to those files, so that nothing they
   create reaches the checkout, where the host would run it, and no change reaches a file whose diff a reader could not
   judge. Biome's `noDescendingSpecificity` is off: the stylesheet orders its rules by component, and reordering them to
   satisfy it would change which rule wins.
-- **`CLAUDE.md` and `.claude/` are the agent guidance** ([Agent guidance](#agent-guidance)).
+- **`AGENTS.md` and `.agents/` are the agent guidance** ([Agent guidance](#agent-guidance)).
 
 ## Architecture
 
 ### Principles
 
 The project follows Clean Architecture: the rules live in a pure domain at the center, and each technology stays at the
-edge, behind an interface that an inner layer owns. `.claude/rules/architecture.md` states the rules. The api and the
+edge, behind an interface that an inner layer owns. `.agents/rules/architecture.md` states the rules. The api and the
 web UI follow them; the code of the other units keeps its layout until it is restructured: the app's restructuring is
 planned, and none is planned yet for the OCR sandbox.
 
@@ -145,7 +145,7 @@ capabilities, a non-root user, and no host file but its models (read-only), its 
 it through a Unix socket, with the protocol of `docs/OCR_SANDBOX.md`. Its packages and models are downloaded once, by
 the `ocr-setup` container, pinned by version or commit, so that no Paddle code ever runs with network access; a
 deployment installs a new sandbox next to the running one, and switches to it at its restart. Whatever
-it returns is checked, re-encoded and sanitized before it reaches the library or a browser. `.claude/rules/sandbox.md`
+it returns is checked, re-encoded and sanitized before it reaches the library or a browser. `.agents/rules/sandbox.md`
 states the rules, and `docs/SECURITY.md` the threat model, the guarantees and the residual risks.
 
 ### Design choices
@@ -159,7 +159,7 @@ states the rules, and `docs/SECURITY.md` the threat model, the guarantees and th
 | Page order | a page is placed by its manual position, else its effective page number (roman front matter before arabic pages), else next to its neighbors in the same capture session, else at the end; a manual reordering stores positions only for the pages moved |
 | Phone capture | Google's ML Kit document scanner (retouching off by default), the app's own camera (one original photo per tap), or photos imported from the gallery, from the app or shared to it by another app (only what that app's provider grants) |
 | App updates | offered by the paired PC (`/api/health` describes the APK it publishes), checked when the library shows or is refreshed, at most once an hour, again once the library reaches the PC after a failed check, and from the settings; the app downloads the APK from that PC, checks its digest, package, version and signing certificate (where Android reports it), and hands it to Android's installer, which asks the user each time |
-| App's look | its own colors, "Paper & Ink" (warm paper neutrals, a teal accent, ocher for what needs a look), the same on every phone, so that the app matches its icon and its colors mean the same for everyone, where the wallpaper's colors (Material You) change with each phone and are an option, off by default; a light and a dark theme, as the phone is or as chosen in the settings; medium- and high-contrast variants, chosen from the phone's contrast setting (Android 14 and later), since a fixed scheme would otherwise ignore it, and checked by a unit test of their contrast ratios; titles in the phone's own serif, so that no font is bundled; states told in words and icons as well as colors, so that they read without color, with TalkBack and at twice the text size; badges and banners only for the states that differ from the normal one, so that a screen stays quiet while all goes well, and what needs the user in a banner with the one action that moves it on (`.claude/rules/kotlin.md`, "States") |
+| App's look | its own colors, "Paper & Ink" (warm paper neutrals, a teal accent, ocher for what needs a look), the same on every phone, so that the app matches its icon and its colors mean the same for everyone, where the wallpaper's colors (Material You) change with each phone and are an option, off by default; a light and a dark theme, as the phone is or as chosen in the settings; medium- and high-contrast variants, chosen from the phone's contrast setting (Android 14 and later), since a fixed scheme would otherwise ignore it, and checked by a unit test of their contrast ratios; titles in the phone's own serif, so that no font is bundled; states told in words and icons as well as colors, so that they read without color, with TalkBack and at twice the text size; badges and banners only for the states that differ from the normal one, so that a screen stays quiet while all goes well, and what needs the user in a banner with the one action that moves it on (`.agents/rules/kotlin.md`, "States") |
 | Brand mark | the project's own drawing, an open book in scan corners: in teal on paper cream wherever the product's icon shows, and alone, in the theme's primary (app) or accent (web UI), on its screens; each unit holds its own copies, with the same path data, since a unit builds and tests only from its own tree |
 | Pairing and access | a random bearer token, shared by QR code; plain HTTP on the local network; remote use through a VPN |
 | Deployment | Docker Compose (`api`, `ocr`), restarted automatically with Docker; no official instance: each installation deploys the releases it chooses, with `scripts/deploy.sh` |
@@ -168,7 +168,7 @@ states the rules, and `docs/SECURITY.md` the threat model, the guarantees and th
 | Sandbox's init | the image's command is the sandbox's own init, a few lines of the standard library that stop being dumpable, start the supervisor, pass it the stop signals and reap orphans, since every process that holds the container's output must be out of the sandbox's reach, the sandbox running as one user: Docker's init (`init: true`) holds that output and cannot be made undumpable; the supervisor as process 1 would have to reap orphans that its `subprocess` calls also wait for; a second user for the supervisor would need capabilities that the sandbox drops |
 | Sandbox upgrades | a release that needs a new sandbox is deployed with `scripts/deploy.sh --new-sandbox`, which installs it next to the running one while production runs, checks the new image against it, and swaps the two by renaming them at the restart, keeping the replaced one for a rollback: installing in place would leave production without OCR for the hour of downloads and with nothing to go back to; switching through `.env` would make a new writer of production's `.env`; a symbolic link would not recreate the container, and a later restart would switch silently; a separate script would be a second way to change production, while the image and the sandbox must switch at the same restart |
 | Releases | one version for the api and the app (`VERSION`), so that the app a PC offers always matches its api; a release is a pull request of its own, whose notes are drafted from the Conventional Commits since the last release (`scripts/release.py`) in the Keep a Changelog format, and a workflow publishes it once it is merged, so that a release is reviewed like any change and published by nothing but its merge |
-| Web UI's components | a component only renders what it is given, and hooks hold the rest, as `.claude/rules/web.md` > TypeScript and React, "A component renders" and "A stateful root has one hook", say: the logic then lies where `node --test` reaches it, since the web UI has no screen tests, and a component reads as its markup. The uploader keeps a hook of its own, since its progress, read in the document screen's hook, would render the whole screen many times a second. A thin container over a dumb view would add a second component and a type of props per screen that nothing renders alone; binding the elements that mount after their root through callback refs of the root's hook would unbind and bind them again at each change of the refs' inputs, so the leaf that renders such an element calls its hook |
+| Web UI's components | a component only renders what it is given, and hooks hold the rest, as `.agents/rules/web.md` > TypeScript and React, "A component renders" and "A stateful root has one hook", say: the logic then lies where `node --test` reaches it, since the web UI has no screen tests, and a component reads as its markup. The uploader keeps a hook of its own, since its progress, read in the document screen's hook, would render the whole screen many times a second. A thin container over a dumb view would add a second component and a type of props per screen that nothing renders alone; binding the elements that mount after their root through callback refs of the root's hook would unbind and bind them again at each change of the refs' inputs, so the leaf that renders such an element calls its hook |
 | Web UI's build | esbuild alone, called by a script of the repository (`server/scanmylib/web/build.ts`) that writes the hashed names of its script and stylesheet into the entry page, and copies the icons and the manifest, whose URLs the phone and the manifest name, as they are; no dev server, since the gate's build and the development stack check each change. Vite would bring a dev server and a plugin system that the UI does not use, and Rollup with them, for the same two files |
 | Development | changes are made in worktrees and tried on a development stack and app (`fr.scanmylib.dev`) beside production; the scripts' guards protect production from misconfiguration, mistakes in a branch and compromised build dependencies, not from a deliberately malicious branch (`docs/SECURITY.md`) |
 
@@ -260,7 +260,7 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 | OCR sandbox | `setup/install.sh`, `setup/distribution_alias.py` | The installation of the sandbox's environments and models, which only the setup image holds, and the alias distribution it installs in place of OpenCV's GUI build | Tools |
 | scripts | `lib/stack.py`, `lib/version.py`, `lib/formatting.py`, `lib/parallel_tests.py`, `lib/commit_areas.py`, `lib/passed_commit_check.py`, `lib/common.sh`, `lib/engine_check.sh` | The `.env` format and its copy with a setting changed, production's checkout and the isolation of a stack, where a deployment installs a new sandbox, and the settings that the check of a sandbox before a restart takes from the `ocr` service; the version of a build; what the gate hands to its formatters and linters, and what comes back; the gate's parallel run of the tests of the scripts; the areas a commit touches; the commits that already passed their per-commit check; shared shell functions; the check of the engine's environment in a new `ocr` container, and of a sandbox with a new image before a restart | Tools |
 | scripts | `setup.sh`, `dev-env.sh`, `dev.sh`, `build-apk.sh`, `check.sh`, `deploy.sh`, `prod.sh`, `release.py`, `e2e_test.py`, `verify-sandbox.sh` | Install, develop, build the app, check, deploy, operate, release, test end to end, verify the sandbox | Tools |
-| — (the skills) | `pull-request/scripts/pr_screenshots.py` in `.claude/skills/` | Publish the screenshots of a pull request, copy them without their hidden data, and clean the branch that holds them: the copy of a template's script, kept as it ships, whose tests live with the template | Tools |
+| — (the skills) | `pull-request/scripts/pr_screenshots.py` in `.agents/skills/` | Publish the screenshots of a pull request, copy them without their hidden data, and clean the branch that holds them: the copy of a template's script, kept as it ships, whose tests live with the template | Tools |
 
 ## Repository layout
 
@@ -268,7 +268,8 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 
 ```
 scanmylib/
-├── .claude/                     # Claude Code: settings, rules, skills and the expert reviewers
+├── .agents/                     # Rules, roles and skills, the expert reviewers included
+├── .claude/                     # Claude Code: settings
 ├── .github/
 │   ├── pull_request_template.md # The body of every pull request, with its checklist
 │   └── workflows/               # CI (the gate on every pull request and every push to main), the release, and the weekly vulnerability scan
@@ -284,7 +285,7 @@ scanmylib/
 ├── server/                      # The api, and the web UI it serves (scanmylib/web/)
 ├── .env.example                 # The settings of a stack, with their defaults
 ├── CHANGELOG.md                 # The notes of each release
-├── CLAUDE.md                    # The session manual for AI agents
+├── AGENTS.md                    # The session manual for AI agents
 ├── CREDITS.md                   # External work reused, with its terms
 ├── compose.yaml                 # The services of a stack
 ├── LICENSE
@@ -312,25 +313,25 @@ Each row names a rule, the rules file that states it, and what enforces it.
 
 | Rule | Enforced by |
 |---|---|
-| The `ocr` service stays isolated (`.claude/rules/sandbox.md` > The OCR sandbox) | `scripts/verify-sandbox.sh`, after every deployment and the first installation |
-| No text of the sandbox reaches a terminal as it is (`.claude/rules/sandbox.md` > The OCR sandbox) | `scripts/verify-sandbox.sh` for the processes that hold the container's output, the tests of the supervisor's relay and of `scripts/verify-sandbox.sh`, and the sandbox's expert reviewer (`.claude/agents/sandbox-reviewer.md`) for the commands run in the `ocr` service |
-| Every stack but production's is checked before docker compose runs it (`.claude/rules/sandbox.md` > Development stacks and production) | `scripts/lib/stack.py`, through `scripts/dev.sh`, `scripts/dev-env.sh`, `scripts/deploy.sh`'s rehearsal and `scripts/build-apk.sh`, its unit tests in `scripts/tests/`, and the integration tests of those scripts in `scripts/integration_tests/` |
-| Production is operated by hand only through `scripts/prod.sh compose` (`.claude/rules/sandbox.md` > Development stacks and production) | `scripts/lib/stack.py check-compose-command --production`, through `scripts/prod.sh` |
-| The dev app keeps its own application id (`.claude/rules/sandbox.md` > Development stacks and production) | The signing container of `scripts/build-apk.sh` |
-| Production runs published releases only (`.claude/rules/releases.md`) | `scripts/deploy.sh`, `scripts/setup.sh`, `scripts/prod.sh` and `scripts/build-apk.sh` |
-| Never weaken what the lockfile or the registry settings guarantee (`.claude/rules/configuration.md` > Dependencies) | `pip --require-hashes`, pnpm's frozen install with its integrity check and the guards of `server/scanmylib/web/pnpm-workspace.yaml`, Gradle's dependency verification, the image digests of `scripts/check.sh`, of `scripts/lint/Dockerfile.web`, of `server/Dockerfile`'s Node stage and of the scanner in `.github/workflows/vulnerability-scan.yml`, the checksums of `scripts/build-apk.sh` and of pnpm in `scripts/lint/Dockerfile.web` and `server/Dockerfile`, which `scripts/tests/test_web_toolchain_pins.py` holds together |
-| The French translation lives only in the catalogs (`CLAUDE.md` > Language) | The web UI's unit tests, the catalog test `translations.test.ts` among them; i18next-cli in `scripts/check.sh lint`, whose `extract --ci` refuses a key missing from the catalogs or unused, `status fr` an untranslated entry, and `lint` a text of the TypeScript UI outside `t()` and the values of a call that do not match its placeholders; `tsc`, for a key outside the English catalog; Android lint for missing translations |
-| Part of the rules of the Python: PEP 8 at 120 columns, imports, typed signatures with no bare `Any`, no blind `except`, no mutable defaults (`.claude/rules/python.md`), no shell or SQL string built from input (`.claude/rules/conventions.md` > Input from outside the program), and, in part, no character a reader cannot see written as such (`.claude/rules/conventions.md` > Characters a reader cannot see) | Ruff and mypy `--strict`, in `scripts/check.sh lint` |
-| Part of the rules of the shell scripts: quoting and `[[ … ]]` (ShellCheck), indentation (shfmt) (`.claude/rules/bash.md`) | ShellCheck and shfmt, in `scripts/check.sh lint` |
-| The Kotlin conventions at 120 columns, file names (`.claude/rules/kotlin.md`) | ktlint, in `scripts/check.sh android` |
-| The rules of the web UI: layout, named exports, no `any`, type-only imports marked, no `@ts-ignore`, no `enum` or `namespace`, no floating promise, the rules of hooks, keys from the data, no `dangerouslySetInnerHTML`, every function a `const` arrow function, every component but a generic one typed `FC<Props>`, no hook of React or React Router in a component but `useId` and `useRef` (`.claude/rules/web.md`) | Biome, with its plugins `server/scanmylib/web/biome-plugins/arrow-functions.grit` for the arrow functions, `server/scanmylib/web/biome-plugins/typed-components.grit` for the components' type and `server/scanmylib/web/biome-plugins/stateless-components.grit` for the components' hooks, in `scripts/check.sh lint`; `server/scanmylib/web/biome-plugins.test.ts`, in `scripts/check.sh web`, which runs each plugin that `biome.json` names on samples that break its rule, one for each way its rule can be broken, and on samples that keep it, since Biome reports a plugin that errors as an info and passes |
-| The web UI's TypeScript is strict, with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and erasable syntax only (`.claude/rules/web.md` > TypeScript and React) | `tsc --noEmit` on the sources and on the tests, each with the types of its runtime, in `scripts/check.sh lint` |
-| Part of the rules of the api's tests: a broad exception asserted with its message, its raising call alone in its block, no assertion in an `except` (`.claude/rules/tests.md` > pytest) | Ruff's PT011, PT012 and PT017, in `scripts/check.sh lint` |
-| The hook that runs once in the api's tests is a fixture of `scope="class"` written as a `@classmethod` (`.claude/rules/tests.md` > pytest) | `filterwarnings = ["error::pytest.PytestRemovedIn10Warning"]` in `server/pyproject.toml`, in `scripts/check.sh server` |
-| Part of the rules of the web UI's tests: assertions in tests only, no test focused or skipped by its name, no hook twice in a group, five levels at most (`.claude/rules/tests.md` > node:test) | Biome, in `scripts/check.sh lint` |
-| Part of the rules of continuous integration: actions pinned to commits, the jobs' permissions and credentials, no template injection (`.claude/rules/configuration.md` > Continuous integration) | zizmor, in `scripts/check.sh lint`; the unit tests of the workflows, in `scripts/check.sh scripts`, for the actions they may use, their permissions, their secrets, `pull_request_target`, what the release workflow runs, and the vulnerability scan's split between the job that scans and the one that uploads, its triggers, the exact options of its containers, and the sandbox's image, uv, requirements and Paddle's version that it follows |
-| A commit footer holds only what tools read (`.claude/skills/writing-commits/SKILL.md` > The rules of a commit message) | `attribution` in `.claude/settings.json`, which keeps Claude Code's own commit trailers and pull request line out |
-| Part of the layers of the api: every file of the api lies in a layer's directory, but the composition roots at its top and the test support; the domain imports only the domain and libraries of plain values, reads no wall clock and calls no input or output function; the application imports only the inner layers, libraries of plain values, Python's runtime and `PurePath`, reads the wall clock only through its port and calls no input or output function itself; the adapters import no composition root and no test support; a file in a layer imports none still outside the layers; no import cycle between the api's files (`.claude/rules/architecture.md` > Layers, > Ports and wiring and > Responsibilities, `.claude/rules/python.md`, "Plain data is a frozen dataclass", `.claude/rules/tests.md` > Test support) | `server/tests/test_layers.py`, in `scripts/check.sh server` |
+| The `ocr` service stays isolated (`.agents/rules/sandbox.md` > The OCR sandbox) | `scripts/verify-sandbox.sh`, after every deployment and the first installation |
+| No text of the sandbox reaches a terminal as it is (`.agents/rules/sandbox.md` > The OCR sandbox) | `scripts/verify-sandbox.sh` for the processes that hold the container's output, the tests of the supervisor's relay and of `scripts/verify-sandbox.sh`, and the sandbox's expert reviewer (`.agents/roles/sandbox-reviewer.md`) for the commands run in the `ocr` service |
+| Every stack but production's is checked before docker compose runs it (`.agents/rules/sandbox.md` > Development stacks and production) | `scripts/lib/stack.py`, through `scripts/dev.sh`, `scripts/dev-env.sh`, `scripts/deploy.sh`'s rehearsal and `scripts/build-apk.sh`, its unit tests in `scripts/tests/`, and the integration tests of those scripts in `scripts/integration_tests/` |
+| Production is operated by hand only through `scripts/prod.sh compose` (`.agents/rules/sandbox.md` > Development stacks and production) | `scripts/lib/stack.py check-compose-command --production`, through `scripts/prod.sh` |
+| The dev app keeps its own application id (`.agents/rules/sandbox.md` > Development stacks and production) | The signing container of `scripts/build-apk.sh` |
+| Production runs published releases only (`.agents/rules/releases.md`) | `scripts/deploy.sh`, `scripts/setup.sh`, `scripts/prod.sh` and `scripts/build-apk.sh` |
+| Never weaken what the lockfile or the registry settings guarantee (`.agents/rules/configuration.md` > Dependencies) | `pip --require-hashes`, pnpm's frozen install with its integrity check and the guards of `server/scanmylib/web/pnpm-workspace.yaml`, Gradle's dependency verification, the image digests of `scripts/check.sh`, of `scripts/lint/Dockerfile.web`, of `server/Dockerfile`'s Node stage and of the scanner in `.github/workflows/vulnerability-scan.yml`, the checksums of `scripts/build-apk.sh` and of pnpm in `scripts/lint/Dockerfile.web` and `server/Dockerfile`, which `scripts/tests/test_web_toolchain_pins.py` holds together |
+| The French translation lives only in the catalogs (`AGENTS.md` > Language) | The web UI's unit tests, the catalog test `translations.test.ts` among them; i18next-cli in `scripts/check.sh lint`, whose `extract --ci` refuses a key missing from the catalogs or unused, `status fr` an untranslated entry, and `lint` a text of the TypeScript UI outside `t()` and the values of a call that do not match its placeholders; `tsc`, for a key outside the English catalog; Android lint for missing translations |
+| Part of the rules of the Python: PEP 8 at 120 columns, imports, typed signatures with no bare `Any`, no blind `except`, no mutable defaults (`.agents/rules/python.md`), no shell or SQL string built from input (`.agents/rules/conventions.md` > Input from outside the program), and, in part, no character a reader cannot see written as such (`.agents/rules/conventions.md` > Characters a reader cannot see) | Ruff and mypy `--strict`, in `scripts/check.sh lint` |
+| Part of the rules of the shell scripts: quoting and `[[ … ]]` (ShellCheck), indentation (shfmt) (`.agents/rules/bash.md`) | ShellCheck and shfmt, in `scripts/check.sh lint` |
+| The Kotlin conventions at 120 columns, file names (`.agents/rules/kotlin.md`) | ktlint, in `scripts/check.sh android` |
+| The rules of the web UI: layout, named exports, no `any`, type-only imports marked, no `@ts-ignore`, no `enum` or `namespace`, no floating promise, the rules of hooks, keys from the data, no `dangerouslySetInnerHTML`, every function a `const` arrow function, every component but a generic one typed `FC<Props>`, no hook of React or React Router in a component but `useId` and `useRef` (`.agents/rules/web.md`) | Biome, with its plugins `server/scanmylib/web/biome-plugins/arrow-functions.grit` for the arrow functions, `server/scanmylib/web/biome-plugins/typed-components.grit` for the components' type and `server/scanmylib/web/biome-plugins/stateless-components.grit` for the components' hooks, in `scripts/check.sh lint`; `server/scanmylib/web/biome-plugins.test.ts`, in `scripts/check.sh web`, which runs each plugin that `biome.json` names on samples that break its rule, one for each way its rule can be broken, and on samples that keep it, since Biome reports a plugin that errors as an info and passes |
+| The web UI's TypeScript is strict, with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and erasable syntax only (`.agents/rules/web.md` > TypeScript and React) | `tsc --noEmit` on the sources and on the tests, each with the types of its runtime, in `scripts/check.sh lint` |
+| Part of the rules of the api's tests: a broad exception asserted with its message, its raising call alone in its block, no assertion in an `except` (`.agents/rules/tests.md` > pytest) | Ruff's PT011, PT012 and PT017, in `scripts/check.sh lint` |
+| The hook that runs once in the api's tests is a fixture of `scope="class"` written as a `@classmethod` (`.agents/rules/tests.md` > pytest) | `filterwarnings = ["error::pytest.PytestRemovedIn10Warning"]` in `server/pyproject.toml`, in `scripts/check.sh server` |
+| Part of the rules of the web UI's tests: assertions in tests only, no test focused or skipped by its name, no hook twice in a group, five levels at most (`.agents/rules/tests.md` > node:test) | Biome, in `scripts/check.sh lint` |
+| Part of the rules of continuous integration: actions pinned to commits, the jobs' permissions and credentials, no template injection (`.agents/rules/configuration.md` > Continuous integration) | zizmor, in `scripts/check.sh lint`; the unit tests of the workflows, in `scripts/check.sh scripts`, for the actions they may use, their permissions, their secrets, `pull_request_target`, what the release workflow runs, and the vulnerability scan's split between the job that scans and the one that uploads, its triggers, the exact options of its containers, and the sandbox's image, uv, requirements and Paddle's version that it follows |
+| A commit footer holds only what tools read (`.agents/skills/writing-commits/SKILL.md` > The rules of a commit message) | `attribution` in `.claude/settings.json`, which keeps Claude Code's own commit trailers and pull request line out |
+| Part of the layers of the api: every file of the api lies in a layer's directory, but the composition roots at its top and the test support; the domain imports only the domain and libraries of plain values, reads no wall clock and calls no input or output function; the application imports only the inner layers, libraries of plain values, Python's runtime and `PurePath`, reads the wall clock only through its port and calls no input or output function itself; the adapters import no composition root and no test support; a file in a layer imports none still outside the layers; no import cycle between the api's files (`.agents/rules/architecture.md` > Layers, > Ports and wiring and > Responsibilities, `.agents/rules/python.md`, "Plain data is a frozen dataclass", `.agents/rules/tests.md` > Test support) | `server/tests/test_layers.py`, in `scripts/check.sh server` |
 | Every rule no tool can check: architecture, conventions, tests as specification… | `/combined-review` ([Code review](#code-review)), before every pull request |
 
 ## Conventions
@@ -338,7 +339,7 @@ Each row names a rule, the rules file that states it, and what enforces it.
 ### Code conventions
 
 The conventions serve one aim: the code explains itself, so that it needs no comments, and a reviewer can check it
-against the domain. `.claude/rules/conventions.md` states them, and a rules file per language adds its own.
+against the domain. `.agents/rules/conventions.md` states them, and a rules file per language adds its own.
 
 - **Names carry the meaning** that comments may not carry, in the vocabulary of the domain. A unit spelled out in a name
   makes a unit error visible where it is written.
@@ -353,7 +354,7 @@ against the domain. `.claude/rules/conventions.md` states them, and a rules file
 
 ### Git
 
-`CLAUDE.md` > Workflow says how a session works, and the `implement`, `deliver-branch`, `pull-request` and
+`AGENTS.md` > Workflow says how a session works, and the `implement`, `deliver-branch`, `pull-request` and
 `writing-commits` skills hold the procedures, with the rules of commits and of review. The reasons behind them:
 
 - **A worktree per piece of work** keeps parallel sessions from changing each other's files, and keeps work in progress
@@ -394,29 +395,29 @@ against the domain. `.claude/rules/conventions.md` states them, and a rules file
 ### Agent guidance
 
 Agents work from four kinds of documents, each with one job, so that a statement has one home and never drifts from a
-copy. `.claude/rules/documents.md` > Where a statement lives says what goes where. The reasons:
+copy. `.agents/rules/documents.md` > Where a statement lives says what goes where. The reasons:
 
-- **`CLAUDE.md` is the session manual** because Claude Code loads it whole into every session: each line costs every
-  session, so it holds only what every session needs.
-- **The rules live in `.claude/rules/`** because a file with `paths` loads only with the files it governs, and a rule
+- **`AGENTS.md` is the session manual** because every session loads it whole: each line costs every session, so it holds
+  only what every session needs.
+- **The rules live in `.agents/rules/`** because a file with `paths` loads only with the files it governs, and a rule
   stated there in full, with its reason, needs no second document. A load by `paths` can be missed, by a subagent in its
-  own worktree or after a compaction, which is why each file has its line in `CLAUDE.md`.
+  own worktree or after a compaction, which is why each file has its line in `AGENTS.md`.
 - **The rules files follow concerns, not directories,** because a concern often spans several directories, where a
-  `CLAUDE.md` per directory would scatter its rules. The rules of each language have a file of their own, so that a
+  `AGENTS.md` per directory would scatter its rules. The rules of each language have a file of their own, so that a
   session loads only those of the code it touches.
 - **Skills hold procedures** because a procedure matters only while its task runs, and a skill loads only then. A rule
   that serves only one task, such as writing or checking a commit message, lives in the skill of that task for the same
-  reason, and so does a rule of a procedure that other tasks only cite, which `CLAUDE.md` points to in one sentence: in
-  `CLAUDE.md`, it would cost every session, and no file's `paths` would load a rules file of its own at the
+  reason, and so does a rule of a procedure that other tasks only cite, which `AGENTS.md` points to in one sentence: in
+  `AGENTS.md`, it would cost every session, and no file's `paths` would load a rules file of its own at the
   moment it serves.
 - **This document holds the design and its reasons,** and states no rule, so that a rule changes in one place.
 - **An expert reviewer reads at least the rules files of its domain,** one hop away, so that it never chases a rule
-  across documents. It starts without the session's `CLAUDE.md` files, which would cost it tokens on every turn and
+  across documents. It starts without the session's Claude instructions, which would cost it tokens on every turn and
   could steer it: the rules that apply are the checkout's.
 - **Each agent runs on the model and at the effort its task needs,** because every turn of every run pays for both, and
   a review multiplies the runs: the stakes of the work where a plan or code is written, Opus where a review judges and a
   miss costs most, Sonnet where written rules or a plan guide the check, Haiku for search, as
-  `.claude/rules/configuration.md` > Claude Code automation gives them. The stakes, not the size, choose the models that
+  `.agents/rules/configuration.md` > Claude Code automation gives them. The stakes, not the size, choose the models that
   plan and write, since the size says how much there is to check and the stakes what a mistake costs: reading the code
   makes most of what these agents cost, and Opus charges half of what Fable charges for it, so Opus serves by default;
   Fable serves where the stakes are high, at `high` for a plan, since a mistake in a plan costs every step after it,
@@ -436,7 +437,7 @@ The tests are the specification of the business rules. To learn how a part of th
 one states one rule, in a sentence, in the vocabulary of the domain. That is why the code carries no comment that states
 a rule. Every test file follows one structure, so that the sentence runs from the component through the operation and
 the situations to the test's name, and a reader, and an agent, finds the arrangement, the act and the assertions in the
-same place in every file; `.claude/rules/tests.md` says how tests are written. The web UI's tests sit beside the module
+same place in every file; `.agents/rules/tests.md` says how tests are written. The web UI's tests sit beside the module
 they test, so that a module and its specification are read, and moved, together, and the tools tell them apart by their
 names; the other units keep theirs in a test tree of their own, where their runners and images look for them.
 
@@ -456,7 +457,7 @@ names; the other units keep theirs in a test tree of their own, where their runn
 
 ### Releases and deployments
 
-`.claude/rules/releases.md` says which tests a release passes before its pull request opens, who merges that pull
+`.agents/rules/releases.md` says which tests a release passes before its pull request opens, who merges that pull
 request, what a deployment checks, and how production's images are built. The reasons:
 
 - **A test validates a commit,** and a published release is a commit that CI and the release procedure have tested,
@@ -501,7 +502,7 @@ and the benchmarks of `ocr/bench/` are the references.
 Every branch goes through `/combined-review` before its pull request, which follows the procedure of `/expert-review`,
 described below, with its experts grouped into two agents, as its own line says; `/expert-review`, one agent per
 expert, reviews someone else's pull request, whose planted text could steer a panel and silence all its experts at
-once, and runs when the user asks for it. Both are project skills in `.claude/skills/`, named so that they never shadow
+once, and runs when the user asks for it. Both are project skills in `.agents/skills/`, named so that they never shadow
 the built-in `/code-review`.
 
 - **It runs in its own subagent**, which never saw the code being written, so the review stays independent of the
@@ -518,11 +519,11 @@ the built-in `/code-review`.
   configuration. Architecture, tests, performance, security and documentation join when the diff touches their domain,
   and so do the project's own experts: isolation (the sandbox, the guards of the scripts, the Dockerfiles and
   `compose.yaml`) and Android. The goal expert joins when the review has the plan of the work. Each expert is an agent
-  of `.claude/agents/`, on Opus for bugs, security, isolation, architecture, the app and performance, and on Sonnet
+  of `.agents/roles/`, on Opus for bugs, security, isolation, architecture, the app and performance, and on Sonnet
   for conventions, tests, documentation and the goal, which written rules or the plan guide. No expert can run a
   command, so that no reviewed text can make it act.
 - **The goal expert checks the code against its plan,** which the review receives when the brief of the work gives one,
-  through `.claude/skills/deliver-branch/SKILL.md` > Review, and its findings get a section of their own in the report:
+  through `.agents/skills/deliver-branch/SKILL.md` > Review, and its findings get a section of their own in the report:
   a change can pass every rule and still miss its goal, and nothing else in the review reads the plan; a section apart
   keeps a passing axis from hiding a failing one. The plan picks it, not the paths or the triage. It never judges the
   plan, which was checked before the code, as its size calls for. Without a plan it does not run, rather than read a
@@ -559,13 +560,13 @@ the built-in `/code-review`.
 - **The report says what the review cost,** agent by agent, so that it shows which agents a review spends on, such as
   an expert that finds nothing on a large diff, and the triage and the experts can be tuned.
 - **A target other than the current branch is checked out outside the repository**, at the commits its range resolves
-  once, so a reviewed `CLAUDE.md` never loads as an instruction, and nothing done to a branch while the review runs
-  changes what it reads. The experts and the panels follow the contract beside the session's expert-review skill, the
-  triage and the panels read the definitions of the session's `.claude/agents/`, and the commit check reads the commit
-  rules beside the skill: those of the checkout the session started in. A review run from another checkout than the
-  branch's worktree, such as the main checkout, follows definitions the branch cannot rewrite; one run from the
-  branch's worktree follows the branch's own, which its report lists when they differ from main's, so that the pull
-  request names them.
+  once, so a reviewed `AGENTS.md` never loads as an instruction, and nothing done to a branch while the review runs
+  changes what it reads. The experts and the panels follow the contract of the session's expert-review skill, the triage
+  and the panels read the definitions of the session's `.agents/roles/`, and the commit check reads the commit rules of
+  its skills: those of the trusted checkout, the one the session started in. A review run from another checkout than the
+  branch's worktree, such as the main checkout, follows definitions the branch cannot rewrite; one run from the branch's
+  worktree follows the branch's own, which its report lists when they differ from main's, so that the pull request names
+  them.
 - **Reviews can run at the same time, from the same checkout:** each one keeps its scope in a temporary directory of
   its own.
 - **The report ends the review.** It suggests a fix for each finding but applies none: the session that owns the branch

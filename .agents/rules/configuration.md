@@ -30,6 +30,8 @@ paths:
   - "server/scanmylib/web/build.ts"
   - ".github/workflows/**"
   - ".claude/settings.json"
+  - ".claude/agents/**"
+  - ".claude/skills/**"
   - ".agents/roles/**"
   - ".agents/skills/**"
 ---

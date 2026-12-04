@@ -31,6 +31,7 @@ PATH_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (".claude/", ()),
     ("docs/", ()),
     ("AGENTS.md", ()),
+    ("CLAUDE.md", ()),
     ("README.md", ()),
     ("CREDITS.md", ()),
     ("CHANGELOG.md", ()),

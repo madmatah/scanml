@@ -8,7 +8,7 @@
 # such a .env makes docker compose stop instead of guessing. In a worktree, run
 # docker compose through scripts/dev.sh, which first checks that the stack shares
 # nothing with production; in production's checkout, through scripts/prod.sh,
-# which reads production's .env only (see CLAUDE.md).
+# which reads production's .env only (see AGENTS.md).
 name: ${COMPOSE_PROJECT_NAME:?no COMPOSE_PROJECT_NAME in .env. In a worktree run scripts/dev-env.sh, then scripts/dev.sh}
 
 x-ocr-build: &ocr-build

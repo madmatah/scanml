@@ -362,8 +362,8 @@ version code is the time of its build, so that each build installs over the prev
 In a worktree, `scripts/dev.sh` replaces `docker compose` (`scripts/dev.sh build ocr`, `scripts/dev.sh compose exec api
 sh`…): it refuses any setting that would reach production or leave the stack's own `DATA_DIR`, and the docker compose
 commands and options that could (`cp`, `run -v`, `exec --privileged`…). The guards and their limits are described in
-[`docs/SECURITY.md`](docs/SECURITY.md). The repository's rules are in [`.claude/rules/`](.claude/rules/),
-indexed in [`CLAUDE.md`](CLAUDE.md). A rehearsal of a deployment, on a throwaway stack, is described in the header of
+[`docs/SECURITY.md`](docs/SECURITY.md). The repository's rules are in [`.agents/rules/`](.agents/rules/),
+indexed in [`AGENTS.md`](AGENTS.md). A rehearsal of a deployment, on a throwaway stack, is described in the header of
 `scripts/deploy.sh`.
 
 `scripts/check.sh` is the gate, and runs its areas in this order: `lint`, the formatters, linters and type checker of
@@ -375,7 +375,7 @@ web UI's sources, package files and lockfile, `ocr`, the OCR sandbox's unit test
 `android`, the app's tests, lint and ktlint; and last `integration`, the integration tests of the scripts, on the host's
 `python3` (`scripts/check.sh server web` checks those areas only). `scripts/check.sh --fix` formats the code and applies
 the linters' safe fixes: ktlint to the app in place, the other formatters to the files git tracks in `server/`, `ocr/`,
-`scripts/` and `.claude/skills/`, but the script copied from a template, which is kept as it ships, after i18next-cli
+`scripts/` and `.agents/skills/`, but the script copied from a template, which is kept as it ships, after i18next-cli
 has written the web UI's catalogs from its code; read `git diff`
 before running what it changed. Each commit of a pull request passes the areas that read what it changes
 (`scripts/check.sh --last-commit`), and every pull request runs the whole gate in the continuous integration
@@ -443,7 +443,7 @@ git push --set-upstream origin release/v0.4.0
 ```
 
 Before `scripts/release.py`, the OCR sandbox's unit tests that need its engine's environment, which CI does not have,
-run in that worktree, with the command of `.claude/skills/running-tests/SKILL.md` > A change under `ocr/`: a release
+run in that worktree, with the command of `.agents/skills/running-tests/SKILL.md` > A change under `ocr/`: a release
 whose tests fail goes no further.
 
 `scripts/release.py` reads the Conventional Commits since the last release: a major release for breaking changes (a
@@ -454,8 +454,8 @@ nothing else while it is open. Once it is merged, `.github/workflows/release.yml
 (or on the last edit of its notes right after it; later commits belong to the next release) and publishes a GitHub
 release with that section as its notes. If a feature, fix or breaking change was merged in between, the notes miss it:
 the workflow publishes nothing and says so, and `scripts/release.py`, run again on `main`, completes the release with
-it in a new pull request. With Claude Code, the release skill (`.claude/skills/release/`) runs these steps, and merges
-the release pull request itself when `.claude/rules/releases.md` allows it.
+it in a new pull request. With Claude Code, the release skill (`.agents/skills/release/`) runs these steps, and merges
+the release pull request itself when `.agents/rules/releases.md` allows it.
 
 ## Technical documentation
 

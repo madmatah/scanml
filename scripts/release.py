@@ -2,7 +2,7 @@
 """Prepares the next release of ScanMyLib, from the commits since the last one.
 
 The last release is VERSION, tagged vVERSION. The commits since that tag follow Conventional
-Commits (.claude/skills/writing-commits/SKILL.md > The rules of a commit message), which give the
+Commits (.agents/skills/writing-commits/SKILL.md > The rules of a commit message), which give the
 next version as SemVer reads them:
   - a breaking change ("type!: ..." or a "BREAKING CHANGE:" footer): the next major version, or
     the next minor one while the major version is 0;
@@ -581,7 +581,7 @@ def to_publish(ref: str) -> tuple[str, str, str] | None:
         )
     if published.problem:
         raise ReleaseError(
-            f"{published.problem}\nRun scripts/release.py again on main (.claude/skills/release): it "
+            f"{published.problem}\nRun scripts/release.py again on main (.agents/skills/release): it "
             f"completes the release {version} in a pull request of its own"
         )
     return version, published.notes, published.point

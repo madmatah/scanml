@@ -2,7 +2,7 @@
 
 A commit is checked on the areas that read the files it changes: an area that reads none of them gives the result it
 gave on the commit before. The integration tests of the scripts run for the scripts they run, and not for the files that
-unit tests cover alone (`.claude/skills/deliver-branch/SKILL.md` > Shape the history, "Commits"). A path that no rule
+unit tests cover alone (`.agents/skills/deliver-branch/SKILL.md` > Shape the history, "Commits"). A path that no rule
 below knows reaches every area, so that a file nobody thought of is checked rather than skipped.
 
 Standard library and git only:
@@ -23,13 +23,14 @@ GATE_AREAS = ("lint", "scripts", "web", "server", "api-image", "ocr", "android",
 # pattern: its `*` matches any characters, `/` included.
 PATH_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # The copy of a template's script, which no area reads: its tests live with the template
-    # (.claude/rules/conventions.md, "A script copied from a template is kept as it ships").
-    (".claude/skills/pull-request/scripts/pr_screenshots.py", ()),
+    # (.agents/rules/conventions.md, "A script copied from a template is kept as it ships").
+    (".agents/skills/pull-request/scripts/pr_screenshots.py", ()),
     # The scripts that skills keep: the lint area checks them, and their tests are integration tests.
-    (".claude/skills/*/scripts/", ("lint", "integration")),
+    (".agents/skills/*/scripts/", ("lint", "integration")),
+    (".agents/", ()),
     (".claude/", ()),
     ("docs/", ()),
-    ("CLAUDE.md", ()),
+    ("AGENTS.md", ()),
     ("README.md", ()),
     ("CREDITS.md", ()),
     ("CHANGELOG.md", ()),

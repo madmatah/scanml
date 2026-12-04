@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes the .env of this worktree for the development stack: the single development slot that
-# runs next to production, one at a time, from any worktree (see CLAUDE.md).
+# runs next to production, one at a time, from any worktree (see AGENTS.md).
 #
 #   COMPOSE_PROJECT_NAME=scanmylib-dev   containers scanmylib-dev-*, images scanmylib-dev-api/-ocr/-ocr-setup
 #   API_PORT=8770                        web UI and phone API (production: 8765)
@@ -41,7 +41,7 @@ esac
 
 PRODUCTION_CHECKOUT=$(production_checkout) || exit 1
 if is_production_checkout "$ROOT" "$PRODUCTION_CHECKOUT"; then
-    die "$ROOT is production's checkout, where .env is production's: run this in a worktree (see CLAUDE.md)"
+    die "$ROOT is production's checkout, where .env is production's: run this in a worktree (see AGENTS.md)"
 fi
 
 ENV_FILE=$ROOT/.env

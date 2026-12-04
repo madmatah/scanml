@@ -48,7 +48,7 @@ COMPOSITION_ROOTS = frozenset(
 LAYERS = frozenset({Layer.DOMAIN, Layer.APPLICATION, Layer.ADAPTERS})
 INNER_LAYERS_OF_THE_APPLICATION = frozenset({Layer.DOMAIN, Layer.APPLICATION})
 OUTER_LAYERS_OF_THE_ADAPTERS = frozenset({Layer.COMPOSITION_ROOT, Layer.TEST_SUPPORT})
-#: The libraries of plain values that do no I/O and read no clock, which .claude/rules/architecture.md > Layers lets the
+#: The libraries of plain values that do no I/O and read no clock, which .agents/rules/architecture.md > Layers lets the
 #: domain use.
 DOMAIN_ALLOWLIST = frozenset(
     {
@@ -68,9 +68,9 @@ DOMAIN_ALLOWLIST = frozenset(
     }
 )
 #: What the application may import besides the inner layers: the libraries of plain values (contextlib, hashlib, hmac);
-#: Python's runtime, which .claude/rules/architecture.md > Ports and wiring lets the api's application use without a
+#: Python's runtime, which .agents/rules/architecture.md > Ports and wiring lets the api's application use without a
 #: port (asyncio, logging, and secrets, which no test replaces); and a location that cannot open its file
-#: (pathlib.PurePath, .claude/rules/python.md, "Plain data is a frozen dataclass").
+#: (pathlib.PurePath, .agents/rules/python.md, "Plain data is a frozen dataclass").
 APPLICATION_ALLOWLIST = DOMAIN_ALLOWLIST | frozenset(
     {"asyncio", "contextlib", "hashlib", "hmac", "logging", "secrets", "pathlib.PurePath"}
 )

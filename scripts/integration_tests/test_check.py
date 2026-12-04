@@ -51,9 +51,9 @@ FIXER_COMMANDS = (
     "biome check --write",
     "ktlintFormat",
 )
-#: The copy of a template's script, which no formatter or type checker reads (.claude/rules/conventions.md, "A script
+#: The copy of a template's script, which no formatter or type checker reads (.agents/rules/conventions.md, "A script
 #: copied from a template is kept as it ships").
-TEMPLATE_SCRIPT = ".claude/skills/pull-request/scripts/pr_screenshots.py"
+TEMPLATE_SCRIPT = ".agents/skills/pull-request/scripts/pr_screenshots.py"
 
 
 @dataclass(frozen=True)
@@ -657,7 +657,7 @@ class WhenGivenTheLintAfterAScriptOfASkillIsAddedAndAnotherDeleted(InstallationT
     @classmethod
     def setUpClass(cls) -> None:
         installation = make_installation(cls)
-        scripts = installation.worktree / ".claude" / "skills" / "example" / "scripts"
+        scripts = installation.worktree / ".agents" / "skills" / "example" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "gone.py").write_text("print('gone')\n")
         installation.run_git(installation.worktree, "add", str(scripts / "gone.py"))
@@ -672,13 +672,13 @@ class WhenGivenTheLintAfterAScriptOfASkillIsAddedAndAnotherDeleted(InstallationT
         self.assertEqual(self.gate_run.returncode, 0, self.gate_run.output)
 
     def test_should_type_the_new_script_and_skip_the_deleted_one(self) -> None:
-        type_check = "mypy --config-file mypy.ini -- .claude/skills/example/scripts/tool.py"
+        type_check = "mypy --config-file mypy.ini -- .agents/skills/example/scripts/tool.py"
         self.assertEqual(len(self.skills_type_checks), 1)
         self.assertTrue(self.skills_type_checks[0].endswith(type_check), self.skills_type_checks)
 
 
 class WhenGivenTheLintWithTheScriptCopiedFromATemplate(InstallationTestCase):
-    project_script: ClassVar[str] = ".claude/skills/example/scripts/tool.py"
+    project_script: ClassVar[str] = ".agents/skills/example/scripts/tool.py"
     gate_run: ClassVar[ScriptRun]
     skills_type_checks: ClassVar[list[str]]
 
@@ -973,7 +973,7 @@ class TheFixOption(InstallationTestCase):
             f"{tree}/server:/src/server",
             f"{tree}/ocr:/src/ocr",
             f"{tree}/scripts:/src/scripts",
-            f"{tree}/.claude/skills:/src/.claude/skills",
+            f"{tree}/.agents/skills:/src/.agents/skills",
         ]
         self.assertEqual([list_mounts(run) for run in self.tool_runs[2:]], [mounts, mounts, mounts])
 

@@ -1,7 +1,7 @@
 # The build container mounts android/ alone: this file stands on its own.
 root = true
 
-# ktlint reads this section (.claude/rules/kotlin.md): composables are named as nouns in PascalCase, and a multiline
+# ktlint reads this section (.agents/rules/kotlin.md): composables are named as nouns in PascalCase, and a multiline
 # list ends with a trailing comma, as the Kotlin coding conventions encourage at declarations, and at call sites too for
 # one style.
 [*.{kt,kts}]

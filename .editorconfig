@@ -1,6 +1,6 @@
 root = true
 
-# shfmt reads this section (.claude/rules/bash.md).
+# shfmt reads this section (.agents/rules/bash.md).
 [*.sh]
 indent_style = space
 indent_size = 4

@@ -27,6 +27,8 @@ AREAS_OF_EACH_PATH = {
     ".agents/skills/deliver-branch/scripts/tool.py": ["lint", "integration"],
     ".agents/rules/tests.md": [],
     ".claude/settings.json": [],
+    ".codex/agents/fixer.toml": [],
+    ".gemini/runtime.md": [],
     "docs/foundations.md": [],
     "AGENTS.md": [],
     "CLAUDE.md": [],

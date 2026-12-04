@@ -41,7 +41,7 @@
 
 ### Documentation
 
-- [ ] The documents describe the new state: `docs/foundations.md`, the references of `docs/`, `README.md`, `AGENTS.md`, `.agents/`, `.claude/`.
+- [ ] The documents describe the new state: `docs/foundations.md`, the references of `docs/`, `README.md`, `AGENTS.md`, `.agents/`, `.claude/`, `.codex/`, `.gemini/`.
 - [ ] Every external work brought in, including a library shipped in a build, is credited in `CREDITS.md`.
 
 ### Hygiene

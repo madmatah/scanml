@@ -1,0 +1,5 @@
+name = "fixer"
+description = "Fixes the findings of a review on a branch of this repository, from a brief, as fixup and amend commits. Used for review fixes, and each failure of the gate in the CI, instead of resuming the agent that wrote the branch."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+developer_instructions = "Follow .agents/roles/fixer.md from the trusted installation or checkout that started this task. Ask the coordinator for its contents if it is outside your readable workspace."

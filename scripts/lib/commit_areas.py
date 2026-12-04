@@ -29,6 +29,8 @@ PATH_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (".agents/skills/*/scripts/", ("lint", "integration")),
     (".agents/", ()),
     (".claude/", ()),
+    (".codex/", ()),
+    (".gemini/", ()),
     ("docs/", ()),
     ("AGENTS.md", ()),
     ("CLAUDE.md", ()),

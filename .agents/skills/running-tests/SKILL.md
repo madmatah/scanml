@@ -8,7 +8,7 @@ description: Picks and runs the tests that a change to ScanMyLib needs, the gate
 `.agents/skills/deliver-branch/SKILL.md` > Shape the history, "Run each check once, at its level" says which checks run
 when, and `.agents/rules/tests.md` > Levels where each level of tests lives. This skill picks the tests a change needs
 and runs them, from the branch's worktree, `<worktree>` below: every command starts with `cd <worktree> &&`, as
-`.agents/rules/configuration.md` > Claude Code automation, "An agent given a worktree works only there" says, so that no
+`.agents/rules/configuration.md` > Agent automation, "An agent given a worktree works only there" says, so that no
 command runs on production's `.env` (`AGENTS.md` > Production).
 
 ## The gate

@@ -108,7 +108,8 @@ Notes:
   create reaches the checkout, where the host would run it, and no change reaches a file whose diff a reader could not
   judge. Biome's `noDescendingSpecificity` is off: the stylesheet orders its rules by component, and reordering them to
   satisfy it would change which rule wins.
-- **`AGENTS.md` and `.agents/` are the agent guidance** ([Agent guidance](#agent-guidance)).
+- **`AGENTS.md`, `.agents/` and the three runtime guides hold the agent guidance** ([Agent
+  guidance](#agent-guidance)).
 
 ## Architecture
 
@@ -268,8 +269,10 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 
 ```
 scanmylib/
-├── .agents/                     # Rules, roles and skills, the expert reviewers included
-├── .claude/                     # Claude Code: settings and discovery links
+├── .agents/                     # Shared rules, roles and skills, the expert reviewers included
+├── .claude/                     # Claude Code: settings, runtime guide and discovery links
+├── .codex/                      # Codex: role registrations and runtime guide
+├── .gemini/                     # Antigravity: runtime guide
 ├── .github/
 │   ├── pull_request_template.md # The body of every pull request, with its checklist
 │   └── workflows/               # CI (the gate on every pull request and every push to main), the release, and the weekly vulnerability scan
@@ -286,7 +289,7 @@ scanmylib/
 ├── .env.example                 # The settings of a stack, with their defaults
 ├── CHANGELOG.md                 # The notes of each release
 ├── AGENTS.md                    # The session manual for AI agents
-├── CLAUDE.md                    # Imports the session manual
+├── CLAUDE.md                    # Imports the session manual and Claude Code's runtime guide
 ├── CREDITS.md                   # External work reused, with its terms
 ├── compose.yaml                 # The services of a stack
 ├── LICENSE
@@ -398,12 +401,16 @@ against the domain. `.agents/rules/conventions.md` states them, and a rules file
 Agents work from four kinds of documents, each with one job, so that a statement has one home and never drifts from a
 copy. `.agents/rules/documents.md` > Where a statement lives says what goes where. The reasons:
 
-- **`AGENTS.md` is the session manual** because Claude Code loads it whole into every session, through the import of
-  `CLAUDE.md`: each line costs every session, so it holds only what every session needs.
+- **`AGENTS.md` is the session manual** because every client loads it whole when a session starts, Claude Code
+  through the import of `CLAUDE.md`: each line costs every session, so it holds only what every session needs.
+- **The guidance is shared between the clients,** Claude Code, Codex and Antigravity, so that a rule, a skill or a role
+  is written once, in `.agents/`: Claude Code discovers them through the relative links of `.claude/`, Codex registers
+  each role in `.codex/agents/`, and Antigravity defines its subagents from the shared roles. What differs between the
+  clients, how each starts an agent, invokes a skill and waits for a review, lives in a runtime guide per client.
 - **The rules live in `.agents/rules/`** because a file with `paths` loads only with the files it governs, and a rule
   stated there in full, with its reason, needs no second document. A load by `paths` can be missed, by a subagent in its
   own worktree or after a compaction, which is why each file has its line in `AGENTS.md`.
-- **The rules files follow concerns, not directories,** because a concern often spans several directories, where a
+- **The rules files follow concerns, not directories,** because a concern often spans several directories, where an
   `AGENTS.md` per directory would scatter its rules. The rules of each language have a file of their own, so that a
   session loads only those of the code it touches.
 - **Skills hold procedures** because a procedure matters only while its task runs, and a skill loads only then. A rule
@@ -413,20 +420,21 @@ copy. `.agents/rules/documents.md` > Where a statement lives says what goes wher
   moment it serves.
 - **This document holds the design and its reasons,** and states no rule, so that a rule changes in one place.
 - **An expert reviewer reads at least the rules files of its domain,** one hop away, so that it never chases a rule
-  across documents. It starts without the session's Claude instructions, which would cost it tokens on every turn and
-  could steer it: the rules that apply are the checkout's.
+  across documents. In Claude Code, it starts without the session's instructions, which would cost it tokens on every
+  turn and could steer it: the rules that apply are the checkout's.
 - **Each agent runs on the model and at the effort its task needs,** because every turn of every run pays for both, and
-  a review multiplies the runs: the stakes of the work where a plan or code is written, Opus where a review judges and a
-  miss costs most, Sonnet where written rules or a plan guide the check, Haiku for search, as
-  `.agents/rules/configuration.md` > Claude Code automation gives them. The stakes, not the size, choose the models that
-  plan and write, since the size says how much there is to check and the stakes what a mistake costs: reading the code
-  makes most of what these agents cost, and Opus charges half of what Fable charges for it, so Opus serves by default;
-  Fable serves where the stakes are high, at `high` for a plan, since a mistake in a plan costs every step after it,
-  and at `medium` for code, where its announcement measures it above Opus one effort level higher and a higher effort
-  costs it several times more; Sonnet writes the code of work whose stakes are low, guided by a checked plan and backed
-  by the review, which runs the same whatever the stakes. A low effort saves Haiku and Sonnet little and costs them
-  much quality, so they never run at it. The reviews that judge stay on Opus, since a review reads far more than it
-  writes, and Fable charges twice as much for what an agent reads.
+  a review multiplies the runs: `.agents/rules/configuration.md` > Agent automation gives each task its tier, and each
+  client the model of each tier. The stakes, not the size, choose the tier of the agents that plan and write, since the
+  size says how much there is to check and the stakes what a mistake costs. Claude Code's models show the reasons:
+  reading the code makes most of what these agents cost, and Opus charges half of what Fable charges for it, so Opus is
+  the `judge` tier, which serves by default; Fable, the `frontier` tier, serves where the stakes are high, at `high`
+  for a plan, since a mistake in a plan costs every step after it, and at `medium` for code, where its announcement
+  measures it above Opus one effort level higher and a higher effort costs it several times more; Sonnet, the
+  `checker` tier, writes the code of work whose stakes are low, guided by a checked plan and backed by the review,
+  which runs the same whatever the stakes. A low effort saves Haiku and Sonnet little and costs them much quality, so
+  they never run at it. The reviews that judge stay on the `judge` tier, since a review reads far more than it writes,
+  and Fable charges twice as much for what an agent reads. Antigravity's `frontier` and `judge` tiers inherit the
+  session's model, since its subagents take no effort of their own.
 - **The history of a decision lives outside the repository,** with the project-management material, so the documents
   here describe only the present, with its reasons.
 
@@ -465,11 +473,12 @@ request, what a deployment checks, and how production's images are built. The re
   including the sandbox's tests that need the engine's environment, which CI lacks. Testing it again at each deployment
   would test the same commit again, slow each deployment, and build an image of the api's tests on the machine that runs
   production.
-- **Claude merges the release pull request, and the user deploys.** The merge publishes a release, which changes no
-  installation: what it holds, the version and the notes, the user approved before the pull request opened, and every
-  change it releases went through the user's review in its own pull request, so waiting for the user to merge it would
-  only delay the publication, as long as the conditions of the rule hold, without which the user merges it. A deployment
-  changes production, the user's machine and library, so only the user runs it.
+- **The session that runs the `release` skill merges the release pull request, and the user deploys.** The merge
+  publishes a release, which changes no installation: what it holds, the version and the notes, the user approved
+  before the pull request opened, and every change it releases went through the user's review in its own pull request,
+  so waiting for the user to merge it would only delay the publication, as long as the conditions of the rule hold,
+  without which the user merges it. A deployment changes production, the user's machine and library, so only the user
+  runs it.
 - **A deployment can still get the installation wrong, where no test of the commit looks:** it builds the images that
   day, on the current image of each base tag and, for the sandbox and the api, the Debian packages of the first build
   on that image, runs them with production's `.env`, and starts the engine's environment that the machine's sandbox
@@ -509,40 +518,43 @@ the built-in `/code-review`.
 - **It runs in its own subagent**, which never saw the code being written, so the review stays independent of the
   session that wrote the code, and that session keeps its context: the experts report to the review, which waits for
   all of them.
-- **An interactive review runs in the background.** In the foreground, it can hand back when its first turn ends, while
-  its triage and its experts still run, and their answers then reach the session instead. In the background, Claude
-  Code keeps a fork running until it hands back its report, and delivers its agents' answers to it. Under `claude -p`,
-  which waits for each agent, or with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` set, it runs in the foreground.
-- **The review keeps its prompt cache warm while its agents run,** with a sleep in the background started again at each
-  turn of the wait: a subagent's cache lasts five minutes, the experts often take longer, and a context written again
-  whole costs a cache write where a warm one costs a read.
+- **The coordinator waits for every report,** each client its own way. In Claude Code, an interactive review runs in
+  the background: in the foreground, it can hand back when its first turn ends, while its triage and its experts still
+  run, and their answers then reach the session instead; in the background, Claude Code keeps a fork running until it
+  hands back its report, and delivers its agents' answers to it. Under `claude -p`, which waits for each agent, or with
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` set, it runs in the foreground. Codex waits with its native operation, and
+  its session relays the briefs where it cannot nest agents. Antigravity runs the coordinator as a subagent of its own,
+  which receives the completion messages of the others.
+- **In Claude Code, the review keeps its prompt cache warm while its agents run,** with a sleep in the background
+  started again at each turn of the wait: a subagent's cache lasts five minutes, the experts often take longer, and a
+  context written again whole costs a cache write where a warm one costs a read.
 - **One expert per domain, in parallel.** Correctness reviews every diff, and conventions every diff that holds code or
   configuration. Architecture, tests, performance, security and documentation join when the diff touches their domain,
   and so do the project's own experts: isolation (the sandbox, the guards of the scripts, the Dockerfiles and
   `compose.yaml`) and Android. The goal expert joins when the review has the plan of the work. Each expert is an agent
-  of `.agents/roles/`, on Opus for bugs, security, isolation, architecture, the app and performance, and on Sonnet
-  for conventions, tests, documentation and the goal, which written rules or the plan guide. No expert can run a
-  command, so that no reviewed text can make it act.
+  of `.agents/roles/`, on the `judge` tier for bugs, security, isolation, architecture, the app and performance, and
+  on the `checker` tier for conventions, tests, documentation and the goal, which written rules or the plan guide. No
+  expert can run a command, in any client, so that no reviewed text can make it act.
 - **The goal expert checks the code against its plan,** which the review receives when the brief of the work gives one,
   through `.agents/skills/deliver-branch/SKILL.md` > Review, and its findings get a section of their own in the report:
   a change can pass every rule and still miss its goal, and nothing else in the review reads the plan; a section apart
   keeps a passing axis from hiding a failing one. The plan picks it, not the paths or the triage. It never judges the
   plan, which was checked before the code, as its size calls for. Without a plan it does not run, rather than read a
   goal into an issue whose text may not be the user's.
-- **A triage on Sonnet weighs the experts that the paths pick,** by what the diff holds, before any of them runs: an
-  expert pays a full reading of its rules, the diff and the code even when it has nothing to say, and the triage costs a
-  fraction of that. It keeps an expert when unsure, and never drops correctness, nor security and isolation on their
-  paths, nor documentation on an added file, whose content only it searches for a real document's name, nor narrows
-  what they read, since a missed expert costs more than a needless one, and a triage that reads the
+- **A triage on the `checker` tier weighs the experts that the paths pick,** by what the diff holds, before any of them
+  runs: an expert pays a full reading of its rules, the diff and the code even when it has nothing to say, and the
+  triage costs a fraction of that. It keeps an expert when unsure, and never drops correctness, nor security and
+  isolation on their paths, nor documentation on an added file, whose content only it searches for a real document's
+  name, nor narrows what they read, since a missed expert costs more than a needless one, and a triage that reads the
   diff can be steered by it.
-- **`/combined-review` runs the same experts in two agents,** a `review-panel` on Sonnet for the experts on Sonnet and
-  one on Opus for those on Opus, without the triage: each expert's run pays for reading its rules, the diff and the
-  code around it before it checks anything, and a panel pays for that once for all its experts. Each panel gets every
-  expert of its model and reads the whole diff, so that each expert's scope gate both drops it and adds it, by what the
-  diff holds, as the triage does. A panel holds several checklists, which makes a miss likelier than with one expert per
-  agent, so it takes its experts one at a time, those whose miss costs most first; the workflow takes that risk for the
-  cost. The combined review reads the procedure, the contract and the experts' definitions of the expert review rather
-  than copying them, so that each rule of review changes in one place.
+- **`/combined-review` runs the same experts in two agents,** a `review-panel` for the experts of the `checker` tier,
+  which check written rules and the goal, and one for those of the `judge` tier, without the triage: each expert's run
+  pays for reading its rules, the diff and the code around it before it checks anything, and a panel pays for that once
+  for all its experts. Each panel gets every expert of its tier and reads the whole diff, so that each expert's scope
+  gate both drops it and adds it, by what the diff holds, as the triage does. A panel holds several checklists, which
+  makes a miss likelier than with one expert per agent, so it takes its experts one at a time, those whose miss costs
+  most first; the workflow takes that risk for the cost. The combined review reads the procedure, the contract and the
+  experts' definitions of the expert review rather than copying them, so that each rule of review changes in one place.
 - **The fixes of blocking findings are checked against the findings they answer,** by their experts, by correctness,
   and by the experts whose concerns the fixes newly touch, such as tests for a new test, rather than by every expert
   whose paths they touch: a fix of three files can touch the paths of every domain, and only the experts it concerns

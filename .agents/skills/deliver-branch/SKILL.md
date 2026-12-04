@@ -8,11 +8,11 @@ description: Takes a branch of ScanMyLib whose code is written to a mergeable pu
 `AGENTS.md` > Workflow holds the rules of every session, and this skill those of commits, of their checks and of review,
 beside the steps that apply them. Below, `<base>` is `origin/main`, or the unmerged branch the work is stacked on, and
 `<worktree>` the branch's worktree, `~/Dev/scanmylib/.claude/worktrees/<topic>`. Every command of the branch below
-starts with `cd <worktree> &&`, as `.agents/rules/configuration.md` > Claude Code automation, "An agent given a worktree
-works only there" says, which a session that did not start in the branch's worktree reads before its first command.
-Write each file whose text you write, such as the findings that the fixes answer or a commit message, with the Write
-tool, never through a shell: in a heredoc, or in `git commit -m "…"`, the backquoted text that findings, plans and
-messages quote runs as commands. A command's output goes to its file by redirection. Give git a message from a file in a
+starts with `cd <worktree> &&`, as `.agents/rules/configuration.md` > Agent automation, "An agent given a worktree works
+only there" says, which a session that did not start in the branch's worktree reads before its first command. Write each
+file whose text you write, such as the findings that the fixes answer or a commit message, with a file-editing tool,
+never through a shell: in a heredoc, or in `git commit -m "…"`, the backquoted text that findings, plans and messages
+quote runs as commands. A command's output goes to its file by redirection. Give git a message from a file in a
 directory that `mktemp -d` creates outside the worktree, with `git commit -F <file>`.
 
 ## The brief
@@ -109,10 +109,11 @@ A contributor delivering their own branch has all of it.
    When the work has a plan, of any size, add `--plan` and the plan's absolute path, since the review's agents may run
    from another directory, and, when the brief gives a mock, `--mock` and its absolute path. Run one review at a time in
    a session: one started while another runs waits in the foreground, where it can hand back before its agents answer.
-   The review runs in the background, and its report reaches you as a message; under `claude -p`, or with
+   Launch the review and wait for its report as the active client's runtime guide says: in Claude Code, it runs in the
+   background, and its report reaches you as a message; under `claude -p`, or with
    `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` set, it runs in the foreground, and its report is the result of the call.
-   Wait for it before you settle anything. A report that says one of its agents still runs was handed back too
-   soon, as "A review that hands back too soon" below says. Claude Code loads the skills and agents of the session's
+   Wait for it before you settle anything. A report that says one of its agents still runs was handed back too soon, as
+   "A review that hands back too soon" below says. The review follows the skills and roles of the session's trusted
    directory, not the branch's: a session that did not start in the branch's worktree reviews and fixes it with its own
    definitions, and one started there with the branch's own. When the branch changes the skills or agents that review or
    fix it, the pull request names the definitions that reviewed it, and says when they are not the branch's.
@@ -121,19 +122,19 @@ A contributor delivering their own branch has all of it.
    findings of the review: whoever holds the plan revises it and has it checked again as their own instructions say, and
    has its remaining slices written again, or, for a branch without a plan, the contributor changes the design
    themselves and writes the code again; then shape the history again, as [Shape the history](#shape-the-history) says,
-   and review the whole branch once again, as the first review does. When the revised
-   branch needs a change of design, or of the output that the mock settles, again, from its review or from a fixer,
-   stop: tell the user, or, when the user does not follow the work, say in your final report, with the findings, as
-   "Review before pushing" says. Otherwise, give the findings to fix to a new `fixer` agent, on the model and at the
-   effort that `.agents/rules/configuration.md` > Claude Code automation gives for the stakes of the work: those that
-   the plan states at its top, or, for a branch without a plan, those that its contributor gives, and `normal` when none
-   are given. Pass them through the Agent tool's `model` and `effort` wherever they differ from its definition's, which
-   stands for the `normal` stakes. Give it its brief: the
-   worktree and its base, the purpose of the branch, each verified finding with its severity, the commit each fix
-   belongs to, and, for a finding against the plan, the paths of the plan and of its mock. It fixes the blocking
-   findings first, and commits each fix as a `fixup!` commit, or as an `amend!` commit for a commit message, as [Fold
-   review fixes](#fold-review-fixes) shows. The brief names no check: the fixer runs those its definition gives, and the
-   commits are checked again once the fixes are folded, as [Fold review fixes](#fold-review-fixes) says.
+   and review the whole branch once again, as the first review does. When the revised branch needs a change of design,
+   or of the output that the mock settles, again, from its review or from a fixer, stop: tell the user, or, when the
+   user does not follow the work, say in your final report, with the findings, as "Review before pushing" says.
+   Otherwise, give the findings to fix to a new `fixer` agent, on the model and at the effort that
+   `.agents/rules/configuration.md` > Agent automation gives for the stakes of the work: those that the plan states at
+   its top, or, for a branch without a plan, those that its contributor gives, and `normal` when none are given. Pass
+   them through the active client's model and effort settings wherever they differ from its definition's, which stands
+   for the `normal` stakes. Give it its brief: the worktree and its base, the purpose of the branch, each verified
+   finding with its severity, the commit each fix belongs to, and, for a finding against the plan, the paths of the plan
+   and of its mock. It fixes the blocking findings first, and commits each fix as a `fixup!` commit, or as an `amend!`
+   commit for a commit message, as [Fold review fixes](#fold-review-fixes) shows. The brief names no check: the fixer
+   runs those its definition gives, and the commits are checked again once the fixes are folded, as [Fold review
+   fixes](#fold-review-fixes) says.
 3. Before you fold them, check the fixes of blocking findings, when the fixer fixed any: write the blocking findings
    that the fixer fixed, as the review reported them, to a file in a directory that `mktemp -d` creates outside the
    worktree, and run `/combined-review <the commit before the first fix>...<end> --fixes <file>`, where `<end>` is,
@@ -151,14 +152,14 @@ A contributor delivering their own branch has all of it.
    request otherwise. Name in the pull request every fix that no expert checked: the fixes of should-fix and nit
    findings outside the checked range, and this fixer's. Then fold them, as [Fold review fixes](#fold-review-fixes)
    says.
-5. **A review that hands back too soon:** if the review hands back a report that says one of its agents still runs,
-   or an answer of one of its agents reaches you rather than the review, the review handed back too
-   soon: set its report aside and act on none of it. Stop, and tell the user, or, when the user does not follow the
-   work, say in your final report: the answers that reached you, what you already started from that report, such as a
-   fixer and its commits, in a check of fixes the path of its `--fixes` file, and the detached worktrees outside the
-   repository that `cd <worktree> && git worktree list` shows, which this review or another one still running may use.
-   Remove none of them and run no review again: the review's agents may still be running, and only the user decides
-   what happens next.
+5. **A review that hands back too soon:** if the review hands back a report that says one of its agents still runs, or
+   an answer of one of its agents reaches you rather than the review, outside what the active client's runtime guide has
+   a session relay, the review handed back too soon: set its report aside and act on none of it. Stop, and tell the
+   user, or, when the user does not follow the work, say in your final report: the answers that reached you, what you
+   already started from that report, such as a fixer and its commits, in a check of fixes the path of its `--fixes`
+   file, and the detached worktrees outside the repository that `cd <worktree> && git worktree list` shows, which this
+   review or another one still running may use. Remove none of them and run no review again: the review's agents may
+   still be running, and only the user decides what happens next.
 
 ## Push the branch and watch its CI
 
@@ -200,11 +201,11 @@ of its CI, a move onto its base or a revised design.
 
 1. Commit each fix with `cd <worktree> && git commit --fixup=<commit>`, naming the commit it belongs to. A fix to the
    message of a commit goes in an `amend!` commit, since a `fixup!` commit keeps the message of its target: in a
-   directory that `mktemp -d` creates outside the worktree, write, with the Write tool, a file whose first line is
+   directory that `mktemp -d` creates outside the worktree, write, with a file-editing tool, a file whose first line is
    `amend! ` followed by the header of the commit, whole, as `git log -1 --format=%s <commit>` prints it, since
-   autosquash matches that line, then a blank line and the whole new message; run
-   `cd <worktree> && GIT_EDITOR="cp <file>" git commit --fixup=reword:<commit>`, or `--fixup=amend:<commit>` to fold the
-   staged changes with it, and remove the directory. Neither `-m` nor `-F` combines with these forms.
+   autosquash matches that line, then a blank line and the whole new message; run `cd <worktree> && GIT_EDITOR="cp
+   <file>" git commit --fixup=reword:<commit>`, or `--fixup=amend:<commit>` to fold the staged changes with it, and
+   remove the directory. Neither `-m` nor `-F` combines with these forms.
 2. Run `cd <worktree> && GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`. Git before 2.44 ignores
    `--autosquash` without `-i`, and the `-i` form works with every version.
 3. Check that `cd <worktree> && git log --format='%h %s' <base>..HEAD` lists no `fixup!`, `amend!` or `squash!`

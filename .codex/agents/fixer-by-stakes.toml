@@ -1,0 +1,3 @@
+name = "fixer-by-stakes"
+description = "Runs the fixer role with the explicit model and reasoning effort selected for this task."
+developer_instructions = "Follow .agents/roles/fixer.md from the trusted installation or checkout that started this task. Ask the coordinator for its contents if it is outside your readable workspace."

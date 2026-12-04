@@ -142,6 +142,11 @@ run as the user, with the user's rights (they could edit the checks
 themselves). Review what a branch changes in `scripts/`, `compose.yaml` and
 the Dockerfiles before running it.
 
+The expert reviewers read text that a branch's author controls. They cannot
+run a command in any client, and cannot write a file in Claude Code and
+Antigravity; in Codex they keep the session's file-editing tool, so a pull
+request that someone else wrote is not reviewed there.
+
 ### What is checked
 
 Branches are tried on a development stack (`AGENTS.md`), next to production.

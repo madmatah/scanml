@@ -68,15 +68,16 @@ Production runs on this machine, from the main checkout, `~/Dev/scanmylib`, and 
 - **In a worktree, its own guidance prevails.** Claude Code also loads the session manual and the rules of the main
   checkout, which encloses the worktree: those of production's release, which may be older. Where they differ, follow
   the worktree's, which describe the code you change.
-- **Parallel sessions:** when several Claude sessions work at the same time, each owns one worktree and its pull
+- **Parallel sessions:** when several sessions work at the same time, each owns one worktree and its pull
   request, from its plan to its review fixes, and never works in another session's worktree. Review fixes go to a new
   `fixer` agent in that worktree, as `.agents/skills/deliver-branch/SKILL.md` > Review says, never back to the agent
   that wrote the branch, whose context only grows. The coordinating session is the one that started the others, or the
   one the user names.
-- **Give searches and explorations to cheaper agents,** on the model and at the effort that
-  `.agents/rules/configuration.md` > Claude Code automation gives for the task, through the Agent tool's `model` and
-  `effort`. An agent defined in `.agents/roles/` runs as its definition says, unless a procedure sets its model or its
-  effort.
+- **Give searches and explorations to cheaper agents,** where the client has them, on the model and at the effort
+  that `.agents/rules/configuration.md` > Agent automation gives for the task. An agent defined in `.agents/roles/`
+  runs as its definition says, unless a procedure sets its model or its effort. How a client starts an agent, invokes
+  a skill and waits for a review is in its runtime guide: `.claude/runtime.md` in Claude Code, `.codex/runtime.md` in
+  Codex and `.gemini/runtime.md` in Antigravity.
 - **The development stack:** in a new worktree, run `scripts/dev-env.sh` once. It writes the `.env` of the single
   development slot: project and images `scanmylib-dev`, port 8770, its own data next to production's, a test library,
   and production's OCR models, read-only. `scripts/dev.sh up` then starts the api with the fake OCR, and
@@ -133,20 +134,22 @@ Production runs on this machine, from the main checkout, `~/Dev/scanmylib`, and 
 
 ## Rules
 
-Each file of `.agents/rules/` holds the rules of one concern, in full. Claude Code loads a file with `paths` when you
-read or edit a file that matches them, but a subagent in its own worktree or a compacted session can miss that load:
-read the file before you do what its line says.
+Each file of `.agents/rules/` holds the rules of one concern, in full. Read `repository.md` when a session starts,
+and each other file before you do what its line says, after a compaction and in a new worktree too. Claude Code also
+loads `repository.md` in every session, and a file with `paths` when you read or edit a file that matches them, but a
+subagent in its own worktree or a compacted session can miss that load, and Codex and Antigravity load none.
 
-- `repository.md`: loaded in every session.
-- `conventions.md`: for any code, test or configuration, scripts and the commands of Claude Code settings included.
+- `repository.md`: for every session.
+- `conventions.md`: for any code, test or configuration, scripts and the commands of a client's settings included.
 - `python.md`: for any Python file.
 - `kotlin.md`: for the app's Kotlin, Gradle scripts and resources.
 - `web.md`: for the web UI.
 - `bash.md`: for any shell script.
 - `architecture.md`: for any source code, test or build file, and before adding a dependency.
 - `configuration.md`: for a build file, a lock, a Dockerfile, `compose.yaml`, CI, the configuration of a formatter,
-  linter or type checker, Claude Code settings, skills or agents, before adding or upgrading a dependency, even with a
-  command that edits no file you read, and before giving a task to an agent or making a web request.
+  linter or type checker, the settings of Claude Code, Codex or Antigravity, skills or agents, before adding or
+  upgrading a dependency, even with a command that edits no file you read, and before giving a task to an agent or
+  making a web request.
 - `sandbox.md`: for the OCR sandbox, `compose.yaml`, a Dockerfile, `.env.example`, the scripts, the `running-tests`
   skill, the app's manifest, the vulnerability scan's workflow, and the api's code that reads the sandbox's results.
 - `releases.md`: for `VERSION`, `CHANGELOG.md`, and the release and deployment scripts, workflow and skill.

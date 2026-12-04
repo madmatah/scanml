@@ -1,5 +1,8 @@
 ---
 paths:
+  - ".codex/**"
+  - ".claude/runtime.md"
+  - ".gemini/**"
   - "server/pyproject.toml"
   - "server/requirements*.lock"
   - "**/Dockerfile"
@@ -165,7 +168,7 @@ paths:
     sandbox and the gate's Python tools, a new `python3` on the host, or a new Android SDK, and after a change to an
     ignored file that the areas read, such as the worktree's `.env` or `android/local.properties`.
 
-## Claude Code automation
+## Agent automation
 
 - **No hook, skill or agent runs text taken from a pull request or a reviewed file** as a command, and no setting widens
   permissions.
@@ -180,30 +183,62 @@ paths:
   issue, and a general description of the need: never other text from an agent's brief, the repository or the
   project-management material, which may be private, and which text planted in a page or an issue could ask the agent
   to send.
-- **Each agent runs on the model and at the effort its task needs,** named in the frontmatter of an agent or a forked
-  skill (`model`, `effort`), or passed through the Agent tool's `model` and `effort` when a session gives a task to an
-  agent without a definition, or sets a defined agent's model or effort where a procedure says so, since every turn of
-  every run pays for both:
-  - the stakes of a piece of work choose the model and the effort of the agents that plan it, check its plan, write its
-    code and fix it, whatever its size, as the line on the stakes below gives them;
-  - Opus judges where a miss costs most: hunting bugs, security, the sandbox's isolation, architecture, the app's
-    platform, performance, verifying findings, since a review reads far more than it writes, and Fable charges twice as
-    much for what an agent reads;
-  - Sonnet sorts, maps the code that a piece of work meets, and checks a change against written rules or its plan, or
-    the tests of a change against the rules of testing, where it gives the best quality for its price;
-  - Haiku searches and lists;
-  - Haiku and Sonnet run at `medium` or higher, since a low effort costs them much quality for little saving, and
-    Haiku's price leaves room for `high`;
-  - Opus runs at `high`, apart from the stakes that say `medium`, and from an expert that runs alone and that a check of
-    fixes picks only to confirm its own findings, which `.agents/skills/expert-review/SKILL.md` > Classify runs one
-    level lower, while a `review-panel` runs at the effort of its definition, whatever its experts;
-    Fable runs only where the stakes say; any other `high` of Fable, and any `xhigh` or `max`, needs a reason that
-    `docs/foundations.md` gives;
-  - the sizes of work are those that whoever plans it states: mechanical work applies a known recipe, such as a sync
-    with a template the project follows, a rename across files or a migration with a recipe; normal work adds no
-    module, no public interface and no decision that changes the project; large work is the rest;
-  - the stakes of a piece of work, `low`, `normal` or `high`, say what a mistake in it costs. Its contributor gives
-    them, and they are `normal` when nobody does; the plan states them at its top. `low`: the plan and its check on
-    Opus at `medium`, the implementation on Sonnet at `high`, the fixes on Opus at `medium`; `normal`: all four on Opus
-    at `high`; `high`: the plan and its check on Fable at `high`, the implementation and the fixes on Fable at
-    `medium`. The review's agents run as their definitions say, whatever the stakes.
+- **A skill that only the user invokes says so to each client,** so that no session starts it on its own:
+  `disable-model-invocation: true` in the frontmatter of its `SKILL.md` for Claude Code, and
+  `allow_implicit_invocation: false` under `policy` in its `agents/openai.yaml` for Codex.
+- **Each agent runs on the model and at the effort its task needs,** since every turn of every run pays for both.
+  Identify the tier and the effort of its task in the tables below, then look up the model that [Client model
+  mappings](#client-model-mappings) gives that tier for the active client. The stakes of a piece of work, `low`,
+  `normal` or `high`, say what a mistake in it costs: its contributor gives them, they are `normal` when nobody does,
+  and the plan states them at its top. Its size says how much there is to check, and is the one that whoever plans it
+  states: mechanical work applies a known recipe, such as a sync with a template the project follows, a rename across
+  files or a migration with a recipe; normal work adds no module, no public interface and no decision that changes the
+  project; large work is the rest.
+
+| Tier | Work | Reason |
+|---|---|---|
+| `frontier` | Planning, criticism, implementation and fixes of work whose stakes are high | The most capable model is kept for the mistakes that cost most. |
+| `judge` | Correctness, security, the sandbox's isolation, architecture, the app's platform, performance, verifying findings and fixes | A missed defect costs more than one more reading of the code. |
+| `checker` | Triage, mapping the code that a piece of work meets, tests, conventions, documentation and checking a change against its plan | The evidence and written criteria guide these checks. |
+| `searcher` | Searching and listing | A reliable, inexpensive search leaves more of the budget for judgment. |
+
+The stakes of a piece of work choose the tier and the effort of the agents that plan it, check its plan, write its code
+and fix it, whatever its size:
+
+| Stakes | Plan and its check | Implementation | Fixes |
+|---|---|---|---|
+| `low` | `judge` at `medium` | `checker` at `high` | `judge` at `medium` |
+| `normal` | `judge` at `high` | `judge` at `high` | `judge` at `high` |
+| `high` | `frontier` at `high` | `frontier` at `medium` | `frontier` at `medium` |
+
+A review's agents run on the tier that each role declares in its body (`Tier:`), read in the trusted checkout, and at
+the effort of its definition, whatever the stakes. The review's coordinator and its panels run at `high`, a
+`review-panel` at the effort of its definition whatever its experts. Triage and the mapping of code use `checker` at
+`medium`, and a simple search `searcher` at `medium`. An expert that runs alone and that a check of fixes picks only to
+confirm its own findings runs one effort level lower, never below `medium`, where the client sets an effort per run, as
+`.agents/skills/expert-review/SKILL.md` > Classify says.
+
+Claude Code runs `checker` and `searcher` at `medium` or higher, since a low effort costs them much quality for little
+saving. An Antigravity subagent takes only the model that its tier maps to, and no effort of its own: `frontier` and
+`judge` map to `inherit`, so that they keep the model and the effort of the session that starts them. Any `xhigh` or
+`max` effort, and `frontier` at `high` anywhere but the plan of high-stakes work and its check, needs a reason that
+`docs/foundations.md` gives.
+
+### Client model mappings
+
+| Tier | Claude Code model | Codex model | Antigravity model |
+|---|---|---|---|
+| `frontier` | `fable` | `gpt-6.2-astra` | `inherit` |
+| `judge` | `opus` | `gpt-6.2-sol` | `inherit` |
+| `checker` | `sonnet` | `gpt-6.1-terra` | `flash` |
+| `searcher` | `haiku` | `gpt-6-luna` | `flash` |
+
+Where a client maps the `judge` and `checker` tiers to one model, the two panels of a combined review still share their
+reads within each panel, with no saving between them.
+
+Each role's native settings follow its tier and its effort: `model` and `effort` in the frontmatter of a role or of a
+forked skill, which Claude Code reads, and `model` and `model_reasoning_effort` in a role's registration of
+`.codex/agents/`; Antigravity defines its subagents from the shared roles, and takes the mapped model when it starts
+one. A change of a mapping, or of a role's tier, updates the roles, the forked skills and the registrations it reaches
+in the same change. For stakes other than `normal`, the active client's runtime guide says how a session passes the
+model and the effort: `.claude/runtime.md`, `.codex/runtime.md` or `.gemini/runtime.md`.

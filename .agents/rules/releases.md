@@ -26,10 +26,11 @@ chooses.
   format.
 - **Nothing else is merged while a release pull request is open,** since a feature, a fix or a breaking change merged in
   between is missing from its notes, and the release workflow then publishes nothing.
-- **Claude merges the release pull request, and no other:** the user approves the version and the notes before its pull
-  request opens, and every change it releases was reviewed and merged by the user in its own pull request, so a release
-  runs from its preparation to its publication without waiting for a merge. Claude merges it only when each of these
-  holds, and otherwise tells the user which one fails and leaves the merge to them:
+- **The session that runs the `release` skill merges the release pull request, and no other:** the user approves the
+  version and the notes before its pull request opens, and every change it releases was reviewed and merged by the user
+  in its own pull request, so a release runs from its preparation to its publication without waiting for a merge. The
+  session merges it only when each of these holds, and otherwise tells the user which one fails and leaves the merge to
+  them:
   - the release pull request changes only `VERSION` and `CHANGELOG.md`;
   - CI passes on the release pull request;
   - the OCR sandbox's unit tests that need an engine's environment passed on the commit of `main` it releases, as "A

@@ -1,0 +1,1 @@
+../../.agents/roles/goal-reviewer.md

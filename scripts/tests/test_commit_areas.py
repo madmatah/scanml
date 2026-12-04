@@ -29,6 +29,7 @@ AREAS_OF_EACH_PATH = {
     ".claude/settings.json": [],
     "docs/foundations.md": [],
     "AGENTS.md": [],
+    "CLAUDE.md": [],
     "README.md": [],
     "CREDITS.md": [],
     "CHANGELOG.md": [],

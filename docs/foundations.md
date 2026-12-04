@@ -269,7 +269,7 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 ```
 scanmylib/
 ├── .agents/                     # Rules, roles and skills, the expert reviewers included
-├── .claude/                     # Claude Code: settings
+├── .claude/                     # Claude Code: settings and discovery links
 ├── .github/
 │   ├── pull_request_template.md # The body of every pull request, with its checklist
 │   └── workflows/               # CI (the gate on every pull request and every push to main), the release, and the weekly vulnerability scan
@@ -286,6 +286,7 @@ scanmylib/
 ├── .env.example                 # The settings of a stack, with their defaults
 ├── CHANGELOG.md                 # The notes of each release
 ├── AGENTS.md                    # The session manual for AI agents
+├── CLAUDE.md                    # Imports the session manual
 ├── CREDITS.md                   # External work reused, with its terms
 ├── compose.yaml                 # The services of a stack
 ├── LICENSE
@@ -397,8 +398,8 @@ against the domain. `.agents/rules/conventions.md` states them, and a rules file
 Agents work from four kinds of documents, each with one job, so that a statement has one home and never drifts from a
 copy. `.agents/rules/documents.md` > Where a statement lives says what goes where. The reasons:
 
-- **`AGENTS.md` is the session manual** because every session loads it whole: each line costs every session, so it holds
-  only what every session needs.
+- **`AGENTS.md` is the session manual** because Claude Code loads it whole into every session, through the import of
+  `CLAUDE.md`: each line costs every session, so it holds only what every session needs.
 - **The rules live in `.agents/rules/`** because a file with `paths` loads only with the files it governs, and a rule
   stated there in full, with its reason, needs no second document. A load by `paths` can be missed, by a subagent in its
   own worktree or after a compaction, which is why each file has its line in `AGENTS.md`.

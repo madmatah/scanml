@@ -75,7 +75,11 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
   inner layers.
 - **OCR output is kept as the engine produces it.** No code compensates for the mistakes of a particular model, and raw
   LaTeX stays as it is: the display is fixed generically, as KaTeX renders formulas in the web UI.
-- **Nothing is hard-deleted from the library:** a deleted document or page moves to `LIBRARY_DIR/.trash/`.
+- **Nothing is hard-deleted from the library:** a deleted document or page moves to `LIBRARY_DIR/.trash/`, and the
+  folder that the store keeps for it, `LIBRARY_DIR/.store/<document id>/` or `LIBRARY_DIR/.store/<document id>/<page
+  id>/`, moves into its trash folder with it, under `store/` and the same ids, with the scan and every reading it
+  holds. A name of a document's folder goes without the trash only when it is a hard link to a file that the store
+  keeps for the same page, which loses nothing.
 
 ## Stored and shared data
 

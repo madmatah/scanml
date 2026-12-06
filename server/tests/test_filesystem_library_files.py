@@ -37,6 +37,11 @@ EARLIER_READING = {
     MARKDOWN_PATH: b"v1",
 }
 LATER_READING = {FIRST_ILLUSTRATION_PATH: b"j1", RAW_RESULT_PATH: b'{"v": 2}', MARKDOWN_PATH: b"v2"}
+DOCUMENT_FILES = ("document.md", "document.json")
+DOCUMENT_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+PAGE_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+SCAN_AND_CURRENT_READING_FILE_COUNT = 1 + len(LATER_READING)
+SCAN_AND_EVERY_READING_FILE_COUNT = 1 + len(EARLIER_READING) + len(LATER_READING)
 LONGER_KEY = f"{KEY}_1"
 LONGER_KEY_ILLUSTRATION_PATH = f"images/{LONGER_KEY}_2.jpg"
 SOMEONE_S_NOTES = b"notes that someone keeps beside the page"
@@ -104,6 +109,173 @@ def capture_published_reading(files: FilesystemLibrary, stored_reading: Path) ->
 class TrashedTwice(NamedTuple):
     first_trash: Path | None
     second_trash: Path | None
+
+
+class Trashed(NamedTuple):
+    returned_trash_folder: Path | None
+    trash_folders: list[Path]
+    trashed_files: dict[str, tuple[int, int]]
+    published_files: dict[str, tuple[int, int]]
+    stored_files: dict[str, tuple[int, int]]
+    left_files: dict[str, tuple[int, int]]
+    left_stored_files: dict[str, tuple[int, int]]
+
+
+class DocumentTrashedApartFromItsStore(NamedTuple):
+    returned_trash_folder: Path | None
+    trash_folder_names: list[str]
+    stored_files: dict[str, tuple[int, int]]
+    files_of_the_store_s_trash_folder: dict[str, tuple[int, int]]
+    left_stored_files: dict[str, tuple[int, int]]
+    is_a_name_left_to_the_document: bool
+    what_stood_at_the_document_s_name: tuple[int, int]
+    trash_folders: dict[str, tuple[int, int]]
+
+
+class DocumentTrashedBesideALink(NamedTuple):
+    trash_folder_names: list[str]
+    names_where_the_link_leads_before: list[str]
+    names_where_the_link_leads: list[str]
+
+
+class TrashedAgain(NamedTuple):
+    returned_trash_folder: Path | None
+    trashed_files: dict[str, tuple[int, int]]
+
+
+class PageTrashedBesideAnImage(NamedTuple):
+    found_images: dict[str, tuple[int, int]]
+    left_images: dict[str, tuple[int, int]]
+
+
+def locate_stored_document(files: FilesystemLibrary) -> Path:
+    return files.root / ".store" / DOCUMENT_ID
+
+
+def locate_stored_page_of_the_document(files: FilesystemLibrary) -> Path:
+    return locate_stored_document(files) / PAGE_ID
+
+
+def store_the_scan_of_the_page_of_the_document(files: FilesystemLibrary) -> Path:
+    stored_scan = locate_stored_page_of_the_document(files) / "scan.jpg"
+    stored_scan.parent.mkdir(parents=True)
+    stored_scan.write_bytes(SCAN)
+    return stored_scan
+
+
+def store_and_publish_a_page_read_twice(files: FilesystemLibrary) -> None:
+    stored_page = locate_stored_page_of_the_document(files)
+    files.publish_scan(SLUG, KEY, "jpg", store_the_scan_of_the_page_of_the_document(files))
+    for name, contents in (("earlier", EARLIER_READING), ("later", LATER_READING)):
+        stored_reading = stored_page / "readings" / name
+        for path, content in contents.items():
+            (stored_reading / path).parent.mkdir(parents=True, exist_ok=True)
+            (stored_reading / path).write_bytes(content)
+        files.publish_reading(
+            SLUG, KEY, stored_reading, list(contents), stored_page=stored_page, page_has_reading=name == "later"
+        )
+
+
+def locate_folder_elsewhere(files: FilesystemLibrary) -> Path:
+    return files.root.with_name("kept-elsewhere")
+
+
+def replace_the_document_s_folder_with_a_link_to_a_folder_elsewhere(files: FilesystemLibrary) -> None:
+    files.document_dir(SLUG).rmdir()
+    files.document_dir(SLUG).symlink_to(locate_folder_elsewhere(files))
+
+
+def replace_the_document_s_folder_with_a_link_to_nothing(files: FilesystemLibrary) -> None:
+    files.document_dir(SLUG).rmdir()
+    files.document_dir(SLUG).symlink_to(locate_folder_elsewhere(files) / "missing")
+
+
+def replace_the_document_s_folder_with_a_file(files: FilesystemLibrary) -> None:
+    files.document_dir(SLUG).rmdir()
+    files.document_dir(SLUG).write_bytes(SOMEONE_S_NOTES)
+
+
+def put_a_folder_named_store_in_the_document_s_folder(files: FilesystemLibrary) -> None:
+    put_file(files, "store/notes", SOMEONE_S_NOTES)
+
+
+def put_a_file_named_store_in_the_document_s_folder(files: FilesystemLibrary) -> None:
+    put_file(files, "store", SOMEONE_S_NOTES)
+
+
+def put_a_link_named_store_in_the_document_s_folder(files: FilesystemLibrary) -> None:
+    (files.document_dir(SLUG) / "store").symlink_to(locate_folder_elsewhere(files))
+
+
+DOCUMENT_FOLDERS_THAT_HOLD_A_LINK_ON_THE_WAY_OF_THE_STORE = (
+    ("a symbolic link to a folder elsewhere", replace_the_document_s_folder_with_a_link_to_a_folder_elsewhere),
+    ("a symbolic link to nothing", replace_the_document_s_folder_with_a_link_to_nothing),
+    ("a folder that holds a symbolic link named store", put_a_link_named_store_in_the_document_s_folder),
+)
+DOCUMENT_FOLDERS_THAT_CANNOT_TAKE_THE_STORE = (
+    *DOCUMENT_FOLDERS_THAT_HOLD_A_LINK_ON_THE_WAY_OF_THE_STORE,
+    ("a file", replace_the_document_s_folder_with_a_file),
+    ("a folder that holds a folder named store", put_a_folder_named_store_in_the_document_s_folder),
+    ("a folder that holds a file named store", put_a_file_named_store_in_the_document_s_folder),
+)
+
+
+def make_folder_elsewhere_with_someone_s_notes(files: FilesystemLibrary) -> Path:
+    folder_elsewhere = locate_folder_elsewhere(files)
+    folder_elsewhere.mkdir()
+    (folder_elsewhere / "notes").write_bytes(SOMEONE_S_NOTES)
+    return folder_elsewhere
+
+
+def put_a_link_at_the_name_once_its_folder_is_asked_for(
+    monkeypatch: pytest.MonkeyPatch, name: Path, link_target: Path
+) -> None:
+    """An os.mkdir that makes folders as the real one, once a link took the name, as another process would."""
+    make_folder = os.mkdir
+
+    def put_the_link_then_make_the_folder(path: str | os.PathLike[str], mode: int = 0o777) -> None:
+        if Path(path) == name:
+            name.symlink_to(link_target)
+        make_folder(path, mode)
+
+    monkeypatch.setattr(os, "mkdir", put_the_link_then_make_the_folder)
+
+
+def identify_trashed_files(files: FilesystemLibrary) -> dict[str, tuple[int, int]]:
+    return {
+        path.relative_to(trash_folder).as_posix(): identify_file(path)
+        for trash_folder in files.trash.iterdir()
+        for path in trash_folder.rglob("*")
+        if not path.is_dir()
+    }
+
+
+def capture_trashed(
+    files: FilesystemLibrary,
+    returned_trash_folder: Path | None,
+    published_files: dict[str, tuple[int, int]],
+    stored_files: dict[str, tuple[int, int]],
+) -> Trashed:
+    document_folder = files.document_dir(SLUG)
+    return Trashed(
+        returned_trash_folder=returned_trash_folder,
+        trash_folders=sorted(files.trash.iterdir()),
+        trashed_files=identify_trashed_files(files),
+        published_files=published_files,
+        stored_files=stored_files,
+        left_files=identify_files_under(document_folder) if document_folder.exists() else {},
+        left_stored_files=identify_files_under(files.root / ".store"),
+    )
+
+
+def select_trashed_names_of_the_document(trashed: Trashed) -> dict[str, tuple[int, int]]:
+    return {path: file for path, file in trashed.trashed_files.items() if not path.startswith("store/")}
+
+
+def select_trashed_store(trashed: Trashed) -> dict[str, tuple[int, int]]:
+    return {
+        path.removeprefix("store/"): file for path, file in trashed.trashed_files.items() if path.startswith("store/")
+    }
 
 
 def read_files_under(folder: Path) -> dict[str, bytes]:
@@ -811,37 +983,385 @@ class TestTheLibraryFiles:
                 assert published_reading.published_files == published_reading.stored_files
 
     class TestTheTrashPageMethod:
-        class TestWhenThePageHasAScanAndAnOcrOutput:
-            @pytest.fixture(autouse=True)
-            def page_trash(self, files: FilesystemLibrary) -> Path | None:
-                files.publish_scan(SLUG, KEY, "jpg", store_scan(files))
-                publish_a_reading(files, "reading", READING_WITHOUT_ILLUSTRATION)
-                return files.trash_page(SLUG, KEY, "jpg")
+        class TestWhenTheStoreKeepsThePageAndItsTwoReadings:
+            @pytest.fixture
+            def trashed_page(self, files: FilesystemLibrary) -> Trashed:
+                store_and_publish_a_page_read_twice(files)
+                published_files = identify_files_under(files.document_dir(SLUG))
+                stored_files = identify_files_under(files.root / ".store")
+                page_trash = files.trash_page(SLUG, KEY, "jpg", locate_stored_page_of_the_document(files))
+                return capture_trashed(files, page_trash, published_files, stored_files)
 
-            def test_should_move_the_scan_to_the_trash_folder_it_returns(self, page_trash: Path | None) -> None:
-                assert page_trash is not None
-                assert read_files_under(page_trash).get(f"scans/{KEY}.jpg") == SCAN
+            def test_should_move_its_scan_and_the_names_of_its_current_reading_to_the_trash_under_their_paths(
+                self, trashed_page: Trashed
+            ) -> None:
+                assert (len(trashed_page.published_files), select_trashed_names_of_the_document(trashed_page)) == (
+                    SCAN_AND_CURRENT_READING_FILE_COUNT,
+                    trashed_page.published_files,
+                )
 
-            def test_should_move_the_markdown_to_the_trash_folder_it_returns(self, page_trash: Path | None) -> None:
-                assert page_trash is not None
-                assert f"pages/{KEY}.md" in read_files_under(page_trash)
+            def test_should_move_its_folder_of_the_store_there_with_every_reading_under_its_id_and_its_document_s(
+                self, trashed_page: Trashed
+            ) -> None:
+                assert (
+                    [path.startswith(f"{DOCUMENT_ID}/{PAGE_ID}/") for path in trashed_page.stored_files],
+                    select_trashed_store(trashed_page),
+                ) == ([True] * SCAN_AND_EVERY_READING_FILE_COUNT, trashed_page.stored_files)
 
-            def test_should_leave_no_scan_in_the_document_folder(self, files: FilesystemLibrary) -> None:
-                assert not (files.root / SLUG / "scans" / f"{KEY}.jpg").exists()
+            def test_should_move_them_to_the_one_trash_folder_it_returns(self, trashed_page: Trashed) -> None:
+                assert trashed_page.trash_folders == [trashed_page.returned_trash_folder]
+
+            def test_should_name_the_trash_folder_after_the_document_and_the_page(self, trashed_page: Trashed) -> None:
+                names = [folder.name for folder in trashed_page.trash_folders]
+                assert [(name.startswith(f"{SLUG}-"), name.endswith(f"-page-{KEY}")) for name in names] == [
+                    (True, True)
+                ]
+
+            def test_should_leave_nothing_of_the_page_in_the_store(self, trashed_page: Trashed) -> None:
+                assert trashed_page.left_stored_files == {}
+
+            def test_should_leave_none_of_its_names_in_the_folder_of_its_document(self, trashed_page: Trashed) -> None:
+                assert trashed_page.left_files == {}
+
+            class TestWhenThePageIsTrashedAgain:
+                @pytest.fixture
+                def trashed_again(self, files: FilesystemLibrary, trashed_page: Trashed) -> TrashedAgain:
+                    page_trash = files.trash_page(SLUG, KEY, "jpg", locate_stored_page_of_the_document(files))
+                    return TrashedAgain(returned_trash_folder=page_trash, trashed_files=identify_trashed_files(files))
+
+                def test_should_move_nothing_and_return_none_since_nothing_of_the_page_is_left(
+                    self, trashed_page: Trashed, trashed_again: TrashedAgain
+                ) -> None:
+                    assert trashed_again == TrashedAgain(
+                        returned_trash_folder=None, trashed_files=trashed_page.trashed_files
+                    )
+
+        class TestWhenTheStoreKeepsNothingForThePage:
+            @pytest.fixture
+            def trashed_page(self, files: FilesystemLibrary) -> Trashed:
+                put_file(files, f"scans/{KEY}.jpg", SCAN)
+                put_an_output_that_the_store_lacks(files, locate_stored_page_of_the_document(files))
+                published_files = identify_files_under(files.document_dir(SLUG))
+                page_trash = files.trash_page(SLUG, KEY, "jpg", locate_stored_page_of_the_document(files))
+                return capture_trashed(files, page_trash, published_files, stored_files={})
+
+            def test_should_move_its_scan_and_its_ocr_output_to_the_trash_folder_it_returns_and_nothing_else(
+                self, trashed_page: Trashed
+            ) -> None:
+                assert (
+                    len(trashed_page.published_files),
+                    trashed_page.trashed_files,
+                    trashed_page.trash_folders,
+                ) == (1 + len(EARLIER_READING), trashed_page.published_files, [trashed_page.returned_trash_folder])
+
+            def test_should_leave_none_of_its_names_in_the_folder_of_its_document(self, trashed_page: Trashed) -> None:
+                assert trashed_page.left_files == {}
+
+        class TestWhenOnlyItsFolderOfTheStoreIsLeftByADeletionThatFailedMidway:
+            @pytest.fixture
+            def trashed_page(self, files: FilesystemLibrary) -> Trashed:
+                store_the_scan_of_the_page_of_the_document(files)
+                stored_files = identify_files_under(files.root / ".store")
+                page_trash = files.trash_page(SLUG, KEY, "jpg", locate_stored_page_of_the_document(files))
+                return capture_trashed(files, page_trash, published_files={}, stored_files=stored_files)
+
+            def test_should_move_it_to_the_trash_folder_it_returns_so_that_the_deletion_ends(
+                self, trashed_page: Trashed
+            ) -> None:
+                assert (
+                    list(trashed_page.stored_files),
+                    select_trashed_store(trashed_page),
+                    trashed_page.trash_folders,
+                ) == (
+                    [f"{DOCUMENT_ID}/{PAGE_ID}/scan.jpg"],
+                    trashed_page.stored_files,
+                    [trashed_page.returned_trash_folder],
+                )
+
+            def test_should_leave_nothing_of_the_page_in_the_store(self, trashed_page: Trashed) -> None:
+                assert trashed_page.left_stored_files == {}
+
+        class TestWhenAnImageWhoseNameOnlyStartsAsAnIllustrationOfThePageStands:
+            @pytest.fixture(
+                params=[put_the_image for _, put_the_image in IMAGES_OF_ANOTHER_NAME],
+                ids=[name for name, _ in IMAGES_OF_ANOTHER_NAME],
+            )
+            def trashed_page(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> PageTrashedBesideAnImage:
+                put_the_image: Callable[[FilesystemLibrary], None] = request.param
+                store_and_publish_a_page_read_twice(files)
+                put_the_image(files)
+                images_folder = files.document_dir(SLUG) / "images"
+                found_images = identify_files_under(images_folder)
+                files.trash_page(SLUG, KEY, "jpg", locate_stored_page_of_the_document(files))
+                return PageTrashedBesideAnImage(
+                    found_images=found_images, left_images=identify_files_under(images_folder)
+                )
+
+            def test_should_leave_it_at_its_name_since_it_is_not_a_file_of_the_page(
+                self, trashed_page: PageTrashedBesideAnImage
+            ) -> None:
+                other_images = {
+                    name: image
+                    for name, image in trashed_page.found_images.items()
+                    if f"images/{name}" not in LATER_READING
+                }
+                assert (len(other_images), trashed_page.left_images) == (1, other_images)
 
         class TestWhenThePageHasNoFile:
             @pytest.fixture
             def page_trash(self, files: FilesystemLibrary) -> Path | None:
-                return files.trash_page(SLUG, KEY, "jpg")
+                return files.trash_page(SLUG, KEY, "jpg", locate_stored_page_of_the_document(files))
 
             def test_should_return_none_since_there_is_nothing_to_move(self, page_trash: Path | None) -> None:
                 assert page_trash is None
 
     class TestTheTrashDocumentMethod:
-        class TestWhenTheDocumentFolderExists:
+        class TestWhenTheStoreKeepsAPageOfTheDocumentAndItsTwoReadings:
+            @pytest.fixture
+            def trashed_document(self, files: FilesystemLibrary) -> Trashed:
+                store_and_publish_a_page_read_twice(files)
+                files.write_document(SLUG, BOOK_MARKDOWN, BOOK_METADATA)
+                published_files = identify_files_under(files.document_dir(SLUG))
+                stored_files = identify_files_under(files.root / ".store")
+                document_trash = files.trash_document(SLUG, locate_stored_document(files))
+                return capture_trashed(files, document_trash, published_files, stored_files)
+
+            def test_should_move_the_folder_of_the_document_to_the_trash_as_it_was(
+                self, trashed_document: Trashed
+            ) -> None:
+                assert (
+                    len(trashed_document.published_files),
+                    select_trashed_names_of_the_document(trashed_document),
+                ) == (SCAN_AND_CURRENT_READING_FILE_COUNT + len(DOCUMENT_FILES), trashed_document.published_files)
+
+            def test_should_move_its_folder_of_the_store_inside_it_with_every_reading_under_the_id_of_the_document(
+                self, trashed_document: Trashed
+            ) -> None:
+                assert (
+                    [path.startswith(f"{DOCUMENT_ID}/{PAGE_ID}/") for path in trashed_document.stored_files],
+                    select_trashed_store(trashed_document),
+                ) == ([True] * SCAN_AND_EVERY_READING_FILE_COUNT, trashed_document.stored_files)
+
+            def test_should_move_them_to_the_one_trash_folder_it_returns(self, trashed_document: Trashed) -> None:
+                assert trashed_document.trash_folders == [trashed_document.returned_trash_folder]
+
+            def test_should_leave_nothing_of_the_document_in_the_store(
+                self, files: FilesystemLibrary, trashed_document: Trashed
+            ) -> None:
+                assert not locate_stored_document(files).exists()
+
+            def test_should_leave_no_document_folder(self, files: FilesystemLibrary, trashed_document: Trashed) -> None:
+                assert not files.document_dir(SLUG).exists()
+
+            class TestWhenTheDocumentIsTrashedAgain:
+                @pytest.fixture
+                def trashed_again(self, files: FilesystemLibrary, trashed_document: Trashed) -> TrashedAgain:
+                    document_trash = files.trash_document(SLUG, locate_stored_document(files))
+                    return TrashedAgain(
+                        returned_trash_folder=document_trash, trashed_files=identify_trashed_files(files)
+                    )
+
+                def test_should_move_nothing_and_return_none_since_nothing_of_the_document_is_left(
+                    self, trashed_document: Trashed, trashed_again: TrashedAgain
+                ) -> None:
+                    assert trashed_again == TrashedAgain(
+                        returned_trash_folder=None, trashed_files=trashed_document.trashed_files
+                    )
+
+        class TestWhenOnlyItsFolderOfTheStoreIsLeftByADeletionThatFailedMidway:
+            @pytest.fixture
+            def trashed_document(self, files: FilesystemLibrary) -> Trashed:
+                files.document_dir(SLUG).rmdir()
+                store_the_scan_of_the_page_of_the_document(files)
+                stored_files = identify_files_under(files.root / ".store")
+                document_trash = files.trash_document(SLUG, locate_stored_document(files))
+                return capture_trashed(files, document_trash, published_files={}, stored_files=stored_files)
+
+            def test_should_move_it_to_the_trash_folder_it_returns_so_that_the_deletion_ends(
+                self, trashed_document: Trashed
+            ) -> None:
+                assert (
+                    list(trashed_document.stored_files),
+                    select_trashed_store(trashed_document),
+                    trashed_document.trash_folders,
+                ) == (
+                    [f"{DOCUMENT_ID}/{PAGE_ID}/scan.jpg"],
+                    trashed_document.stored_files,
+                    [trashed_document.returned_trash_folder],
+                )
+
+            def test_should_leave_nothing_of_the_document_in_the_store(
+                self, files: FilesystemLibrary, trashed_document: Trashed
+            ) -> None:
+                assert not locate_stored_document(files).exists()
+
+        class TestWhenALinkOrAFileStandsAtItsNameOrItsFolderHoldsTheNameThatTheStoreTakesInTheTrash:
+            @pytest.fixture(
+                params=[change_the_folder for _, change_the_folder in DOCUMENT_FOLDERS_THAT_CANNOT_TAKE_THE_STORE],
+                ids=[name for name, _ in DOCUMENT_FOLDERS_THAT_CANNOT_TAKE_THE_STORE],
+            )
+            def trashed_document(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> DocumentTrashedApartFromItsStore:
+                change_the_folder: Callable[[FilesystemLibrary], None] = request.param
+                make_folder_elsewhere_with_someone_s_notes(files)
+                change_the_folder(files)
+                store_the_scan_of_the_page_of_the_document(files)
+                stored_files = identify_files_under(files.root / ".store")
+                what_stood_at_the_document_s_name = identify_file(files.document_dir(SLUG))
+                document_trash = files.trash_document(SLUG, locate_stored_document(files))
+                trash_folder_names = sorted(os.listdir(files.trash))
+                return DocumentTrashedApartFromItsStore(
+                    returned_trash_folder=document_trash,
+                    trash_folder_names=trash_folder_names,
+                    stored_files=stored_files,
+                    files_of_the_store_s_trash_folder=identify_files_under(files.trash / trash_folder_names[-1]),
+                    left_stored_files=identify_files_under(files.root / ".store"),
+                    is_a_name_left_to_the_document=os.path.lexists(files.document_dir(SLUG)),
+                    what_stood_at_the_document_s_name=what_stood_at_the_document_s_name,
+                    trash_folders={name: identify_file(files.trash / name) for name in trash_folder_names},
+                )
+
+            def test_should_move_what_stands_at_the_document_s_name_to_the_trash_folder_it_returns(
+                self, files: FilesystemLibrary, trashed_document: DocumentTrashedApartFromItsStore
+            ) -> None:
+                document_trash_name = f"{SLUG}-20261012-201530"
+                assert (
+                    trashed_document.is_a_name_left_to_the_document,
+                    trashed_document.returned_trash_folder,
+                    trashed_document.trash_folders.get(document_trash_name),
+                ) == (False, files.trash / document_trash_name, trashed_document.what_stood_at_the_document_s_name)
+
+            def test_should_move_its_folder_of_the_store_whole_to_a_trash_folder_of_its_own_under_the_same_ids(
+                self, trashed_document: DocumentTrashedApartFromItsStore
+            ) -> None:
+                assert (
+                    len(trashed_document.stored_files),
+                    trashed_document.trash_folder_names,
+                    trashed_document.files_of_the_store_s_trash_folder,
+                ) == (
+                    1,
+                    [f"{SLUG}-20261012-201530", f"{SLUG}-20261012-201530-store"],
+                    {f"store/{path}": file for path, file in trashed_document.stored_files.items()},
+                )
+
+            def test_should_leave_nothing_of_the_document_in_the_store(
+                self, trashed_document: DocumentTrashedApartFromItsStore
+            ) -> None:
+                assert trashed_document.left_stored_files == {}
+
+        class TestWhenALinkStandsAtItsNameOrAtTheNameThatTheStoreTakesInTheTrash:
+            @pytest.fixture(
+                params=[put_the_link for _, put_the_link in DOCUMENT_FOLDERS_THAT_HOLD_A_LINK_ON_THE_WAY_OF_THE_STORE],
+                ids=[name for name, _ in DOCUMENT_FOLDERS_THAT_HOLD_A_LINK_ON_THE_WAY_OF_THE_STORE],
+            )
+            def trashed_document(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> DocumentTrashedBesideALink:
+                put_the_link: Callable[[FilesystemLibrary], None] = request.param
+                folder_elsewhere = make_folder_elsewhere_with_someone_s_notes(files)
+                put_the_link(files)
+                store_the_scan_of_the_page_of_the_document(files)
+                names_where_the_link_leads_before = sorted(os.listdir(folder_elsewhere))
+                files.trash_document(SLUG, locate_stored_document(files))
+                return DocumentTrashedBesideALink(
+                    trash_folder_names=sorted(os.listdir(files.trash)),
+                    names_where_the_link_leads_before=names_where_the_link_leads_before,
+                    names_where_the_link_leads=sorted(os.listdir(folder_elsewhere)),
+                )
+
+            def test_should_move_nothing_where_the_link_leads_so_that_the_store_s_folder_never_leaves_the_trash(
+                self, trashed_document: DocumentTrashedBesideALink
+            ) -> None:
+                assert (
+                    trashed_document.names_where_the_link_leads_before,
+                    trashed_document.names_where_the_link_leads,
+                ) == (["notes"], trashed_document.names_where_the_link_leads_before)
+
+        class TestWhenALinkTakesTheNameOfTheStoreInItsTrashFolderWhileTheDocumentIsTrashed:
+            @pytest.fixture
+            def trashed_document(
+                self, files: FilesystemLibrary, monkeypatch: pytest.MonkeyPatch
+            ) -> DocumentTrashedBesideALink:
+                folder_elsewhere = make_folder_elsewhere_with_someone_s_notes(files)
+                store_the_scan_of_the_page_of_the_document(files)
+                names_where_the_link_leads_before = sorted(os.listdir(folder_elsewhere))
+                put_a_link_at_the_name_once_its_folder_is_asked_for(
+                    monkeypatch, files.trash / f"{SLUG}-20261012-201530" / "store", folder_elsewhere
+                )
+                files.trash_document(SLUG, locate_stored_document(files))
+                return DocumentTrashedBesideALink(
+                    trash_folder_names=sorted(os.listdir(files.trash)),
+                    names_where_the_link_leads_before=names_where_the_link_leads_before,
+                    names_where_the_link_leads=sorted(os.listdir(folder_elsewhere)),
+                )
+
+            def test_should_move_nothing_where_the_link_leads_so_that_the_store_s_folder_never_leaves_the_trash(
+                self, trashed_document: DocumentTrashedBesideALink
+            ) -> None:
+                assert (
+                    trashed_document.names_where_the_link_leads_before,
+                    trashed_document.names_where_the_link_leads,
+                ) == (["notes"], trashed_document.names_where_the_link_leads_before)
+
+            def test_should_move_its_folder_of_the_store_to_a_trash_folder_of_its_own(
+                self, trashed_document: DocumentTrashedBesideALink
+            ) -> None:
+                assert trashed_document.trash_folder_names == [
+                    f"{SLUG}-20261012-201530",
+                    f"{SLUG}-20261012-201530-store",
+                ]
+
+        class TestWhenItsFolderHoldsTheNameOfTheStoreAndTheNameOfTheStoreSTrashFolderIsTaken:
+            @pytest.fixture
+            def trashed_document(self, files: FilesystemLibrary) -> DocumentTrashedApartFromItsStore:
+                put_a_file_named_store_in_the_document_s_folder(files)
+                (files.trash / f"{SLUG}-20261012-201530-store").mkdir()
+                store_the_scan_of_the_page_of_the_document(files)
+                stored_files = identify_files_under(files.root / ".store")
+                what_stood_at_the_document_s_name = identify_file(files.document_dir(SLUG))
+                document_trash = files.trash_document(SLUG, locate_stored_document(files))
+                trash_folder_names = sorted(os.listdir(files.trash))
+                return DocumentTrashedApartFromItsStore(
+                    returned_trash_folder=document_trash,
+                    trash_folder_names=trash_folder_names,
+                    stored_files=stored_files,
+                    files_of_the_store_s_trash_folder=identify_files_under(files.trash / trash_folder_names[-1]),
+                    left_stored_files=identify_files_under(files.root / ".store"),
+                    is_a_name_left_to_the_document=os.path.lexists(files.document_dir(SLUG)),
+                    what_stood_at_the_document_s_name=what_stood_at_the_document_s_name,
+                    trash_folders={name: identify_file(files.trash / name) for name in trash_folder_names},
+                )
+
+            def test_should_move_its_folder_of_the_store_to_a_trash_folder_of_the_next_free_name(
+                self, trashed_document: DocumentTrashedApartFromItsStore
+            ) -> None:
+                assert (
+                    len(trashed_document.stored_files),
+                    trashed_document.trash_folder_names,
+                    trashed_document.files_of_the_store_s_trash_folder,
+                ) == (
+                    1,
+                    [f"{SLUG}-20261012-201530", f"{SLUG}-20261012-201530-store", f"{SLUG}-20261012-201530-store-2"],
+                    {f"store/{path}": file for path, file in trashed_document.stored_files.items()},
+                )
+
+        class TestWhenALinkStandsInTheTrashAtTheNameOfItsTrashFolder:
+            @pytest.fixture
+            def trash_folder_names(self, files: FilesystemLibrary) -> list[str]:
+                (files.trash / f"{SLUG}-20261012-201530").symlink_to(locate_folder_elsewhere(files) / "missing")
+                files.trash_document(SLUG, locate_stored_document(files))
+                return sorted(os.listdir(files.trash))
+
+            def test_should_give_its_trash_folder_another_name(self, trash_folder_names: list[str]) -> None:
+                assert trash_folder_names == [f"{SLUG}-20261012-201530", f"{SLUG}-20261012-201530-2"]
+
+        class TestWhenTheStoreKeepsNothingForTheDocument:
             @pytest.fixture(autouse=True)
             def document_trash(self, files: FilesystemLibrary) -> Path | None:
-                return files.trash_document(SLUG)
+                return files.trash_document(SLUG, locate_stored_document(files))
 
             def test_should_move_the_folder_into_the_trash(
                 self, files: FilesystemLibrary, document_trash: Path | None
@@ -855,7 +1375,7 @@ class TestTheLibraryFiles:
             class TestWhenTheDocumentIsTrashedAgain:
                 @pytest.fixture
                 def second_trash(self, files: FilesystemLibrary, document_trash: Path | None) -> Path | None:
-                    return files.trash_document(SLUG)
+                    return files.trash_document(SLUG, locate_stored_document(files))
 
                 def test_should_return_none_since_there_is_no_folder_left(self, second_trash: Path | None) -> None:
                     assert second_trash is None
@@ -863,9 +1383,10 @@ class TestTheLibraryFiles:
         class TestWhenADocumentOfTheSameSlugWasTrashedJustBefore:
             @pytest.fixture
             def trashed_twice(self, files: FilesystemLibrary) -> TrashedTwice:
-                first_trash = files.trash_document(SLUG)
+                stored_document = locate_stored_document(files)
+                first_trash = files.trash_document(SLUG, stored_document)
                 files.create_folder(SLUG)
-                return TrashedTwice(first_trash=first_trash, second_trash=files.trash_document(SLUG))
+                return TrashedTwice(first_trash=first_trash, second_trash=files.trash_document(SLUG, stored_document))
 
             def test_should_give_the_second_trash_folder_another_name(self, trashed_twice: TrashedTwice) -> None:
                 assert None not in trashed_twice

@@ -9,7 +9,8 @@ is touched.
 Writing a scan returns where the store keeps it and the record of its content, and writing a reading the folder that
 holds it and the record of each of its files, in the order they were written, the Markdown last, so that a reading whose
 Markdown is there is whole. Both return once the files and the names that lead to them would survive a power loss.
-Locating a reading, or the folder of a page, which holds its scan and all its readings, touches no disk.
+Locating a reading, the folder of a page, which holds its scan and all its readings, or the folder of a document,
+which holds those of its pages, touches no disk.
 
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
@@ -67,3 +68,4 @@ class Store(Protocol):
     ) -> StoredReading: ...
     def locate_reading(self, address: ReadingAddress) -> PurePath: ...
     def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
+    def locate_document(self, document_id: str) -> PurePath: ...

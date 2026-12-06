@@ -12,7 +12,7 @@ Everything runs in Docker; nothing is installed on the host.
 | Files | Role |
 |---|---|
 | `config.py`, `version.py` | `SCANMYLIB_*` environment variables; the version the api reports, from the `VERSION` file beside the package |
-| `application/catalog.py`, `adapters/sqlite/catalog.py`, `adapters/sqlite/database.py`, `adapters/sqlite/rows.py`, `domain/records.py` | the port of the catalog of documents and pages, and the SQLite state behind it (`/state/scanmylib.db`, WAL): its transactions, queries and changes, the queue of pages to read and its claims, its rows read into typed records, and the summary of a document's layout written as JSON; an older schema is upgraded in place at start, after a copy is saved as `scanmylib.db.v<N>.bak` |
+| `application/catalog.py`, `adapters/sqlite/catalog.py`, `adapters/sqlite/database.py`, `adapters/sqlite/rows.py`, `domain/records.py` | the port of the catalog of documents and pages, and the SQLite state behind it (`/state/scanmylib.db`, WAL, each commit synced to the disk): its transactions, queries and changes, the queue of pages to read and its claims, its rows read into typed records, and the summary of a document's layout written as JSON; an older schema is upgraded in place at start, after a copy is saved as `scanmylib.db.v<N>.bak` |
 | `application/library.py` | all mutations: documents, pages, OCR results; keeps the catalog and the files in sync |
 | `application/status.py` | the status of the OCR: its engine's, and how many pages of its queue are in each status |
 | `domain/ordering.py` | page numbers (arabic, roman, spreads), inference, duplicates, placement and reading order, positions for a manual order, coverage |

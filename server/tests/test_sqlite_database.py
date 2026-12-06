@@ -93,6 +93,8 @@ CREATE TABLE sessions (
 """
 
 DOCUMENT_ID = "6f1c0000-0000-4000-8000-000000000001"
+#: What `PRAGMA synchronous` answers for FULL (https://www.sqlite.org/pragma.html#pragma_synchronous).
+SQLITE_SYNCHRONOUS_FULL = 2
 SESSION_ID = "5e550000-0000-4000-8000-000000000001"
 
 
@@ -480,6 +482,17 @@ def api_on_a_version_1_database(tmp_path_factory: pytest.TempPathFactory, reques
 
 class TestTheSqliteDatabase:
     class TestTheDatabaseConstructor:
+        class TestWhenADatabaseIsOpened:
+            @pytest.fixture
+            def synchronous_settings(self, tmp_path: Path) -> list[int]:
+                with closing(Database(tmp_path / "scanmylib.db")) as opened:
+                    return [row[0] for row in opened.all("PRAGMA synchronous")]
+
+            def test_should_sync_each_commit_to_the_disk_so_that_a_received_page_survives_a_power_loss(
+                self, synchronous_settings: list[int]
+            ) -> None:
+                assert synchronous_settings == [SQLITE_SYNCHRONOUS_FULL]
+
         class TestWhenTheFileHoldsAVersion1Database:
             @pytest.fixture
             def upgraded_database(self, tmp_path: Path) -> UpgradedDatabase:

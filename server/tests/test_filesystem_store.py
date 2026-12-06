@@ -30,6 +30,8 @@ from support import fail_directory_syncs
 
 DOCUMENT_ID = "0f000000-0000-4000-8000-000000000000"
 PAGE_ID = "1f000000-0000-4000-8000-000000000000"
+OTHER_PAGE_ID = "2f000000-0000-4000-8000-000000000000"
+FOLDER_THAT_NO_ID_NAMES = "notes"
 SCAN = b"scan"
 OTHER_SCAN = b"another scan"
 SCAN_RECORD = ScanRecord(sha256=hashlib.sha256(SCAN).hexdigest(), size_bytes=len(SCAN))
@@ -631,6 +633,121 @@ class TestTheStore:
             def test_should_refuse_to_build_a_path_from_it(self, locate_the_reading: Callable[[], Path]) -> None:
                 with pytest.raises(StorePathRefused, match="not the id of a reading"):
                     locate_the_reading()
+
+    class TestTheLocateScanMethod:
+        class TestWhenTheStoreHoldsNoScanOfThePage:
+            @pytest.fixture
+            def located_scan(self, store: FilesystemStore, library: Path) -> tuple[Path, list[str]]:
+                scan = store.locate_scan(DOCUMENT_ID, PAGE_ID, "jpg")
+                return scan, sorted(path.relative_to(library).as_posix() for path in library.rglob("*"))
+
+            def test_should_name_the_file_of_the_scan_and_create_nothing_since_locating_touches_no_disk(
+                self, located_scan: tuple[Path, list[str]], library: Path
+            ) -> None:
+                assert located_scan == (library / STORED_SCAN_PATH, [".store"])
+
+        class TestWhenItsExtensionIsOutsideItsFormat:
+            @pytest.fixture
+            def locate_the_scan(self, store: FilesystemStore) -> Callable[[], Path]:
+                return lambda: store.locate_scan(DOCUMENT_ID, PAGE_ID, "jpg/../..")
+
+            def test_should_refuse_to_build_a_path_from_it(self, locate_the_scan: Callable[[], Path]) -> None:
+                with pytest.raises(StorePathRefused, match="not the extension of a scan"):
+                    locate_the_scan()
+
+    class TestTheMeasureScanBytesMethod:
+        class TestWhenTheStoreKeepsTheScan:
+            @pytest.fixture
+            def size_bytes(self, store: FilesystemStore) -> int | None:
+                store.write_scan(DOCUMENT_ID, PAGE_ID, "jpg", SCAN)
+                return store.measure_scan_bytes(DOCUMENT_ID, PAGE_ID, "jpg")
+
+            def test_should_give_the_size_of_the_file_it_keeps(self, size_bytes: int | None) -> None:
+                assert size_bytes == len(SCAN)
+
+        class TestWhenTheStoreKeepsNoScanOfThePage:
+            @pytest.fixture
+            def size_bytes(self, store: FilesystemStore) -> int | None:
+                return store.measure_scan_bytes(DOCUMENT_ID, PAGE_ID, "jpg")
+
+            def test_should_give_none(self, size_bytes: int | None) -> None:
+                assert size_bytes is None
+
+        class TestWhenASymbolicLinkStandsWhereTheScanWouldBe:
+            @pytest.fixture
+            def size_bytes(self, store: FilesystemStore, library: Path, tmp_path: Path) -> int | None:
+                file_outside_the_store = tmp_path / "scan.jpg"
+                file_outside_the_store.write_bytes(SCAN)
+                (library / STORED_SCAN_PATH).parent.mkdir(parents=True)
+                (library / STORED_SCAN_PATH).symlink_to(file_outside_the_store)
+                return store.measure_scan_bytes(DOCUMENT_ID, PAGE_ID, "jpg")
+
+            def test_should_give_none_since_the_store_keeps_regular_files_only(self, size_bytes: int | None) -> None:
+                assert size_bytes is None
+
+    class TestTheMeasureReadingBytesMethod:
+        class TestWhenTheStoreKeepsTheReading:
+            @pytest.fixture
+            def sizes_bytes(self, store: FilesystemStore) -> dict[str, int]:
+                write_the_example_reading(store)
+                return store.measure_reading_bytes(READING_ADDRESS)
+
+            def test_should_give_the_size_of_each_of_its_files_under_its_path_in_the_reading(
+                self, sizes_bytes: dict[str, int]
+            ) -> None:
+                assert sizes_bytes == {path: len(content) for path, content in READING_CONTENTS.items()}
+
+        class TestWhenTheStoreKeepsNoSuchReading:
+            @pytest.fixture
+            def sizes_bytes(self, store: FilesystemStore) -> dict[str, int]:
+                return store.measure_reading_bytes(READING_ADDRESS)
+
+            def test_should_give_no_file(self, sizes_bytes: dict[str, int]) -> None:
+                assert sizes_bytes == {}
+
+    class TestTheListDocumentFoldersMethod:
+        class TestWhenTheStoreKeepsAScanAndAFolderThatNoIdNames:
+            @pytest.fixture
+            def document_folders(self, store: FilesystemStore, library: Path) -> list[str]:
+                store.write_scan(DOCUMENT_ID, PAGE_ID, "jpg", SCAN)
+                (library / ".store" / FOLDER_THAT_NO_ID_NAMES).mkdir()
+                (library / ".store" / "notes.txt").write_bytes(b"notes")
+                return list(store.list_document_folders())
+
+            def test_should_name_every_folder_of_the_store_whatever_its_name_and_no_file(
+                self, document_folders: list[str]
+            ) -> None:
+                assert document_folders == [DOCUMENT_ID, FOLDER_THAT_NO_ID_NAMES]
+
+    class TestTheListPageFoldersMethod:
+        class TestWhenTheStoreKeepsAPageWithAReadingAndOneWithAScanOnly:
+            @pytest.fixture
+            def page_folders(self, store: FilesystemStore) -> dict[str, list[str]]:
+                write_the_example_reading(store)
+                store.write_scan(DOCUMENT_ID, OTHER_PAGE_ID, "jpg", SCAN)
+                return {page: list(readings) for page, readings in store.list_page_folders(DOCUMENT_ID).items()}
+
+            def test_should_name_the_folder_of_each_page_with_those_of_its_readings(
+                self, page_folders: dict[str, list[str]]
+            ) -> None:
+                assert page_folders == {PAGE_ID: [READING_ID], OTHER_PAGE_ID: []}
+
+        class TestWhenTheStoreKeepsNothingOfTheDocument:
+            @pytest.fixture
+            def page_folders(self, store: FilesystemStore) -> dict[str, list[str]]:
+                return dict(store.list_page_folders(DOCUMENT_ID))
+
+            def test_should_name_no_folder(self, page_folders: dict[str, list[str]]) -> None:
+                assert page_folders == {}
+
+        class TestWhenTheIdOfTheDocumentIsOutsideItsFormat:
+            @pytest.fixture
+            def list_the_page_folders(self, store: FilesystemStore) -> Callable[[], object]:
+                return lambda: store.list_page_folders("..")
+
+            def test_should_refuse_to_build_a_path_from_it(self, list_the_page_folders: Callable[[], object]) -> None:
+                with pytest.raises(StorePathRefused, match="not the id of a document"):
+                    list_the_page_folders()
 
     class TestTheLocateDocumentMethod:
         class TestWhenTheStoreHoldsNothingOfTheDocument:

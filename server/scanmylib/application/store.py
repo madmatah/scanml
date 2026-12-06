@@ -9,8 +9,15 @@ is touched.
 Writing a scan returns where the store keeps it and the record of its content, and writing a reading the folder that
 holds it and the record of each of its files, in the order they were written, the Markdown last, so that a reading whose
 Markdown is there is whole. Both return once the files and the names that lead to them would survive a power loss.
-Locating a reading, the folder of a page, which holds its scan and all its readings, or the folder of a document,
-which holds those of its pages, touches no disk.
+Locating a scan, a reading, the folder of a page, which holds its scan and all its readings, or the folder of a
+document, which holds those of its pages, touches no disk.
+
+Measuring a scan gives the size of the file that the store keeps for it, or None when it keeps none, and measuring a
+reading the size of each file of its folder, under its path there, none when the folder is missing: only regular
+files count, read without following a link. Listing the folders of documents gives the name of every folder of the
+store, whatever its name, and listing those of the pages of a document the name of each folder of its own, with the
+names of the folders of its readings, none when the store holds nothing of the document. Measuring and listing change
+nothing.
 
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
@@ -21,7 +28,7 @@ in its folder.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Protocol
@@ -66,6 +73,11 @@ class Store(Protocol):
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
     ) -> StoredReading: ...
+    def locate_scan(self, document_id: str, page_id: str, extension: str) -> PurePath: ...
     def locate_reading(self, address: ReadingAddress) -> PurePath: ...
     def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
     def locate_document(self, document_id: str) -> PurePath: ...
+    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
+    def measure_reading_bytes(self, address: ReadingAddress) -> Mapping[str, int]: ...
+    def list_document_folders(self) -> Sequence[str]: ...
+    def list_page_folders(self, document_id: str) -> Mapping[str, Sequence[str]]: ...

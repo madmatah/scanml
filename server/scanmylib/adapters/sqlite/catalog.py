@@ -291,6 +291,9 @@ class SqliteCatalog:
         )
         return build_reading_record(row, file_rows)
 
+    def list_reading_ids(self, page_id: str) -> list[str]:
+        return [row["id"] for row in self._database.all("SELECT id FROM readings WHERE page_id = ?", (page_id,))]
+
     def requeue_page(self, page_id: str) -> None:
         self._database.execute(
             "UPDATE pages SET status = 'queued', error = NULL, attempts = 0, generation = generation + 1 WHERE id = ?",

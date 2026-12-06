@@ -15,13 +15,14 @@ from typing import NamedTuple
 import pytest
 
 from scanmylib.adapters.filesystem.library_files import TRASH_DIR, FilesystemLibrary, atomic_write
-from scanmylib.application.library_files import ReadingPathRefused
+from scanmylib.application.library_files import ReadingPathRefused, Republication
 from support import FixedClock, fail_directory_syncs
 
 SLUG = "book"
 KEY = "20261012-201530_1a2b3c4d"
 SCAN = b"scan"
 OTHER_SCAN = b"another scan"
+SCAN_PATH = f"scans/{KEY}.jpg"
 ILLUSTRATION = b"img"
 PAGE_MARKDOWN = "text"
 MARKDOWN_PATH = f"pages/{KEY}.md"
@@ -421,6 +422,96 @@ def put_notes_at_another_illustration(files: FilesystemLibrary, stored_reading: 
     put_file(files, SECOND_ILLUSTRATION_PATH, SOMEONE_S_NOTES)
 
 
+def put_a_symbolic_link_into_the_store_at_another_illustration(files: FilesystemLibrary, stored_reading: Path) -> None:
+    name = files.document_dir(SLUG) / SECOND_ILLUSTRATION_PATH
+    name.parent.mkdir()
+    name.symlink_to(stored_reading / FIRST_ILLUSTRATION_PATH)
+
+
+def store_scan_in_the_folder_of_the_page(files: FilesystemLibrary) -> Path:
+    stored_scan = locate_stored_page(files) / "scan.jpg"
+    stored_scan.parent.mkdir(parents=True)
+    stored_scan.write_bytes(SCAN)
+    return stored_scan
+
+
+def read_name(name: Path) -> object:
+    if name.is_symlink():
+        return os.readlink(name)
+    if name.is_dir():
+        return {child.name: read_name(child) for child in sorted(name.iterdir())}
+    return identify_file(name), name.read_bytes()
+
+
+def read_names_under(document_folder: Path) -> dict[str, object]:
+    """What stands at each name of the document's subfolders: a file with its bytes, a link with its target, or a
+    folder with what it holds."""
+    return {
+        name.relative_to(document_folder).as_posix(): read_name(name)
+        for subfolder in sorted(document_folder.iterdir())
+        if subfolder.is_dir()
+        for name in sorted(subfolder.iterdir())
+    }
+
+
+class RepublishedScan(NamedTuple):
+    republication: Republication
+    stored_file: tuple[int, int]
+    published_file: tuple[int, int] | None
+    scan_names: list[str]
+    trash_folders: list[Path]
+
+
+class ScanRepublishedOverAFile(NamedTuple):
+    republished_scan: RepublishedScan
+    found_names: dict[str, object]
+    left_names: dict[str, object]
+
+
+def republish_the_scan(files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+    republication = files.republish_scan(SLUG, KEY, "jpg", stored_scan, stored_page=locate_stored_page(files))
+    scan_name = files.root / SLUG / SCAN_PATH
+    return RepublishedScan(
+        republication=republication,
+        stored_file=identify_file(stored_scan),
+        published_file=identify_file(scan_name) if os.path.lexists(scan_name) else None,
+        scan_names=os.listdir(scan_name.parent),
+        trash_folders=sorted(files.trash.iterdir()),
+    )
+
+
+class RepublishedReading(NamedTuple):
+    republication: Republication
+    stored_files: dict[str, tuple[int, int]]
+    published_files: dict[str, tuple[int, int]]
+    trash_folders: list[Path]
+
+
+class ReadingRepublishedOverAnother(NamedTuple):
+    republished_reading: RepublishedReading
+    other_reading_contents: dict[str, bytes]
+
+
+class ReadingRepublishedOverFiles(NamedTuple):
+    republished_reading: RepublishedReading
+    found_names: dict[str, object]
+    left_names: dict[str, object]
+
+
+def republish_the_reading(
+    files: FilesystemLibrary, stored_reading: Path, contents: Mapping[str, bytes]
+) -> RepublishedReading:
+    republication = files.republish_reading(
+        SLUG, KEY, stored_reading, list(contents), stored_page=locate_stored_page(files)
+    )
+    return RepublishedReading(
+        republication=republication,
+        stored_files=identify_files_under(stored_reading),
+        published_files=identify_files_under(files.document_dir(SLUG)),
+        trash_folders=sorted(files.trash.iterdir()),
+    )
+
+
 def put_notes_named_after_the_page(files: FilesystemLibrary) -> None:
     put_file(files, f"images/{KEY}_notes.jpg", SOMEONE_S_NOTES)
 
@@ -614,6 +705,95 @@ class TestTheLibraryFiles:
                 assert [(name.startswith(f"{SLUG}-"), name.endswith(f"-page-{KEY}")) for name in names] == [
                     (True, True)
                 ]
+
+    class TestTheRepublishScanMethod:
+        @pytest.fixture
+        def stored_scan(self, files: FilesystemLibrary) -> Path:
+            return store_scan_in_the_folder_of_the_page(files)
+
+        class TestWhenItsNameIsMissing:
+            @pytest.fixture
+            def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+                return republish_the_scan(files, stored_scan)
+
+            def test_should_give_the_name_back_to_the_file_that_the_store_keeps(
+                self, republished_scan: RepublishedScan
+            ) -> None:
+                assert republished_scan.published_file == republished_scan.stored_file
+
+            def test_should_report_the_name_as_changed(self, republished_scan: RepublishedScan) -> None:
+                assert republished_scan.republication == Republication((SCAN_PATH,), ())
+
+        class TestWhenItsNameIsTheStoredFile:
+            @pytest.fixture
+            def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+                files.publish_scan(SLUG, KEY, "jpg", stored_scan)
+                return republish_the_scan(files, stored_scan)
+
+            def test_should_change_nothing(self, republished_scan: RepublishedScan) -> None:
+                assert (republished_scan.republication, republished_scan.published_file) == (
+                    Republication((), ()),
+                    republished_scan.stored_file,
+                )
+
+            def test_should_leave_no_other_name_in_the_scans_folder(self, republished_scan: RepublishedScan) -> None:
+                assert republished_scan.scan_names == [f"{KEY}.jpg"]
+
+        class TestWhenItsNameIsAnotherFileThatTheStoreKeepsForThePage:
+            @pytest.fixture
+            def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+                stored_reading = store_reading(files, "reading", READING)
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                os.link(stored_reading / FIRST_ILLUSTRATION_PATH, scan_name)
+                return republish_the_scan(files, stored_scan)
+
+            def test_should_give_the_name_to_the_stored_scan_since_the_store_keeps_the_other_file(
+                self, republished_scan: RepublishedScan
+            ) -> None:
+                assert (republished_scan.published_file, republished_scan.scan_names) == (
+                    republished_scan.stored_file,
+                    [f"{KEY}.jpg"],
+                )
+
+            def test_should_move_nothing_to_the_trash(self, republished_scan: RepublishedScan) -> None:
+                assert republished_scan.trash_folders == []
+
+        class TestWhenAFileOfSomeoneElseIsAtItsName:
+            @pytest.fixture(
+                params=[
+                    put_a_scan_of_other_content,
+                    put_a_copy_of_the_stored_scan,
+                    put_a_symbolic_link_to_the_stored_scan,
+                ],
+                ids=["of other content", "a copy of the stored scan", "a symbolic link to the stored scan"],
+            )
+            def republished_scan(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary, stored_scan: Path
+            ) -> ScanRepublishedOverAFile:
+                put_a_file_at_the_name: Callable[[Path, Path], None] = request.param
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                put_a_file_at_the_name(scan_name, stored_scan)
+                found_names = read_names_under(files.document_dir(SLUG))
+                republished_scan = republish_the_scan(files, stored_scan)
+                return ScanRepublishedOverAFile(
+                    republished_scan, found_names, left_names=read_names_under(files.document_dir(SLUG))
+                )
+
+            def test_should_leave_the_file_at_its_name_as_it_was_since_the_start_sends_nothing_to_the_trash(
+                self, republished_scan: ScanRepublishedOverAFile
+            ) -> None:
+                assert (list(republished_scan.found_names), republished_scan.left_names) == (
+                    [SCAN_PATH],
+                    republished_scan.found_names,
+                )
+
+            def test_should_move_nothing_to_the_trash(self, republished_scan: ScanRepublishedOverAFile) -> None:
+                assert republished_scan.republished_scan.trash_folders == []
+
+            def test_should_report_the_name_as_left_alone(self, republished_scan: ScanRepublishedOverAFile) -> None:
+                assert republished_scan.republished_scan.republication == Republication((), (SCAN_PATH,))
 
     class TestTheReadPageMarkdownMethod:
         class TestWhenThePageHasNoOcrOutputYet:
@@ -981,6 +1161,209 @@ class TestTheLibraryFiles:
                 self, published_reading: PublishedReading
             ) -> None:
                 assert published_reading.published_files == published_reading.stored_files
+
+    class TestTheRepublishReadingMethod:
+        class TestWhenTheDocumentLostTheNamesOfThePage:
+            @pytest.fixture
+            def republished_reading(self, files: FilesystemLibrary) -> RepublishedReading:
+                stored_reading = store_reading(files, "reading", READING)
+                return republish_the_reading(files, stored_reading, READING)
+
+            def test_should_give_each_file_that_the_store_keeps_its_name_back(
+                self, republished_reading: RepublishedReading
+            ) -> None:
+                assert republished_reading.published_files == republished_reading.stored_files
+
+            def test_should_report_each_name_as_changed_the_markdown_last_as_it_is_made_last(
+                self, republished_reading: RepublishedReading
+            ) -> None:
+                assert republished_reading.republication == Republication(
+                    (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH, MARKDOWN_PATH), ()
+                )
+
+        class TestWhenTheNamesOfThePageAreThoseOfTheReading:
+            @pytest.fixture
+            def republished_reading(self, files: FilesystemLibrary) -> RepublishedReading:
+                stored_reading = publish_a_reading(files, "reading", READING)
+                return republish_the_reading(files, stored_reading, READING)
+
+            def test_should_change_nothing_and_leave_no_temporary_name(
+                self, republished_reading: RepublishedReading
+            ) -> None:
+                assert (republished_reading.republication, republished_reading.published_files) == (
+                    Republication((), ()),
+                    republished_reading.stored_files,
+                )
+
+        class TestWhenTheNamesOfThePageAreLeftOnAnotherReadingThatTheStoreKeepsForIt:
+            @pytest.fixture
+            def republished_reading(self, files: FilesystemLibrary) -> ReadingRepublishedOverAnother:
+                stored_reading = store_reading(files, "current", LATER_READING)
+                other_reading = publish_a_reading(files, "other", EARLIER_READING)
+                republished_reading = republish_the_reading(files, stored_reading, LATER_READING)
+                return ReadingRepublishedOverAnother(republished_reading, read_files_under(other_reading))
+
+            def test_should_leave_the_names_of_the_page_on_the_files_of_its_reading_only(
+                self, republished_reading: ReadingRepublishedOverAnother
+            ) -> None:
+                republished = republished_reading.republished_reading
+                assert republished.published_files == republished.stored_files
+
+            def test_should_report_the_illustration_that_the_reading_lacks_among_the_names_it_changed(
+                self, republished_reading: ReadingRepublishedOverAnother
+            ) -> None:
+                assert republished_reading.republished_reading.republication == Republication(
+                    (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH, SECOND_ILLUSTRATION_PATH, MARKDOWN_PATH), ()
+                )
+
+            def test_should_move_nothing_to_the_trash_since_the_store_keeps_the_other_reading(
+                self, republished_reading: ReadingRepublishedOverAnother
+            ) -> None:
+                assert republished_reading.republished_reading.trash_folders == []
+
+            def test_should_leave_every_file_of_the_other_reading_in_the_store_as_it_was(
+                self, republished_reading: ReadingRepublishedOverAnother
+            ) -> None:
+                assert republished_reading.other_reading_contents == EARLIER_READING
+
+        class TestWhenAFileThatTheStoreDoesNotKeepForThePageIsAtOneOfItsNames:
+            files_of_someone_else = (
+                ("of other content, at a path of the reading", put_notes_at_the_raw_result),
+                ("a copy of the reading's own file, at its path", put_a_copy_of_the_stored_markdown),
+                ("a symbolic link to the reading's own file, at its path", put_a_symbolic_link_to_the_stored_markdown),
+                ("a file that the store keeps for another page", put_a_file_of_another_stored_page),
+                ("a folder, at a path of the reading", put_a_folder_at_the_raw_result),
+                ("at an illustration of the page that the reading lacks", put_notes_at_another_illustration),
+                (
+                    "a symbolic link into the store, at an illustration of the page that the reading lacks",
+                    put_a_symbolic_link_into_the_store_at_another_illustration,
+                ),
+                ("the whole output of a reading that the store does not keep", put_an_output_that_the_store_lacks),
+            )
+
+            @pytest.fixture(
+                params=[put_the_files for _, put_the_files in files_of_someone_else],
+                ids=[name for name, _ in files_of_someone_else],
+            )
+            def republished_reading(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> ReadingRepublishedOverFiles:
+                put_the_files: Callable[[FilesystemLibrary, Path], None] = request.param
+                stored_reading = store_reading(files, "reading", READING)
+                put_the_files(files, stored_reading)
+                found_names = read_names_under(files.document_dir(SLUG))
+                republished_reading = republish_the_reading(files, stored_reading, READING)
+                return ReadingRepublishedOverFiles(
+                    republished_reading, found_names, left_names=read_names_under(files.document_dir(SLUG))
+                )
+
+            def test_should_leave_it_at_its_name_as_it_was_since_it_may_be_all_that_someone_has_of_it(
+                self, republished_reading: ReadingRepublishedOverFiles
+            ) -> None:
+                found_names = republished_reading.found_names
+                still_there = {
+                    path: name for path, name in republished_reading.left_names.items() if path in found_names
+                }
+                assert (len(found_names) > 0, still_there) == (True, found_names)
+
+            def test_should_move_nothing_to_the_trash(self, republished_reading: ReadingRepublishedOverFiles) -> None:
+                assert republished_reading.republished_reading.trash_folders == []
+
+            def test_should_report_each_of_its_names_as_left_alone(
+                self, republished_reading: ReadingRepublishedOverFiles
+            ) -> None:
+                paths_left_alone = republished_reading.republished_reading.republication.paths_left_alone
+                assert sorted(paths_left_alone) == sorted(republished_reading.found_names)
+
+            def test_should_give_every_other_name_of_the_reading_back_to_the_stored_file(
+                self, republished_reading: ReadingRepublishedOverFiles
+            ) -> None:
+                republished = republished_reading.republished_reading
+                other_stored_files = {
+                    path: file
+                    for path, file in republished.stored_files.items()
+                    if path not in republished_reading.found_names
+                }
+                republished_files = {
+                    path: file for path, file in republished.published_files.items() if path in other_stored_files
+                }
+                assert republished_files == other_stored_files
+
+        class TestWhenAnImageWhoseNameOnlyStartsAsAnIllustrationOfThePageStands:
+            @pytest.fixture(
+                params=[put_the_image for _, put_the_image in IMAGES_OF_ANOTHER_NAME],
+                ids=[name for name, _ in IMAGES_OF_ANOTHER_NAME],
+            )
+            def republished_reading(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> ReadingRepublishedOverFiles:
+                put_the_image: Callable[[FilesystemLibrary], None] = request.param
+                stored_reading = publish_a_reading(files, "reading", READING_WITHOUT_ILLUSTRATION)
+                put_the_image(files)
+                found_names = read_names_under(files.document_dir(SLUG))
+                republished_reading = republish_the_reading(files, stored_reading, READING_WITHOUT_ILLUSTRATION)
+                return ReadingRepublishedOverFiles(
+                    republished_reading, found_names, left_names=read_names_under(files.document_dir(SLUG))
+                )
+
+            def test_should_leave_it_at_its_name_since_it_is_not_a_file_of_the_page(
+                self, republished_reading: ReadingRepublishedOverFiles
+            ) -> None:
+                found_images = [path for path in republished_reading.found_names if path.startswith("images/")]
+                assert (len(found_images), republished_reading.left_names) == (1, republished_reading.found_names)
+
+            def test_should_report_nothing_since_the_name_is_not_one_of_the_page(
+                self, republished_reading: ReadingRepublishedOverFiles
+            ) -> None:
+                assert republished_reading.republished_reading.republication == Republication((), ())
+
+        class TestWhenTheKeyOfThePageIsNoNameOfAFile:
+            @pytest.fixture
+            def republish_the_reading_of_a_page_keyed_as_the_folder_above(
+                self, files: FilesystemLibrary
+            ) -> Callable[[], Republication]:
+                key_of_the_folder_above = ".."
+                paths = [f"pages/{key_of_the_folder_above}.md"]
+                stored_reading = store_reading(files, "reading", dict.fromkeys(paths, PAGE_MARKDOWN.encode()))
+                return lambda: files.republish_reading(
+                    SLUG, key_of_the_folder_above, stored_reading, paths, stored_page=locate_stored_page(files)
+                )
+
+            def test_should_refuse_it_so_that_no_path_built_from_the_key_leaves_its_folder(
+                self, republish_the_reading_of_a_page_keyed_as_the_folder_above: Callable[[], Republication]
+            ) -> None:
+                with pytest.raises(ReadingPathRefused, match="not the key of a page"):
+                    republish_the_reading_of_a_page_keyed_as_the_folder_above()
+
+        class TestWhenAPathIsNotThatOfAFileOfThePage:
+            @pytest.fixture
+            def republish_the_reading_under_a_path_outside_the_document(
+                self, files: FilesystemLibrary
+            ) -> Callable[[], Republication]:
+                stored_reading = store_reading(files, "reading", READING)
+                return lambda: files.republish_reading(
+                    SLUG, KEY, stored_reading, [*READING, "../outside.md"], stored_page=locate_stored_page(files)
+                )
+
+            def test_should_refuse_it(
+                self, republish_the_reading_under_a_path_outside_the_document: Callable[[], Republication]
+            ) -> None:
+                with pytest.raises(ReadingPathRefused, match="not a file of a reading of the page"):
+                    republish_the_reading_under_a_path_outside_the_document()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture
+                def published_names(
+                    self,
+                    files: FilesystemLibrary,
+                    republish_the_reading_under_a_path_outside_the_document: Callable[[], Republication],
+                ) -> list[str]:
+                    with contextlib.suppress(ReadingPathRefused):
+                        republish_the_reading_under_a_path_outside_the_document()
+                    return sorted(read_names_under(files.document_dir(SLUG)))
+
+                def test_should_have_made_no_name(self, published_names: list[str]) -> None:
+                    assert published_names == []
 
     class TestTheTrashPageMethod:
         class TestWhenTheStoreKeepsThePageAndItsTwoReadings:

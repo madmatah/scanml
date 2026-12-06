@@ -196,11 +196,11 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 | api | `domain/ordering` | Page numbering, reading order, duplicates and coverage of a document | Domain |
 | api | `domain/documents` | A document's rules: what a new one takes, the slug of its folder, the summary of its layout | Domain |
 | api | `domain/pages` | A page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects | Domain |
-| api | `domain/readings` | A reading's rules: its id, and the identity of the engine that made it, as its OCR result declares it, cleaned | Domain |
+| api | `domain/readings` | A reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, cleaned, and whether the store still keeps its files as they were recorded | Domain |
 | api | `domain/records`, `domain/text` | Typed records and the inputs of library operations; slugs and collation | Domain |
 | api | `domain/timestamps` | Moments written as text, in the API and in the names of keys and folders | Domain |
 | api | `domain/web_sessions` | A web session's rules: how long it lasts | Domain |
-| api | `application/library`, `application/ocr_loop`, `application/publisher`, `application/debounce`, `application/status` | Documents and pages kept in sync with the library; the single OCR loop; publication of the library files, and the sections of a document's preview; the status of the OCR, its engine's and its queue's | Application |
+| api | `application/library`, `application/reconciliation`, `application/ocr_loop`, `application/publisher`, `application/debounce`, `application/status` | Documents and pages kept in sync with the library; the store reconciled with the documents' folders at each start, before the OCR loop runs; the single OCR loop; publication of the library files, and the sections of a document's preview; the status of the OCR, its engine's and its queue's | Application |
 | api | `application/clock`, `application/scan_images`, `application/ocr_engine`, `application/library_files`, `application/store`, `application/thumbnails`, `application/catalog`, `application/web_sessions` | The ports of the clock, of the images of the scans, of the OCR engine, of the library's files, of the store that keeps each page's scan and readings, of the pages' thumbnails, of the catalog of documents, pages and readings and of the web sessions | Application |
 | api | `application/access` | Who may use the api: the token, compared in constant time, and the web sessions opened with it | Application |
 | api | `domain/assemble` | Rendering of the library files | Domain |

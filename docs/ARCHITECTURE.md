@@ -107,6 +107,27 @@ illustrations, only the names `<key>_<n>.jpg`, where `<n>` is a number, are the 
 leaves any other image where it is. A deletion that fails midway leaves the page or the document in the database, and
 deleting it again moves what is left.
 
+At each start, the api reconciles the store with the documents' folders, in the background: it answers requests
+meanwhile, and the OCR loop starts once the reconciliation has ended, so that no page is read while its files are
+looked at. Document by document, under the lock that an upload, a new reading and a deletion of that document take,
+it publishes again the scan and the current reading that the database records for each page: a name that is missing,
+as after a file was removed by hand or a publication was interrupted, becomes a hard link to the store's file again;
+a name left on another file of the page's store folder, such as another reading's, goes back to the recorded one; and
+a name that the current reading lacks, such as an illustration that a failed attempt left, is removed when it is a
+file of the page's store folder. It sends nothing to the trash: any other file found at one of the page's names, a
+symbolic link into the store included, is a file of someone else, which it leaves where it is. A page whose record
+names a file that the store lacks, or keeps under another size, is logged and left as it is: no row changes because a
+file is missing, since a library mounted at the wrong place would otherwise empty the database. A page whose id is not
+a lowercase hyphenated UUID, from which the store builds no path, is logged with its document's id and left as it is,
+and the other pages of its document are reconciled. A document that fails, on a disk error, a file the api may not
+link or an id of its own that the store refuses, is logged with its id, the others go on, and the next start tries it
+again. The api then counts and logs the folders of the store that no row names, such as the folder of a failed
+attempt, and never moves one: a database that is empty or older by mistake would otherwise send the whole store to the
+trash. One line of the api's log ends the reconciliation, with the documents reconciled, those that failed, the pages
+without a reading, the files of someone else left alone, the folders that no row names and the time taken. A failure
+outside a document is logged as an error and the OCR loop starts all the same; only a shutdown that interrupts the
+reconciliation leaves the loop unstarted.
+
 `<key>` = `<captured_at as YYYYMMDD-HHMMSS>_<first 8 hex chars of page_id>` — stable, sorts by capture time.
 
 `document.md` format:

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -104,6 +104,7 @@ OCR_SUMMARY: OcrSummary = {
 READING_ID = "4a000000-0000-4000-8000-000000000000"
 LATER_READING_ID = "4b000000-0000-4000-8000-000000000000"
 UNKNOWN_READING_ID = "4c000000-0000-4000-8000-000000000000"
+OTHER_PAGE_READING_ID = "4d000000-0000-4000-8000-000000000000"
 ENGINE_IDENTITY = EngineIdentity(name="example-ocr", model="Example-OCR 1.0", pipeline_version="3.2")
 READING_MOMENT_TEXT = "2026-10-13T08:49:00+02:00"
 READING_FILES = (
@@ -825,6 +826,26 @@ class TestTheSqliteCatalog:
 
             def test_should_return_none(self, reading: ReadingRecord | None) -> None:
                 assert reading is None
+
+    class TestTheListReadingIdsMethod:
+        class TestWhenAPageWasReadTwiceAndAnotherOnce:
+            @pytest.fixture
+            def reading_ids(self, tmp_path: Path) -> list[str]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+                    add_example_page(catalog, KEPT_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
+                    return catalog.list_reading_ids(NEW_PAGE_ID)
+
+            def test_should_list_the_current_reading_of_the_page_and_its_earlier_one_and_none_of_the_other_page(
+                self, reading_ids: list[str]
+            ) -> None:
+                assert sorted(reading_ids) == [READING_ID, LATER_READING_ID]
 
     class TestWhenAClaimIsNoLongerCurrent:
         @pytest.fixture(params=CHANGES_UNDER_A_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_CLAIM])

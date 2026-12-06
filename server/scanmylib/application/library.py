@@ -118,6 +118,14 @@ class LibraryService:
     def _lock(self, document_id: str) -> asyncio.Lock:
         return self._locks.setdefault(document_id, asyncio.Lock())
 
+    def hold_document(self, document_id: str) -> asyncio.Lock:
+        """The lock under which the files of a document change: whoever holds it meets no upload, no new reading, no
+        deletion and no assembly in that document."""
+        return self._lock(document_id)
+
+    def schedule_assembly(self, document_id: str) -> None:
+        self._assembly.schedule(document_id)
+
     # -- queries -------------------------------------------------------------
 
     def list_documents(self) -> list[DocumentRecord]:
@@ -506,7 +514,8 @@ class LibraryService:
         except Exception:
             log.exception(
                 "page %s: cannot publish its current reading again after a failed publication,"
-                " so its files in the library may mix two readings until it is read again",
+                " so its files in the library may mix two readings until the api starts again or the page is read"
+                " again",
                 claim.key,
             )
 

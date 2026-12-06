@@ -5,7 +5,8 @@ as a deleted page's does.
 
 A reading is published as second names of the files that the store keeps in the reading's folder, each under the path
 it has there: the page's Markdown at pages/<key>.md, its raw OCR result at ocr/<key>.json and its illustrations at
-images/<key>_<n>.jpg; any other path raises ReadingPathRefused, before any file is touched.
+images/<key>_<n>.jpg; any other path raises ReadingPathRefused, before any file is touched, and so does a key that
+names no file of a page.
 
 A publication takes over the page's names: its Markdown, its raw OCR result, and every illustration named
 <key>_<n>.jpg, where n is a number, those that the reading lacks included, which it removes; no other name is one of
@@ -21,6 +22,13 @@ page's current reading, published again, takes back. On a page that has none, th
 away before anything else, so that the Markdown's presence means that the page's OCR output is one whole reading; a
 publication that fails there leaves the names it made, without a Markdown unless the failure came after its link. The
 names would survive a power loss once the reading is published. A page's Markdown reads as empty until it is published.
+
+Publishing a scan or a reading again, as the start of the api does for what the catalog records, makes the same names
+in the same order, with one difference: it sends nothing to the trash. A name that is missing, or that is another file
+of the store's folder of the page, becomes the stored file; a name that the reading lacks is removed when it is a file
+of that folder, read without following a link; and whatever else stands at one of the page's names, a symbolic link
+into the store included, is a file of someone else, and stays as it is. It returns the paths it changed and those it
+left alone, each relative to the document's folder, and syncs only the folders whose names it changed.
 
 A write of a document or of the index replaces a file at once, so that a reader sees the old content or the new.
 Nothing is deleted: a file of someone else found at a published name, a deleted page and a deleted document move to the
@@ -39,6 +47,7 @@ raises OSError, and reading the Markdown of a document whose file is missing rai
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Protocol
 
@@ -47,6 +56,12 @@ from ..domain.assemble import DocumentMetadata, IndexMetadata
 
 class ReadingPathRefused(ValueError):
     """A path that is not one of the page's Markdown, raw OCR result or illustrations."""
+
+
+@dataclass(frozen=True)
+class Republication:
+    changed_paths: tuple[str, ...]
+    paths_left_alone: tuple[str, ...]
 
 
 class LibraryFiles(Protocol):
@@ -66,6 +81,12 @@ class LibraryFiles(Protocol):
         stored_page: PurePath,
         page_has_reading: bool,
     ) -> None: ...
+    def republish_scan(
+        self, slug: str, key: str, extension: str, stored_scan: PurePath, *, stored_page: PurePath
+    ) -> Republication: ...
+    def republish_reading(
+        self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
+    ) -> Republication: ...
     def trash_page(self, slug: str, key: str, extension: str, stored_page: PurePath) -> PurePath | None: ...
     def trash_document(self, slug: str, stored_document: PurePath) -> PurePath | None: ...
     def has_document_markdown(self, slug: str) -> bool: ...

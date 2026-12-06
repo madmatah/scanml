@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from ...application.clock import Clock
-from ...application.library_files import ReadingPathRefused
+from ...application.library_files import ReadingPathRefused, Republication
 from ...domain import timestamps
 from .directory_sync import sync_directory
 
@@ -111,27 +111,15 @@ class _ReplacedNames:
     def link(self, name: Path, stored_file: Path) -> None:
         if _is_same_file(name, stored_file):
             return
-        if os.path.lexists(name) and not self._is_stored_file(name):
+        if os.path.lexists(name) and not _is_one_of(name, self.stored_files):
             self._move_to_trash(name)
-        # A rename replaces the name at once, so that a reader finds the earlier file or the new one, never neither.
-        temporary = name.with_name(f".{name.name}.{secrets.token_hex(8)}.tmp")
-        os.link(stored_file, temporary, follow_symlinks=False)
-        try:
-            os.replace(temporary, name)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
+        _replace_with_link(name, stored_file)
 
     def remove(self, name: Path) -> None:
-        if self._is_stored_file(name):
+        if _is_one_of(name, self.stored_files):
             name.unlink()
         else:
             self._move_to_trash(name)
-
-    def _is_stored_file(self, name: Path) -> bool:
-        # Read without following a link: a symbolic link is a file of someone else, whatever it points to.
-        status = os.lstat(name)
-        return stat.S_ISREG(status.st_mode) and (status.st_dev, status.st_ino) in self.stored_files
 
     def _move_to_trash(self, name: Path) -> None:
         destination = self.trash_folder / name.relative_to(self.document_folder)
@@ -139,10 +127,73 @@ class _ReplacedNames:
         os.rename(name, destination)
 
 
+class _RestoredNames:
+    """The names that the start of the api gives back to a page in a document's folder. Only a name that is free, or
+    that is one of the files that the store keeps for the page, changes; whatever else stands at a name is a file of
+    someone else, which the start leaves where it is, since nothing here goes to the trash."""
+
+    def __init__(self, stored_files: frozenset[tuple[int, int]]) -> None:
+        self._stored_files = stored_files
+        self.changed: list[Path] = []
+        self.left_alone: list[Path] = []
+
+    def link(self, name: Path, stored_file: Path) -> None:
+        if _is_same_file(name, stored_file):
+            return
+        if os.path.lexists(name) and not _is_one_of(name, self._stored_files):
+            self.left_alone.append(name)
+            return
+        _create_synced_folder(name.parent)
+        _replace_with_link(name, stored_file)
+        self.changed.append(name)
+
+    def remove(self, name: Path) -> None:
+        if _is_one_of(name, self._stored_files):
+            name.unlink()
+            self.changed.append(name)
+        else:
+            self.left_alone.append(name)
+
+    def report(self, document_folder: Path) -> Republication:
+        return Republication(
+            changed_paths=tuple(name.relative_to(document_folder).as_posix() for name in self.changed),
+            paths_left_alone=tuple(name.relative_to(document_folder).as_posix() for name in self.left_alone),
+        )
+
+
+def _is_one_of(name: Path, files: frozenset[tuple[int, int]]) -> bool:
+    # Read without following a link: a symbolic link is a file of someone else, whatever it points to.
+    status = os.lstat(name)
+    return stat.S_ISREG(status.st_mode) and (status.st_dev, status.st_ino) in files
+
+
+def _replace_with_link(name: Path, stored_file: Path) -> None:
+    # A rename replaces the name at once, so that a reader finds the earlier file or the new one, never neither.
+    temporary = name.with_name(f".{name.name}.{secrets.token_hex(8)}.tmp")
+    os.link(stored_file, temporary, follow_symlinks=False)
+    try:
+        os.replace(temporary, name)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def _illustration_name_pattern(key: str) -> str:
     """What names an illustration of the page: its key, then a number, so that no page takes for its own the
     illustration of a page whose key starts with its key, nor a file that someone named after it."""
     return rf"{re.escape(key)}_[0-9]+\.jpg"
+
+
+def _check_reading_paths(key: str, paths: Sequence[str]) -> None:
+    if not re.fullmatch(PAGE_FILE_NAME, key):
+        raise ReadingPathRefused(f"not the key of a page: {key!r}")
+    escaped_key = re.escape(key)
+    reading_path = re.compile(
+        rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{_illustration_name_pattern(key)}"
+    )
+    for path in paths:
+        if not reading_path.fullmatch(path):
+            raise ReadingPathRefused(f"not a file of a reading of the page {key}: {path!r}")
 
 
 def _list_illustration_names(images_folder: Path, key: str) -> list[Path]:
@@ -239,13 +290,7 @@ class FilesystemLibrary:
     ) -> None:
         folder = self.document_dir(slug)
         markdown_path = f"pages/{key}.md"
-        escaped_key = re.escape(key)
-        reading_path = re.compile(
-            rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{_illustration_name_pattern(key)}"
-        )
-        for path in paths:
-            if not reading_path.fullmatch(path):
-                raise ReadingPathRefused(f"not a file of a reading of the page {key}: {path!r}")
+        _check_reading_paths(key, paths)
         replaced_names = _ReplacedNames(
             stored_files=_identify_regular_files_under(Path(stored_page)),
             trash_folder=self._unique_trash_dir(f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}"),
@@ -262,7 +307,9 @@ class FilesystemLibrary:
             _create_synced_folder(name.parent)
             replaced_names.link(name, Path(stored_reading) / name.relative_to(folder))
         lacking_names = [
-            name for name in self._standing_reading_names(slug, key) if name.relative_to(folder).as_posix() not in paths
+            name
+            for name in self._list_standing_reading_names(slug, key)
+            if name.relative_to(folder).as_posix() not in paths
         ]
         for name in lacking_names:
             replaced_names.remove(name)
@@ -272,7 +319,35 @@ class FilesystemLibrary:
             replaced_names.link(markdown_name, Path(stored_reading) / markdown_path)
             sync_directory(markdown_name.parent)
 
-    def _standing_reading_names(self, slug: str, key: str) -> list[Path]:
+    def republish_scan(
+        self, slug: str, key: str, extension: str, stored_scan: PurePath, *, stored_page: PurePath
+    ) -> Republication:
+        restored_names = _RestoredNames(_identify_regular_files_under(Path(stored_page)))
+        restored_names.link(self.locate_scan(slug, key, extension), Path(stored_scan))
+        _sync_parents(restored_names.changed)
+        return restored_names.report(self.document_dir(slug))
+
+    def republish_reading(
+        self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
+    ) -> Republication:
+        folder = self.document_dir(slug)
+        markdown_path = f"pages/{key}.md"
+        _check_reading_paths(key, paths)
+        restored_names = _RestoredNames(_identify_regular_files_under(Path(stored_page)))
+        for path in paths:
+            if path != markdown_path:
+                restored_names.link(folder / path, Path(stored_reading) / path)
+        for name in self._list_standing_reading_names(slug, key):
+            if name.relative_to(folder).as_posix() not in paths:
+                restored_names.remove(name)
+        names_changed_before_the_markdown = list(restored_names.changed)
+        _sync_parents(names_changed_before_the_markdown)
+        if markdown_path in paths:
+            restored_names.link(folder / markdown_path, Path(stored_reading) / markdown_path)
+            _sync_parents(restored_names.changed[len(names_changed_before_the_markdown) :])
+        return restored_names.report(folder)
+
+    def _list_standing_reading_names(self, slug: str, key: str) -> list[Path]:
         folder = self.document_dir(slug)
         candidates = [folder / "pages" / f"{key}.md", folder / "ocr" / f"{key}.json"]
         candidates += _list_illustration_names(folder / "images", key)

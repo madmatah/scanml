@@ -14,11 +14,12 @@ Everything runs in Docker; nothing is installed on the host.
 | `config.py`, `version.py` | `SCANMYLIB_*` environment variables; the version the api reports, from the `VERSION` file beside the package |
 | `application/catalog.py`, `adapters/sqlite/catalog.py`, `adapters/sqlite/database.py`, `adapters/sqlite/rows.py`, `domain/records.py` | the port of the catalog of documents, pages and readings, and the SQLite state behind it (`/state/scanmylib.db`, WAL, each commit synced to the disk): its transactions, queries and changes, the queue of pages to read and its claims, the reading recorded with its files when a page is read, its rows read into typed records, and the summary of a document's layout written as JSON; an older schema is upgraded in place at start, after a copy is saved as `scanmylib.db.v<N>.bak` |
 | `application/library.py` | all mutations: documents, pages, OCR results; keeps the catalog and the files in sync |
+| `application/reconciliation.py` | the store reconciled with the documents' folders at each start, in the background, before the OCR loop runs: the scan and the current reading of each page published again where a folder lacks them, nothing sent to the trash, the folders of the store that no row names counted and left, and one line of the log that sums it up |
 | `application/status.py` | the status of the OCR: its engine's, and how many pages of its queue are in each status |
 | `domain/ordering.py` | page numbers (arabic, roman, spreads), inference, duplicates, placement and reading order, positions for a manual order, coverage |
 | `domain/documents.py` | a document's rules: what a new one takes, the slug of its folder, the summary of its layout |
 | `domain/pages.py` | a page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects |
-| `domain/readings.py` | a reading's rules: its id, and the identity of the engine that made it, as its OCR result declares it, cleaned |
+| `domain/readings.py` | a reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, cleaned, and whether the store still keeps its files as they were recorded |
 | `domain/assemble.py`, `application/publisher.py` | `document.md`, `document.json`, `INDEX.md`, `library.json`; the sections and page Markdown of a document's preview |
 | `domain/text.py` | user-entered text, slugs, collation |
 | `domain/timestamps.py` | moments written as text, in the API and in the names of keys and folders |

@@ -1,0 +1,211 @@
+"""The reconciliation of the store with the documents' folders, at each start of the api, in the background.
+
+Document by document, under the document's lock, it publishes again the scan and the current reading that the catalog
+records for each page, so that a folder that lost a page's files, or was left on another reading of the page, shows
+the recorded one again. It sends nothing to the trash, and leaves a file of someone else where it is. A page whose
+record names a file that the store lacks, or keeps under another size, is logged and left as it is: no row changes
+because a file is missing, since a library mounted at the wrong place would then empty the catalog. A page whose id
+the store builds no path from, as a row of an older catalog may hold, is logged with its document's id and left as it
+is, and the other pages of its document are reconciled; a document whose own id the store refuses fails as a whole.
+
+It then counts the folders of the store that no row names, and never moves one: a catalog that is empty or older by
+mistake would otherwise send the whole store to the trash.
+
+A document that fails is logged and the others go on; a failure outside a document is logged as an error. Either way
+the reconciliation ends, with one line that sums it up, and what was given to `start` then runs, so that pages are
+read all the same. Only a reconciliation that `aclose` cancels runs nothing after it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+
+from ..domain.readings import find_files_not_as_recorded
+from ..domain.records import DocumentRecord, PageRecord, ReadingRecord
+from .catalog import Catalog
+from .library import LibraryService
+from .library_files import LibraryFiles, Republication
+from .store import ReadingAddress, Store, StorePathRefused
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _DocumentOutcome:
+    unread_page_count: int = 0
+    changed_path_count: int = 0
+    path_left_alone_count: int = 0
+
+
+class StoreReconciliation:
+    def __init__(self, catalog: Catalog, files: LibraryFiles, store: Store, library: LibraryService) -> None:
+        self._catalog = catalog
+        self._files = files
+        self._store = store
+        self._library = library
+        self._task: asyncio.Task[None] | None = None
+
+    def start(self, run_once_ended: Callable[[], None]) -> None:
+        self._task = asyncio.create_task(self._run_then(run_once_ended), name="store-reconciliation")
+
+    async def aclose(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+
+    async def _run_then(self, run_once_ended: Callable[[], None]) -> None:
+        await self.run()
+        run_once_ended()
+
+    async def run(self) -> None:
+        read_time = asyncio.get_running_loop().time
+        started_at = read_time()
+        outcomes: list[_DocumentOutcome] = []
+        failed_document_ids: list[str] = []
+        unnamed_folder_count = 0
+        try:
+            for document_id in sorted(self._catalog.list_document_ids()):
+                try:
+                    outcomes.append(await self._reconcile_document(document_id))
+                # Whatever fails in one document, a disk error or a file the api may not link, the others are
+                # reconciled, and the next start tries this one again.
+                except Exception:
+                    log.exception("document %s: cannot reconcile its folder with the store", document_id)
+                    failed_document_ids.append(document_id)
+                # The start asked for the document's assembly before its pages had their files back.
+                self._library.schedule_assembly(document_id)
+            unnamed_folder_count = await self._count_unnamed_folders()
+        # The pages that wait must be read all the same: the reconciliation ends, and says what stopped it.
+        except Exception:
+            log.exception("the reconciliation of the store stopped before its end")
+        log.info(
+            "store reconciled in %.1f s: %d document(s) reconciled, %d failed, %d page(s) without a reading,"
+            " %d file(s) of someone else left alone, %d folder(s) of the store that no row names",
+            read_time() - started_at,
+            len(outcomes),
+            len(failed_document_ids),
+            sum(outcome.unread_page_count for outcome in outcomes),
+            sum(outcome.path_left_alone_count for outcome in outcomes),
+            unnamed_folder_count,
+        )
+
+    async def _reconcile_document(self, document_id: str) -> _DocumentOutcome:
+        async with self._library.hold_document(document_id):
+            document = self._catalog.get_document(document_id)
+            if document is None:
+                return _DocumentOutcome()
+            self._store.locate_document(document_id)
+            pages = self._catalog.list_pages(document_id)
+            republications: list[Republication] = []
+            for page in pages:
+                reading = None if page.reading_id is None else self._catalog.get_reading(page.reading_id)
+                # One page for each call into a thread: a shutdown, which cannot stop a thread, waits for one page.
+                republications += await asyncio.to_thread(self._publish_page_again, document, page, reading)
+        outcome = _DocumentOutcome(
+            unread_page_count=sum(page.reading_id is None for page in pages),
+            changed_path_count=sum(len(republication.changed_paths) for republication in republications),
+            path_left_alone_count=sum(len(republication.paths_left_alone) for republication in republications),
+        )
+        if outcome.changed_path_count or outcome.path_left_alone_count:
+            log.info(
+                "document %s: %d name(s) made again or removed, %d file(s) of someone else left alone",
+                document.slug,
+                outcome.changed_path_count,
+                outcome.path_left_alone_count,
+            )
+        return outcome
+
+    def _publish_page_again(
+        self, document: DocumentRecord, page: PageRecord, reading: ReadingRecord | None
+    ) -> list[Republication]:
+        try:
+            stored_page = self._store.locate_page(document.id, page.id)
+        except StorePathRefused as exc:
+            log.warning(
+                "page %s of the document %s: the store keeps nothing under its id (%s): the page is left as it is",
+                page.key,
+                document.id,
+                exc,
+            )
+            return []
+        republications = []
+        if page.scan_record is not None:
+            stored_size_bytes = self._store.measure_scan_bytes(document.id, page.id, page.scan_ext)
+            if stored_size_bytes == page.scan_record.size_bytes:
+                stored_scan = self._store.locate_scan(document.id, page.id, page.scan_ext)
+                republications.append(
+                    self._files.republish_scan(
+                        document.slug, page.key, page.scan_ext, stored_scan, stored_page=stored_page
+                    )
+                )
+            else:
+                log.warning(
+                    "page %s of %s: the store %s, not the %d bytes recorded: the page is left as it is",
+                    page.key,
+                    document.slug,
+                    "lacks its scan" if stored_size_bytes is None else f"keeps a scan of {stored_size_bytes} bytes",
+                    page.scan_record.size_bytes,
+                )
+        if reading is not None:
+            address = ReadingAddress(document.id, page.id, reading.id)
+            paths_not_as_recorded = find_files_not_as_recorded(
+                {file.path: file.size_bytes for file in reading.files}, self._store.measure_reading_bytes(address)
+            )
+            if paths_not_as_recorded:
+                log.warning(
+                    "page %s of %s: the store lacks files of its reading %s, or keeps them under another size (%s):"
+                    " the page is left as it is",
+                    page.key,
+                    document.slug,
+                    reading.id,
+                    ", ".join(paths_not_as_recorded),
+                )
+            else:
+                republications.append(
+                    self._files.republish_reading(
+                        document.slug,
+                        page.key,
+                        self._store.locate_reading(address),
+                        [file.path for file in reading.files],
+                        stored_page=stored_page,
+                    )
+                )
+        for republication in republications:
+            for path in republication.paths_left_alone:
+                log.info("page %s of %s: %s is a file of someone else, left as it is", page.key, document.slug, path)
+        return republications
+
+    async def _count_unnamed_folders(self) -> int:
+        unnamed_folder_count = 0
+        for document_folder in await asyncio.to_thread(self._store.list_document_folders):
+            # Under the document's lock, no upload has a scan in the store that its row does not name yet.
+            async with self._library.hold_document(document_folder):
+                if self._catalog.get_document(document_folder) is None:
+                    unnamed_folders = [f"the document {document_folder}"]
+                else:
+                    page_folders = await asyncio.to_thread(self._store.list_page_folders, document_folder)
+                    unnamed_folders = self._select_unnamed_folders(document_folder, page_folders)
+            for unnamed_folder in unnamed_folders:
+                log.warning("the store keeps a folder that no row names, left where it is: that of %s", unnamed_folder)
+            unnamed_folder_count += len(unnamed_folders)
+        return unnamed_folder_count
+
+    def _select_unnamed_folders(self, document_id: str, page_folders: Mapping[str, Sequence[str]]) -> list[str]:
+        page_ids = set(self._catalog.list_page_ids(document_id))
+        unnamed_folders = []
+        for page_folder, reading_folders in page_folders.items():
+            if page_folder not in page_ids:
+                unnamed_folders.append(f"the page {page_folder} of the document {document_id}")
+                continue
+            reading_ids = set(self._catalog.list_reading_ids(page_folder))
+            unnamed_folders += [
+                f"the reading {reading_folder} of the page {page_folder} of the document {document_id}"
+                for reading_folder in reading_folders
+                if reading_folder not in reading_ids
+            ]
+        return unnamed_folders

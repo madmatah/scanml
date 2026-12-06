@@ -188,6 +188,7 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 | api | `domain/ordering` | Page numbering, reading order, duplicates and coverage of a document | Domain |
 | api | `domain/documents` | A document's rules: what a new one takes, the slug of its folder, the summary of its layout | Domain |
 | api | `domain/pages` | A page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects | Domain |
+| api | `domain/readings` | A reading's rules: the identity of the engine that made it, as its OCR result declares it, cleaned | Domain |
 | api | `domain/records`, `domain/text` | Typed records and the inputs of library operations; slugs and collation | Domain |
 | api | `domain/timestamps` | Moments written as text, in the API and in the names of keys and folders | Domain |
 | api | `domain/web_sessions` | A web session's rules: how long it lasts | Domain |

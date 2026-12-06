@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
+from ..domain.readings import EngineIdentity
+
 
 class OcrUnavailable(Exception):
     """The engine cannot take work right now (unreachable, failed to start...)."""
@@ -77,6 +79,7 @@ class PageOcrOutput:
     images: tuple[OutputImage, ...]
     detected_numbers: tuple[str, ...]
     engine: str
+    engine_identity: EngineIdentity
     duration_s: float | None
     raw: RawOcrResult  # content of ocr/<key>.json
 

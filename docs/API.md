@@ -163,7 +163,7 @@ Page object:
 | GET | `/api/pages/{id}` | – | Page + `"markdown"` (page markdown as stored on disk) |
 | GET | `/api/pages/{id}/html` | – | `{"html": "<sanitized HTML>"}` (image URLs point to `/api/documents/{doc}/files/images/…`) |
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
-| POST | `/api/pages/{id}/reprocess` | – | `202` Page (status back to `queued`) |
+| POST | `/api/pages/{id}/reprocess` | – | `202` Page (status back to `queued`); the new reading becomes the page's current one, and the earlier ones stay in the store |
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |

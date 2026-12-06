@@ -413,11 +413,20 @@ class TestTheOcrLoop:
             publish_reading = FilesystemLibrary.publish_reading
 
             def held_publish_reading(
-                self: FilesystemLibrary, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]
+                self: FilesystemLibrary,
+                slug: str,
+                key: str,
+                stored_reading: PurePath,
+                paths: Sequence[str],
+                *,
+                stored_page: PurePath,
+                page_has_reading: bool,
             ) -> None:
                 writes.append(key)
                 writes_released.wait()
-                publish_reading(self, slug, key, stored_reading, paths)
+                publish_reading(
+                    self, slug, key, stored_reading, paths, stored_page=stored_page, page_has_reading=page_has_reading
+                )
 
             with pytest.MonkeyPatch.context() as patch, running_api(tmp_path_factory.mktemp("api")) as api:
                 patch.setattr(FilesystemLibrary, "publish_reading", held_publish_reading)

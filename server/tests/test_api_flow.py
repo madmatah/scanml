@@ -265,7 +265,6 @@ class RotatedPage:
 
 @dataclass(frozen=True)
 class ReprocessedPage:
-    key: str
     reprocessing: Answer
     parse_request_count: int
     status: str
@@ -568,7 +567,6 @@ def reprocessed_page(tmp_path_factory: pytest.TempPathFactory) -> ReprocessedPag
         reprocessing = capture_answer(client.post(f"/api/pages/{page['id']}/reprocess", headers=AUTH))
         wait_until_processed(client, document_id)
         return ReprocessedPage(
-            key=page["key"],
             reprocessing=reprocessing,
             parse_request_count=len(api.fake_ocr.requests),
             status=client.get(f"/api/pages/{page['id']}", headers=AUTH).json()["status"],
@@ -1849,8 +1847,10 @@ class TestAPage:
         def test_should_read_it_again(self, reprocessed_page: ReprocessedPage) -> None:
             assert reprocessed_page.status == "done"
 
-        def test_should_keep_its_previous_result_in_the_trash(self, reprocessed_page: ReprocessedPage) -> None:
-            assert [name.endswith(f"-ocr-{reprocessed_page.key}") for name in reprocessed_page.trashed_names] == [True]
+        def test_should_move_nothing_to_the_trash_since_the_store_keeps_its_previous_result(
+            self, reprocessed_page: ReprocessedPage
+        ) -> None:
+            assert reprocessed_page.trashed_names == []
 
     class TestWhenAnUnknownOneIsReprocessed:
         def test_should_answer_not_found(self, reprocessed_page: ReprocessedPage) -> None:

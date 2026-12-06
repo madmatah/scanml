@@ -85,7 +85,7 @@ class FilesystemStore:
             Path(stored).unlink(missing_ok=True)
 
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan:
-        folder = self._locate_page_folder(document_id, page_id)
+        folder = self.locate_page(document_id, page_id)
         if extension not in _SCAN_EXTENSIONS:
             raise StorePathRefused(f"not the extension of a scan: {extension!r}")
         scan = folder / f"{_SCAN_PREFIX}{extension}"
@@ -123,12 +123,12 @@ class FilesystemStore:
         return StoredReading(folder, tuple(files))
 
     def locate_reading(self, address: ReadingAddress) -> Path:
-        page_folder = self._locate_page_folder(address.document_id, address.page_id)
+        page_folder = self.locate_page(address.document_id, address.page_id)
         if not _UUID.fullmatch(address.reading_id):
             raise StorePathRefused(f"not the id of a reading: {address.reading_id!r}")
         return page_folder / _READINGS_FOLDER / address.reading_id
 
-    def _locate_page_folder(self, document_id: str, page_id: str) -> Path:
+    def locate_page(self, document_id: str, page_id: str) -> Path:
         for name, checked_id in (("document", document_id), ("page", page_id)):
             if not _UUID.fullmatch(checked_id):
                 raise StorePathRefused(f"not the id of a {name}: {checked_id!r}")

@@ -1,7 +1,9 @@
 """Files of the library (LIBRARY_DIR): document folders, atomic writes, trash.
 
-Nothing is ever deleted here: removed documents, removed pages and OCR
-results replaced by a new run are moved to ``.trash/`` with a timestamp.
+Nothing is ever deleted here: removed documents, removed pages and the files
+that a new reading finds at a page's names are moved to ``.trash/`` with a
+timestamp. The one name that goes without the trash is a hard link to a file
+that the store keeps for the same page, which loses nothing.
 Every file of a document or of the index is written atomically (temporary
 file in the same folder, then rename), so agents reading the library never
 see half-written files. A scan and the files of a page's reading are hard
@@ -13,8 +15,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import stat
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from ...application.clock import Clock
@@ -81,6 +86,70 @@ def _is_same_file(path: Path, other_path: Path) -> bool:
     return (status.st_dev, status.st_ino) == (other_status.st_dev, other_status.st_ino)
 
 
+def _identify_regular_files_under(folder: Path) -> frozenset[tuple[int, int]]:
+    identities = set()
+    for directory, _, file_names in os.walk(folder):
+        for file_name in file_names:
+            status = os.lstat(Path(directory) / file_name)
+            if stat.S_ISREG(status.st_mode):
+                identities.add((status.st_dev, status.st_ino))
+    return frozenset(identities)
+
+
+@dataclass(frozen=True)
+class _ReplacedNames:
+    """The names that one publication takes over in a document's folder. A name that is one of the files that the
+    store keeps for the page loses nothing when it goes; whatever else stands at a name moves to the publication's one
+    trash folder, with its path in the document."""
+
+    stored_files: frozenset[tuple[int, int]]
+    trash_folder: Path
+    document_folder: Path
+
+    def link(self, name: Path, stored_file: Path) -> None:
+        if _is_same_file(name, stored_file):
+            return
+        if os.path.lexists(name) and not self._is_stored_file(name):
+            self._move_to_trash(name)
+        # A rename replaces the name at once, so that a reader finds the earlier file or the new one, never neither.
+        temporary = name.with_name(f".{name.name}.{secrets.token_hex(8)}.tmp")
+        os.link(stored_file, temporary, follow_symlinks=False)
+        try:
+            os.replace(temporary, name)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    def remove(self, name: Path) -> None:
+        if self._is_stored_file(name):
+            name.unlink()
+        else:
+            self._move_to_trash(name)
+
+    def _is_stored_file(self, name: Path) -> bool:
+        # Read without following a link: a symbolic link is a file of someone else, whatever it points to.
+        status = os.lstat(name)
+        return stat.S_ISREG(status.st_mode) and (status.st_dev, status.st_ino) in self.stored_files
+
+    def _move_to_trash(self, name: Path) -> None:
+        destination = self.trash_folder / name.relative_to(self.document_folder)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(name, destination)
+
+
+def _illustration_name_pattern(key: str) -> str:
+    """What names an illustration of the page: its key, then a number, so that no page takes for its own the
+    illustration of a page whose key starts with its key, nor a file that someone named after it."""
+    return rf"{re.escape(key)}_[0-9]+\.jpg"
+
+
+def _list_illustration_names(images_folder: Path, key: str) -> list[Path]:
+    illustration_name = re.compile(_illustration_name_pattern(key))
+    if not images_folder.is_dir():
+        return []
+    return sorted(name for name in images_folder.iterdir() if illustration_name.fullmatch(name.name))
+
+
 def _json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -140,37 +209,56 @@ class FilesystemLibrary:
             candidates += sorted(images.glob(f"{key}_*.jpg"))
         return [path for path in candidates if path.is_file()]
 
-    def publish_reading(self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]) -> None:
+    def publish_reading(
+        self,
+        slug: str,
+        key: str,
+        stored_reading: PurePath,
+        paths: Sequence[str],
+        *,
+        stored_page: PurePath,
+        page_has_reading: bool,
+    ) -> None:
         folder = self.document_dir(slug)
         markdown_path = f"pages/{key}.md"
         escaped_key = re.escape(key)
-        reading_path = re.compile(rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{escaped_key}_[0-9]+\.jpg")
+        reading_path = re.compile(
+            rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{_illustration_name_pattern(key)}"
+        )
         for path in paths:
             if not reading_path.fullmatch(path):
                 raise ReadingPathRefused(f"not a file of a reading of the page {key}: {path!r}")
-        standing = self._standing_reading_names(slug, key, paths)
-        if standing:
-            self._move_to_trash(slug, standing, f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}")
-            _sync_parents(standing)
-        # The Markdown comes last, after the other names are synced: its presence means that the page's output is
-        # whole, after a power loss too.
-        markdown_last = (
-            [path for path in paths if path != markdown_path],
-            [path for path in paths if path == markdown_path],
+        replaced_names = _ReplacedNames(
+            stored_files=_identify_regular_files_under(Path(stored_page)),
+            trash_folder=self._unique_trash_dir(f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}"),
+            document_folder=folder,
         )
-        for group in markdown_last:
-            names = [folder / path for path in group]
-            for path, name in zip(group, names, strict=True):
-                _create_synced_folder(name.parent)
-                os.link(Path(stored_reading) / path, name, follow_symlinks=False)
-            _sync_parents(names)
+        markdown_name = folder / markdown_path
+        if not page_has_reading and os.path.lexists(markdown_name):
+            # A page that no reading backs has nothing to put back: its Markdown goes first, so that a publication
+            # that stops midway never leaves it above the files of another reading, after a power loss too.
+            replaced_names.remove(markdown_name)
+            sync_directory(markdown_name.parent)
+        other_names = [folder / path for path in paths if path != markdown_path]
+        for name in other_names:
+            _create_synced_folder(name.parent)
+            replaced_names.link(name, Path(stored_reading) / name.relative_to(folder))
+        lacking_names = [
+            name for name in self._standing_reading_names(slug, key) if name.relative_to(folder).as_posix() not in paths
+        ]
+        for name in lacking_names:
+            replaced_names.remove(name)
+        _sync_parents([*other_names, *lacking_names])
+        if markdown_path in paths:
+            _create_synced_folder(markdown_name.parent)
+            replaced_names.link(markdown_name, Path(stored_reading) / markdown_path)
+            sync_directory(markdown_name.parent)
 
-    def _standing_reading_names(self, slug: str, key: str, paths: Sequence[str]) -> list[Path]:
+    def _standing_reading_names(self, slug: str, key: str) -> list[Path]:
         folder = self.document_dir(slug)
         candidates = [folder / "pages" / f"{key}.md", folder / "ocr" / f"{key}.json"]
-        candidates += sorted((folder / "images").glob(f"{key}_*.jpg"))
-        candidates += [folder / path for path in paths]
-        return [name for name in dict.fromkeys(candidates) if os.path.lexists(name)]
+        candidates += _list_illustration_names(folder / "images", key)
+        return [name for name in candidates if os.path.lexists(name)]
 
     def trash_page(self, slug: str, key: str, extension: str) -> Path | None:
         """Move a page's scan and OCR outputs to the trash."""

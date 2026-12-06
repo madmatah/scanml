@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 import pytest
+from fastapi.testclient import TestClient
 
 from scanmylib.adapters.filesystem.library_files import FilesystemLibrary
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
@@ -32,6 +33,8 @@ PAGE_NUMBER = 7
 FAKE_ENGINE_IDENTITY = EngineIdentity(name="fake-ocr", model="FakeOCR", pipeline_version="0")
 READING_FOLDERS = ("images", "ocr", "pages")
 ATTEMPT_COUNT = MAX_OCR_RETRIES + 1
+QUARTER_TURN_DEGREES = 90
+SOMEONE_S_NOTES = b"notes that someone keeps beside the page"
 
 FileIdentities = dict[str, tuple[int, int]]
 
@@ -61,6 +64,10 @@ def locate_readings(settings: Settings, document_id: str, page_id: str) -> Path:
 def identify_stored_readings(settings: Settings, document_id: str, page_id: str) -> dict[str, FileIdentities]:
     readings = locate_readings(settings, document_id, page_id)
     return {folder.name: identify_files_under(folder) for folder in sorted(readings.iterdir())}
+
+
+def list_trashed_names(settings: Settings) -> list[str]:
+    return sorted(path.name for path in (settings.library_dir / ".trash").iterdir())
 
 
 def read_stored_files(folder: Path) -> dict[str, bytes]:
@@ -162,6 +169,7 @@ class FailedFirstReading:
     stored_readings: dict[str, FileIdentities]
     stored_paths: list[list[str]]
     published_identities: FileIdentities
+    trashed_names: list[str]
     recorded: RecordedReadings
 
 
@@ -174,13 +182,14 @@ class FailedLaterReading:
     detected_numbers_before: list[str]
     stored_readings: dict[str, FileIdentities]
     published_identities: FileIdentities
+    trashed_names: list[str]
     recorded: RecordedReadings
 
 
 @dataclass(frozen=True)
-class CancelledCompletion:
+class CanceledCompletion:
     first_reading_id: str
-    publications_once_cancelled: list[str]
+    publications_once_canceled: list[str]
     stored_readings: dict[str, FileIdentities]
     published_identities: FileIdentities
     recorded: RecordedReadings
@@ -188,6 +197,58 @@ class CancelledCompletion:
 
 def select_unrecorded(recorded: RecordedReadings) -> list[str]:
     return [reading_id for reading_id, reading in recorded.readings.items() if reading is None]
+
+
+def ask_to_read_the_page_again(client: TestClient, page_id: str) -> None:
+    client.post(f"/api/pages/{page_id}/reprocess", headers=AUTH).raise_for_status()
+
+
+def turn_the_page(client: TestClient, page_id: str) -> None:
+    client.patch(f"/api/pages/{page_id}", json={"rotation": QUARTER_TURN_DEGREES}, headers=AUTH).raise_for_status()
+
+
+@dataclass(frozen=True)
+class RereadRow:
+    read_the_page_again: Callable[[TestClient, str], None]
+    gives_another_text: bool
+
+
+@dataclass(frozen=True)
+class PageReadAgain:
+    first_reading_id: str
+    first_reading_files: dict[str, bytes]
+    first_reading_files_once_read_again: dict[str, bytes]
+    stored_readings: dict[str, FileIdentities]
+    is_text_another: bool
+    gives_another_text: bool
+    published_identities: FileIdentities
+    trashed_names: list[str]
+    recorded: RecordedReadings
+
+
+@dataclass(frozen=True)
+class PageReadAgainOverFiles:
+    first_reading_id: str
+    files_of_someone_else: dict[str, bytes]
+    trashed_files: list[dict[str, bytes]]
+    stored_readings: dict[str, FileIdentities]
+    published_identities: FileIdentities
+
+
+@dataclass(frozen=True)
+class Refusal:
+    page: PageRecord | None
+    published_identities: FileIdentities
+
+
+@dataclass(frozen=True)
+class RefusedResult:
+    first_reading_id: str
+    refusals: list[Refusal]
+    publications: list[str]
+    stored_readings: dict[str, FileIdentities]
+    trashed_names: list[str]
+    recorded: RecordedReadings
 
 
 class TestAPageThatIsRead:
@@ -270,6 +331,7 @@ class TestAPageWhoseReadingCannotBePublished:
                 parse_request_count = len(api.fake_ocr.requests)
                 stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
                 published_identities = identify_published_reading(api.settings)
+                trashed_names = list_trashed_names(api.settings)
             return FailedFirstReading(
                 key=page["key"],
                 status=status,
@@ -277,6 +339,7 @@ class TestAPageWhoseReadingCannotBePublished:
                 stored_readings=stored_readings,
                 stored_paths=[sorted(files) for files in stored_readings.values()],
                 published_identities=published_identities,
+                trashed_names=trashed_names,
                 recorded=read_recorded_readings(api.settings, page["id"], list(stored_readings)),
             )
 
@@ -314,6 +377,11 @@ class TestAPageWhoseReadingCannotBePublished:
             published = failed_reading.published_identities
             assert (len(published), attempts_without_markdown.count(published)) == (2, 1)
 
+        def test_should_move_nothing_to_the_trash_since_each_retry_replaces_names_whose_files_the_store_keeps(
+            self, failed_reading: FailedFirstReading
+        ) -> None:
+            assert failed_reading.trashed_names == []
+
     class TestWhenThePageHasAReading:
         failures = (
             ("midway, at the link of its markdown", break_the_markdown_s_link),
@@ -340,6 +408,7 @@ class TestAPageWhoseReadingCannotBePublished:
                 stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
                 published_identities = identify_published_reading(api.settings)
                 first_reading_files_once_failed = read_stored_files(first_reading_folder)
+                trashed_names = list_trashed_names(api.settings)
             return FailedLaterReading(
                 status=status,
                 first_reading_id=first_reading_folder.name,
@@ -348,6 +417,7 @@ class TestAPageWhoseReadingCannotBePublished:
                 detected_numbers_before=read_page["detected_numbers"],
                 stored_readings=stored_readings,
                 published_identities=published_identities,
+                trashed_names=trashed_names,
                 recorded=read_recorded_readings(api.settings, page["id"], list(stored_readings)),
             )
 
@@ -386,10 +456,15 @@ class TestAPageWhoseReadingCannotBePublished:
             unrecorded = select_unrecorded(failed_reading.recorded)
             assert (len(failed_reading.stored_readings), len(unrecorded)) == (1 + ATTEMPT_COUNT, ATTEMPT_COUNT)
 
-    class TestWhenItsCompletionIsCancelledWhileItIsPublished:
+        def test_should_move_nothing_to_the_trash_since_the_store_keeps_every_file_that_a_name_leaves(
+            self, failed_reading: FailedLaterReading
+        ) -> None:
+            assert failed_reading.trashed_names == []
+
+    class TestWhenItsCompletionIsCanceledWhileItIsPublished:
         @pytest.fixture(scope="class")
         @classmethod
-        def cancelled_completion(cls, tmp_path_factory: pytest.TempPathFactory) -> CancelledCompletion:
+        def canceled_completion(cls, tmp_path_factory: pytest.TempPathFactory) -> CanceledCompletion:
             publications: list[str] = []
             is_held = threading.Event()
             is_released = threading.Event()
@@ -398,16 +473,25 @@ class TestAPageWhoseReadingCannotBePublished:
             close = LibraryService.aclose
 
             def held_publish_reading(
-                self: FilesystemLibrary, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]
+                self: FilesystemLibrary,
+                slug: str,
+                key: str,
+                stored_reading: PurePath,
+                paths: Sequence[str],
+                *,
+                stored_page: PurePath,
+                page_has_reading: bool,
             ) -> None:
                 publications.append(stored_reading.name)
                 if len(publications) == 1:  # only the attempt is held: a reading put back would be published at once
                     is_held.set()
                     is_released.wait()
-                publish_reading(self, slug, key, stored_reading, paths)
+                publish_reading(
+                    self, slug, key, stored_reading, paths, stored_page=stored_page, page_has_reading=page_has_reading
+                )
                 is_published.set()
 
-            # The OCR loop is closed, and its completion cancelled with it, before the library is: what would put the
+            # The OCR loop is closed, and its completion canceled with it, before the library is: what would put the
             # current reading back has run by then.
             async def release_the_publication_then_close(self: LibraryService) -> None:
                 is_released.set()
@@ -428,38 +512,262 @@ class TestAPageWhoseReadingCannotBePublished:
                     is_released.set()
                 wait_for(is_published.is_set)
             stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
-            return CancelledCompletion(
+            return CanceledCompletion(
                 first_reading_id=first_reading_folder.name,
-                publications_once_cancelled=list(publications),
+                publications_once_canceled=list(publications),
                 stored_readings=stored_readings,
                 published_identities=identify_published_reading(api.settings),
                 recorded=read_recorded_readings(api.settings, page["id"], list(stored_readings)),
             )
 
-        def test_should_not_put_its_current_reading_back_since_the_cancelled_publication_may_still_be_writing(
-            self, cancelled_completion: CancelledCompletion
+        def test_should_not_put_its_current_reading_back_since_the_canceled_publication_may_still_be_writing(
+            self, canceled_completion: CanceledCompletion
         ) -> None:
             attempts = [
-                name for name in cancelled_completion.stored_readings if name != cancelled_completion.first_reading_id
+                name for name in canceled_completion.stored_readings if name != canceled_completion.first_reading_id
             ]
-            assert (len(attempts), cancelled_completion.publications_once_cancelled) == (1, attempts)
+            assert (len(attempts), canceled_completion.publications_once_canceled) == (1, attempts)
 
         def test_should_leave_the_names_of_the_page_on_the_attempt_whole_once_its_publication_ends(
-            self, cancelled_completion: CancelledCompletion
+            self, canceled_completion: CanceledCompletion
         ) -> None:
             attempts = [
                 files
-                for name, files in cancelled_completion.stored_readings.items()
-                if name != cancelled_completion.first_reading_id
+                for name, files in canceled_completion.stored_readings.items()
+                if name != canceled_completion.first_reading_id
             ]
-            assert [(len(files), files) for files in attempts] == [(3, cancelled_completion.published_identities)]
+            assert [(len(files), files) for files in attempts] == [(3, canceled_completion.published_identities)]
 
         def test_should_leave_its_row_on_its_current_reading_and_record_none_for_the_attempt(
-            self, cancelled_completion: CancelledCompletion
+            self, canceled_completion: CanceledCompletion
         ) -> None:
-            page = cancelled_completion.recorded.page
+            page = canceled_completion.recorded.page
             assert page is not None
-            assert (page.reading_id, len(select_unrecorded(cancelled_completion.recorded))) == (
-                cancelled_completion.first_reading_id,
+            assert (page.reading_id, len(select_unrecorded(canceled_completion.recorded))) == (
+                canceled_completion.first_reading_id,
                 1,
             )
+
+
+class TestAPageThatIsReadAgain:
+    class TestWhenTheStoreKeepsItsFirstReading:
+        rereads = (
+            ("when it is asked to be read again", RereadRow(ask_to_read_the_page_again, gives_another_text=False)),
+            ("when its rotation changes", RereadRow(turn_the_page, gives_another_text=True)),
+        )
+
+        @pytest.fixture(scope="class", params=[row for _, row in rereads], ids=[name for name, _ in rereads])
+        @classmethod
+        def page_read_again(
+            cls, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+        ) -> PageReadAgain:
+            row: RereadRow = request.param
+            with running_api(tmp_path_factory.mktemp("api")) as api:
+                document_id = create_document(api.client)
+                page = upload(api.client, document_id, page_image(PAGE_NUMBER)).json()
+                wait_until_processed(api.client, document_id)
+                first_reading_folder = next(locate_readings(api.settings, document_id, page["id"]).iterdir())
+                first_reading_files = read_stored_files(first_reading_folder)
+                row.read_the_page_again(api.client, page["id"])
+                wait_until_processed(api.client, document_id)
+                stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
+                markdown_path = f"pages/{page['key']}.md"
+                texts = {
+                    folder.name: (folder / markdown_path).read_bytes()
+                    for folder in locate_readings(api.settings, document_id, page["id"]).iterdir()
+                }
+                published_identities = identify_published_reading(api.settings)
+                trashed_names = list_trashed_names(api.settings)
+                first_reading_files_once_read_again = read_stored_files(first_reading_folder)
+            return PageReadAgain(
+                first_reading_id=first_reading_folder.name,
+                first_reading_files=first_reading_files,
+                first_reading_files_once_read_again=first_reading_files_once_read_again,
+                stored_readings=stored_readings,
+                is_text_another=len(set(texts.values())) == len(texts),
+                gives_another_text=row.gives_another_text,
+                published_identities=published_identities,
+                trashed_names=trashed_names,
+                recorded=read_recorded_readings(api.settings, page["id"], list(stored_readings)),
+            )
+
+        def test_should_keep_both_readings_in_the_store_each_on_record(self, page_read_again: PageReadAgain) -> None:
+            unrecorded = select_unrecorded(page_read_again.recorded)
+            assert (len(page_read_again.stored_readings), unrecorded) == (2, [])
+
+        def test_should_keep_each_reading_in_a_folder_of_its_own_whether_its_text_is_another_or_not(
+            self, page_read_again: PageReadAgain
+        ) -> None:
+            assert page_read_again.is_text_another == page_read_again.gives_another_text
+
+        def test_should_leave_its_first_reading_unchanged_byte_for_byte(self, page_read_again: PageReadAgain) -> None:
+            assert (len(page_read_again.first_reading_files), page_read_again.first_reading_files_once_read_again) == (
+                3,
+                page_read_again.first_reading_files,
+            )
+
+        def test_should_move_nothing_of_its_first_reading_to_the_trash_since_the_store_keeps_it(
+            self, page_read_again: PageReadAgain
+        ) -> None:
+            assert page_read_again.trashed_names == []
+
+        def test_should_make_the_second_reading_its_current_one(self, page_read_again: PageReadAgain) -> None:
+            page = page_read_again.recorded.page
+            later_readings = [
+                name for name in page_read_again.stored_readings if name != page_read_again.first_reading_id
+            ]
+            assert page is not None
+            assert [page.reading_id] == later_readings
+
+        def test_should_leave_its_names_in_its_document_on_the_files_of_the_second_reading_only(
+            self, page_read_again: PageReadAgain
+        ) -> None:
+            later_readings = [
+                files
+                for name, files in page_read_again.stored_readings.items()
+                if name != page_read_again.first_reading_id
+            ]
+            assert [(len(files), files) for files in later_readings] == [(3, page_read_again.published_identities)]
+
+    class TestWhenFilesThatTheStoreDoesNotKeepForItAreAtItsNames:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def page_read_over_files(cls, tmp_path_factory: pytest.TempPathFactory) -> PageReadAgainOverFiles:
+            with running_api(tmp_path_factory.mktemp("api")) as api:
+                document_id = create_document(api.client)
+                page = upload(api.client, document_id, page_image(PAGE_NUMBER)).json()
+                wait_until_processed(api.client, document_id)
+                key = page["key"]
+                document_folder = api.settings.library_dir / SLUG
+                first_reading_folder = next(locate_readings(api.settings, document_id, page["id"]).iterdir())
+                markdown_name = document_folder / "pages" / f"{key}.md"
+                raw_result_name = document_folder / "ocr" / f"{key}.json"
+                markdown_copy = markdown_name.read_bytes()
+                markdown_name.unlink()
+                markdown_name.write_bytes(markdown_copy)
+                raw_result_name.unlink()
+                raw_result_name.write_bytes(SOMEONE_S_NOTES)
+                (document_folder / "images" / f"{key}_7.jpg").write_bytes(SOMEONE_S_NOTES)
+                os.link(first_reading_folder / "images" / f"{key}_1.jpg", document_folder / "images" / f"{key}_9.jpg")
+                ask_to_read_the_page_again(api.client, page["id"])
+                wait_until_processed(api.client, document_id)
+                trash = api.settings.library_dir / ".trash"
+                trashed_files = [read_stored_files(folder) for folder in sorted(trash.iterdir())]
+                stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
+                published_identities = identify_published_reading(api.settings)
+            return PageReadAgainOverFiles(
+                first_reading_id=first_reading_folder.name,
+                files_of_someone_else={
+                    f"pages/{key}.md": markdown_copy,
+                    f"ocr/{key}.json": SOMEONE_S_NOTES,
+                    f"images/{key}_7.jpg": SOMEONE_S_NOTES,
+                },
+                trashed_files=trashed_files,
+                stored_readings=stored_readings,
+                published_identities=published_identities,
+            )
+
+        def test_should_move_to_one_trash_folder_those_files_only_a_copy_of_a_stored_file_included(
+            self, page_read_over_files: PageReadAgainOverFiles
+        ) -> None:
+            assert page_read_over_files.trashed_files == [page_read_over_files.files_of_someone_else]
+
+        def test_should_leave_its_names_on_the_second_reading_only_and_none_that_the_reading_lacks(
+            self, page_read_over_files: PageReadAgainOverFiles
+        ) -> None:
+            later_readings = [
+                files
+                for name, files in page_read_over_files.stored_readings.items()
+                if name != page_read_over_files.first_reading_id
+            ]
+            assert [(len(files), files) for files in later_readings] == [(3, page_read_over_files.published_identities)]
+
+
+class TestAPageWhoseResultIsRefused:
+    class TestWhenThePageHasAReadingAndChangesWhileItsNewReadingIsPublished:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def refused_result(cls, tmp_path_factory: pytest.TempPathFactory) -> RefusedResult:
+            publications: list[str] = []
+            refusals: list[Refusal] = []
+            is_held = threading.Event()
+            is_released = threading.Event()
+            publish_reading = FilesystemLibrary.publish_reading
+            complete_page = SqliteCatalog.complete_page
+
+            def held_publish_reading(
+                self: FilesystemLibrary,
+                slug: str,
+                key: str,
+                stored_reading: PurePath,
+                paths: Sequence[str],
+                *,
+                stored_page: PurePath,
+                page_has_reading: bool,
+            ) -> None:
+                publications.append(stored_reading.name)
+                is_held.set()
+                is_released.wait()
+                publish_reading(
+                    self, slug, key, stored_reading, paths, stored_page=stored_page, page_has_reading=page_has_reading
+                )
+
+            def complete_page_and_capture_a_refusal(self: SqliteCatalog, claim: PageClaim, reading: NewReading) -> bool:
+                is_completed = complete_page(self, claim, reading)
+                if not is_completed:
+                    page = self.get_page(claim.page_id)
+                    refusals.append(Refusal(page, identify_published_reading(api.settings)))
+                return is_completed
+
+            with pytest.MonkeyPatch.context() as patch, running_api(tmp_path_factory.mktemp("api")) as api:
+                document_id = create_document(api.client)
+                page = upload(api.client, document_id, page_image(PAGE_NUMBER)).json()
+                wait_until_processed(api.client, document_id)
+                first_reading_folder = next(locate_readings(api.settings, document_id, page["id"]).iterdir())
+                patch.setattr(FilesystemLibrary, "publish_reading", held_publish_reading)
+                patch.setattr(SqliteCatalog, "complete_page", complete_page_and_capture_a_refusal)
+                try:
+                    ask_to_read_the_page_again(api.client, page["id"])
+                    wait_for(is_held.is_set)
+                    turn_the_page(api.client, page["id"])
+                finally:
+                    is_released.set()
+                wait_until_processed(api.client, document_id)
+                stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
+                trashed_names = list_trashed_names(api.settings)
+            return RefusedResult(
+                first_reading_id=first_reading_folder.name,
+                refusals=list(refusals),
+                publications=list(publications),
+                stored_readings=stored_readings,
+                trashed_names=trashed_names,
+                recorded=read_recorded_readings(api.settings, page["id"], list(stored_readings)),
+            )
+
+        def test_should_leave_the_current_reading_of_the_page_as_it_was(self, refused_result: RefusedResult) -> None:
+            current_reading_ids = [
+                refusal.page.reading_id for refusal in refused_result.refusals if refusal.page is not None
+            ]
+            assert current_reading_ids == [refused_result.first_reading_id]
+
+        def test_should_leave_the_refused_reading_whole_at_the_names_of_the_page_until_the_next_one(
+            self, refused_result: RefusedResult
+        ) -> None:
+            refused_reading = refused_result.stored_readings[refused_result.publications[0]]
+            published = [refusal.published_identities for refusal in refused_result.refusals]
+            assert (len(refused_reading), published) == (3, [refused_reading])
+
+        def test_should_keep_the_refused_reading_in_the_store_where_no_row_names_it(
+            self, refused_result: RefusedResult
+        ) -> None:
+            unrecorded = select_unrecorded(refused_result.recorded)
+            assert (len(refused_result.stored_readings), unrecorded) == (3, refused_result.publications[:1])
+
+        def test_should_not_put_the_current_reading_back_since_the_next_reading_of_the_page_replaces_the_names(
+            self, refused_result: RefusedResult
+        ) -> None:
+            publications = refused_result.publications
+            assert (len(publications), refused_result.first_reading_id in publications) == (2, False)
+
+        def test_should_move_nothing_to_the_trash(self, refused_result: RefusedResult) -> None:
+            assert refused_result.trashed_names == []

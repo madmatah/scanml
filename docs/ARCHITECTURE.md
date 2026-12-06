@@ -52,7 +52,7 @@ compose with production's `.env` only.
 
 1. The phone captures pages from one of three sources: the ML Kit document scanner (auto-crop; retouching level set in the app: none / filters / full), the app's own camera (CameraX, one tap per page, original full-resolution JPEG, no processing), or photos imported from the gallery (system photo picker, ordered by EXIF capture time, uploaded untouched). Each page gets a client UUID (`page_id`), a `session_id` (one per scanner launch), a `seq` (order in the session), `captured_at`, and optionally a `page_number_hint`.
 2. Pages are stored in the app's private storage and uploaded by a WorkManager job when the PC is reachable (offline-first; retries with backoff; idempotent on `page_id`).
-3. The api stores the original in `<doc>/scans/`, makes a thumbnail, inserts a `queued` page row.
+3. The api writes the original into its store, at `.store/<document id>/<page id>/scan.<ext>`, read-only and synced to the disk, publishes it in `<doc>/scans/` as a hard link to that file, makes a thumbnail, then inserts a `queued` page row with the hash and the size of the scan: a row never names a file that is not there. The store never overwrites a file: a scan sent again keeps the file the store holds.
 4. The api's single OCR loop sends the image (EXIF-transposed, rotated if requested, re-encoded, metadata stripped) to the sandbox over the Unix socket. The sandbox lazily starts vLLM + the pipeline worker on first use and unloads them (freeing VRAM) after `OCR_IDLE_UNLOAD_S` of inactivity.
 5. The api validates the result, writes `pages/<key>.md`, `images/<key>_<n>.jpg`, `ocr/<key>.json`, updates the page row (detected page numbers...), then re-assembles the document (`document.md`, `document.json`) and the library index (`INDEX.md`, `library.json`).
 
@@ -63,14 +63,23 @@ ScanMyLib/
   INDEX.md                      # human/agent index of all documents (title, author, coverage, link)
   library.json                  # same, machine-readable
   .trash/                       # deleted documents/pages are moved here, never hard-deleted
+  .store/                       # the api's own: what it keeps of each page, under ids, read-only
+    <document-id>/<page-id>/
+      scan.<ext>                # the scan of the page, as received from the phone
   <slug>/                       # one folder per document, slug from title at creation (stable)
     document.md                 # assembled Markdown: YAML front matter + pages in reading order
     document.json               # metadata + ordered page list + coverage/gaps (+ per-page info)
     pages/<key>.md              # one Markdown file per scanned page (images → ../images/...)
     images/<key>_<n>.jpg        # illustrations/photos cropped by the OCR layout model
     ocr/<key>.json              # raw OCR result: blocks with labels, bboxes, reading order
-    scans/<key>.<ext>           # original photo as received from the phone
+    scans/<key>.<ext>           # original photo as received from the phone: a hard link to the store's file
 ```
+
+The store lies inside the library so that a hard link, which never crosses a filesystem, can publish each of its files
+in a document's folder: the same file under a second name, which takes no more disk. The api checks that the library
+can make one before it opens its database, and refuses to start, the database as it was, when it cannot. A file of the
+store is read-only, and so is its published name, since a hard link shares its mode: a write in place through that
+name would change what the store keeps.
 
 `<key>` = `<captured_at as YYYYMMDD-HHMMSS>_<first 8 hex chars of page_id>` — stable, sorts by capture time.
 

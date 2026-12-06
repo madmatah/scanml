@@ -1,9 +1,12 @@
-"""Test helpers: images, uploads, clocks, the api on a fake OCR sandbox, waiting for the OCR loop."""
+"""Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
+for the OCR loop."""
 
 from __future__ import annotations
 
 import io
+import os
 import shutil
+import stat
 import struct
 import tempfile
 import time
@@ -18,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -139,6 +143,18 @@ class AdjustableClock:
         if moment.utcoffset() is None:
             raise ValueError("an adjustable clock needs a moment with its offset")
         self._moment = moment
+
+
+def fail_directory_syncs(monkeypatch: pytest.MonkeyPatch, error_number: int) -> None:
+    """Make every sync of a directory fail as a filesystem would, and leave the syncs of files as they are."""
+    sync = os.fsync
+
+    def sync_files_only(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(error_number, os.strerror(error_number))
+        sync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", sync_files_only)
 
 
 @dataclass(frozen=True)

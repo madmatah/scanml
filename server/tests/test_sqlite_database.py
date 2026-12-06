@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -16,6 +18,7 @@ from typing import Any, NamedTuple
 import pytest
 from fastapi.testclient import TestClient
 
+from scanmylib.adapters.filesystem.store import HardLinksUnavailable
 from scanmylib.adapters.sqlite import database
 from scanmylib.adapters.sqlite.database import SCHEMA_VERSION, Database
 from scanmylib.app import create_app
@@ -419,6 +422,16 @@ def write_schema_version(path: Path, version: int) -> None:
         connection.execute(f"PRAGMA user_version = {version}")
 
 
+class RefusedStart(NamedTuple):
+    start_the_api: Callable[[], object]
+    database_path: Path
+    database_before: bytes
+
+
+def refuse_every_hard_link(source: object, destination: object, **options: object) -> None:
+    raise OSError(errno.EPERM, os.strerror(errno.EPERM))
+
+
 class Reordered(NamedTuple):
     status_code: int
     text: str
@@ -704,6 +717,37 @@ class TestTheSqliteDatabase:
             def test_should_refuse_it(self, record_a_reading_of_no_page: Callable[[], object]) -> None:
                 with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
                     record_a_reading_of_no_page()
+
+    class TestWhenTheApiStartsOnAVersion2DatabaseInALibraryThatCannotMakeHardLinks:
+        @pytest.fixture
+        def refused_start(self, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> RefusedStart:
+            make_version_2_database(settings.db_path)
+            monkeypatch.setattr(os, "link", refuse_every_hard_link)
+            return RefusedStart(
+                start_the_api=TestClient(create_app(settings)).__enter__,
+                database_path=settings.db_path,
+                database_before=settings.db_path.read_bytes(),
+            )
+
+        def test_should_refuse_to_start(self, refused_start: RefusedStart) -> None:
+            with pytest.raises(HardLinksUnavailable, match="cannot make a hard link from the library's store"):
+                refused_start.start_the_api()
+
+        class TestWhenTheRefusalIsOver:
+            @pytest.fixture(autouse=True)
+            def fail_to_start(self, refused_start: RefusedStart) -> None:
+                with contextlib.suppress(HardLinksUnavailable):
+                    refused_start.start_the_api()
+
+            def test_should_leave_the_database_untouched_so_that_the_previous_api_version_still_opens_it(
+                self, refused_start: RefusedStart
+            ) -> None:
+                assert refused_start.database_path.read_bytes() == refused_start.database_before
+
+            def test_should_make_no_copy_of_the_database_since_it_upgraded_nothing(
+                self, refused_start: RefusedStart
+            ) -> None:
+                assert sorted(path.name for path in refused_start.database_path.parent.iterdir()) == ["scanmylib.db"]
 
     class TestWhenTheApiStartsOnAVersion1Database:
         def test_should_open_the_book_with_the_title_page_scanned_just_before_page_1(

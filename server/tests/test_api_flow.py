@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import io
 import json
 import re
@@ -25,8 +26,11 @@ from PIL import Image
 
 from scanmylib.adapters.filesystem.library_files import FilesystemLibrary
 from scanmylib.adapters.http_api import preview
+from scanmylib.adapters.sqlite.catalog import SqliteCatalog
+from scanmylib.adapters.sqlite.database import Database
 from scanmylib.application.library import LibraryService
 from scanmylib.devtools.fake_ocr import ParseRequest
+from scanmylib.domain.records import DocumentRecord, PageUpload, ScanRecord
 from support import (
     AUTH,
     BROKEN_EXIF,
@@ -176,6 +180,18 @@ class UploadWithMetadata:
     page_id: str
     session_id: str
     page: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ScanInTheStore:
+    sent_scan: bytes
+    store_files: dict[str, bytes]
+    stored_scan_path: str
+    stored_scan_mode: str
+    stored_file: tuple[int, int]
+    published_file: tuple[int, int]
+    served_scan: bytes
+    scan_record: ScanRecord | None
 
 
 @dataclass(frozen=True)
@@ -1186,6 +1202,54 @@ class TestABookScannedOutOfOrderAcrossSessions:
 
 
 class TestAnUploadedPage:
+    class TestWhenItIsReceived:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def scan_in_the_store(cls, tmp_path_factory: pytest.TempPathFactory) -> ScanInTheStore:
+            sent_scan = page_image(7)
+            with running_api(tmp_path_factory.mktemp("api")) as api:
+                document_id = create_document(api.client)
+                page = upload(api.client, document_id, sent_scan).json()
+                library = api.settings.library_dir
+                store = library / ".store"
+                stored_scan = store / document_id / page["id"] / "scan.jpg"
+                published_scan = library / SLUG / "scans" / f"{page['key']}.jpg"
+                store_files = {path.relative_to(store).as_posix(): path.read_bytes() for path in store.rglob("scan.*")}
+                stored_status, published_status = stored_scan.lstat(), published_scan.lstat()
+                served_scan = api.client.get(f"/api/pages/{page['id']}/image", headers=AUTH).content
+            with closing(Database(api.settings.db_path)) as database:
+                recorded_page = SqliteCatalog(database).get_page(page["id"])
+            return ScanInTheStore(
+                sent_scan=sent_scan,
+                store_files=store_files,
+                stored_scan_path=f"{document_id}/{page['id']}/scan.jpg",
+                stored_scan_mode=oct(stored_status.st_mode & 0o777),
+                stored_file=(stored_status.st_dev, stored_status.st_ino),
+                published_file=(published_status.st_dev, published_status.st_ino),
+                served_scan=served_scan,
+                scan_record=recorded_page.scan_record if recorded_page else None,
+            )
+
+        def test_should_keep_its_scan_in_the_store_under_the_ids_of_its_document_and_its_page(
+            self, scan_in_the_store: ScanInTheStore
+        ) -> None:
+            assert scan_in_the_store.store_files == {scan_in_the_store.stored_scan_path: scan_in_the_store.sent_scan}
+
+        def test_should_make_the_stored_scan_read_only(self, scan_in_the_store: ScanInTheStore) -> None:
+            assert scan_in_the_store.stored_scan_mode == "0o444"
+
+        def test_should_publish_the_stored_scan_itself_in_the_scans_folder_of_its_document_under_its_key(
+            self, scan_in_the_store: ScanInTheStore
+        ) -> None:
+            assert scan_in_the_store.published_file == scan_in_the_store.stored_file
+
+        def test_should_record_the_hash_and_the_size_of_its_scan(self, scan_in_the_store: ScanInTheStore) -> None:
+            sent_scan = scan_in_the_store.sent_scan
+            assert scan_in_the_store.scan_record == ScanRecord(hashlib.sha256(sent_scan).hexdigest(), len(sent_scan))
+
+        def test_should_serve_its_scan_as_it_was_sent(self, scan_in_the_store: ScanInTheStore) -> None:
+            assert scan_in_the_store.served_scan == scan_in_the_store.sent_scan
+
     class TestWhenItCarriesItsCaptureMetadata:
         @pytest.fixture(scope="class")
         @classmethod
@@ -1415,17 +1479,16 @@ class TestAnUploadedPage:
 
             def slow_store_scan(
                 self: LibraryService,
-                slug: str,
+                document: DocumentRecord,
                 key: str,
                 extension: str,
-                scan: bytes,
-                scan_page_id: str,
+                page_upload: PageUpload,
                 thumbnail: bytes,
-            ) -> None:
-                stored_slugs.append(slug)
+            ) -> ScanRecord:
+                stored_slugs.append(document.slug)
                 if len(stored_slugs) == 1:  # keep the first upload between its checks and its insert
                     second_answered.wait(10)
-                store_scan(self, slug, key, extension, scan, scan_page_id, thumbnail)
+                return store_scan(self, document, key, extension, page_upload, thumbnail)
 
             with pytest.MonkeyPatch.context() as patch, running_api(tmp_path_factory.mktemp("api")) as api:
                 client = api.client

@@ -1,10 +1,12 @@
 """A document's folder is named after its slug, and a page's files after its key. Locating a scan touches no disk. A
-write replaces a file at once, so that a reader sees the old content or the new. A page's Markdown is written last, so
-that its presence means that its OCR output is complete; it is empty until then. Nothing is deleted: a replaced OCR
-output, a deleted page and a deleted document move to the library's trash, and a trash method returns the folder it
-moved them to, or None when there was nothing to move. Only the files the api serves resolve, and only inside their
-document's folder. A failure of the disk raises OSError, and reading the Markdown of a document whose file is missing
-raises FileNotFoundError.
+scan is published as a second name of the file that the store keeps, which would survive a power loss once it is
+published: a name that already is that file is left as it is, and another file found at it moves to the trash first,
+as a deleted page's does. A write replaces a file at once, so that a reader sees the old content or the new. A page's
+Markdown is written last, so that its presence means that its OCR output is complete; it is empty until then. Nothing
+is deleted: a replaced OCR output, a deleted page and a deleted document move to the library's trash, and a trash
+method returns the folder it moved them to, or None when there was nothing to move. Only the files the api serves
+resolve, and only inside their document's folder. A failure of the disk raises OSError, and reading the Markdown of a
+document whose file is missing raises FileNotFoundError.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ class LibraryFiles(Protocol):
     def has_folder(self, slug: str) -> bool: ...
     def create_folder(self, slug: str) -> None: ...
     def locate_scan(self, slug: str, key: str, extension: str) -> PurePath: ...
-    def write_scan(self, slug: str, key: str, extension: str, encoded_scan: bytes) -> None: ...
+    def publish_scan(self, slug: str, key: str, extension: str, stored_scan: PurePath) -> None: ...
     def read_page_markdown(self, slug: str, key: str) -> str: ...
     def write_page_outputs(
         self, slug: str, key: str, markdown: str, images: Sequence[tuple[str, bytes]], raw: RawOcrResult

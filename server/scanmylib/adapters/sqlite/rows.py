@@ -9,7 +9,7 @@ from collections.abc import Mapping
 
 from ...domain.documents import LayoutSummary
 from ...domain.ordering import Coverage, PageNumber
-from ...domain.records import DocumentRecord, DocumentStats, PageClaim, PageRecord
+from ...domain.records import DocumentRecord, DocumentStats, PageClaim, PageRecord, ScanRecord
 
 
 def build_document_stats(stats: Mapping[str, int]) -> DocumentStats:
@@ -70,11 +70,15 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
     number = None
     if row["number"] is not None:
         number = PageNumber(row["number"], row["number_end"], bool(row["front_matter"]))
+    scan_record = None
+    if row["scan_sha256"] is not None:
+        scan_record = ScanRecord(sha256=row["scan_sha256"], size_bytes=row["scan_size_bytes"])
     return PageRecord(
         id=row["id"],
         document_id=row["document_id"],
         key=row["key"],
         scan_ext=row["scan_ext"],
+        scan_record=scan_record,
         session_id=row["session_id"],
         seq=row["seq"],
         captured_at=row["captured_at"],

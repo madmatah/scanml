@@ -167,7 +167,8 @@ class SqliteCatalog:
         self._database.execute(
             "INSERT INTO pages (id, document_id, key, scan_ext, session_id, seq,"
             " captured_at, captured_ts, uploaded_at, uploaded_ts, width, height,"
-            " status, hint_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
+            " status, hint_number, scan_sha256, scan_size_bytes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
             (
                 page.id,
                 page.document_id,
@@ -182,6 +183,8 @@ class SqliteCatalog:
                 page.scan.width,
                 page.scan.height,
                 page.hint_number,
+                page.scan_record.sha256,
+                page.scan_record.size_bytes,
             ),
         )
 

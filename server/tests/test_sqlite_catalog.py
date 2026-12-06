@@ -18,7 +18,15 @@ from scanmylib.application.catalog import NewPage
 from scanmylib.application.scan_images import ScanInfo
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
-from scanmylib.domain.records import DocumentChanges, DocumentRecord, OcrSummary, PageChanges, PageClaim, PageRecord
+from scanmylib.domain.records import (
+    DocumentChanges,
+    DocumentRecord,
+    OcrSummary,
+    PageChanges,
+    PageClaim,
+    PageRecord,
+    ScanRecord,
+)
 
 DOCUMENT_ID = "0f000000-0000-4000-8000-000000000000"
 MOMENT = "2026-10-12T20:00:00+02:00"
@@ -51,6 +59,7 @@ LATER_ADDED_DOCUMENT_ID = "0d000000-0000-4000-8000-000000000002"
 OTHER_DOCUMENT_ID = "0e000000-0000-4000-8000-000000000000"
 NEW_PAGE_ID = "1d000000-0000-4000-8000-000000000000"
 SCAN = ScanInfo("jpg", 1200, 1600)
+SCAN_RECORD = ScanRecord(sha256="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", size_bytes=0)
 SEQ = 3
 HINT_NUMBER = 12
 SESSION_ID = "5e000000-0000-4000-8000-000000000000"
@@ -160,6 +169,7 @@ def add_example_page(
             document_id=document_id,
             key=page_id,
             scan=SCAN,
+            scan_record=SCAN_RECORD,
             session_id=SESSION_ID,
             seq=SEQ,
             hint_number=HINT_NUMBER,
@@ -466,6 +476,19 @@ class TestTheSqliteCatalog:
                         "queued",
                     )
                 ]
+
+            def test_should_record_what_the_store_holds_of_its_scan(self, pages: list[PageRecord]) -> None:
+                assert [page.scan_record for page in pages] == [SCAN_RECORD]
+
+        class TestWhenThePageComesFromALibraryWhoseScansAreNotInTheStore:
+            @pytest.fixture
+            def pages(self, tmp_path: Path) -> list[PageRecord]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    insert_a_page_being_read(database)
+                    return SqliteCatalog(database).list_pages(DOCUMENT_ID)
+
+            def test_should_read_it_without_a_record_of_its_scan(self, pages: list[PageRecord]) -> None:
+                assert [(page.id, page.scan_record) for page in pages] == [(PAGE_BEING_READ_ID, None)]
 
     class TestTheUpdatePageMethod:
         class TestWhenItsChangesLeaveItsManualNumberAsItIs:

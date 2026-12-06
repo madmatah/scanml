@@ -24,7 +24,9 @@ Everything runs in Docker; nothing is installed on the host.
 | `domain/timestamps.py` | moments written as text, in the API and in the names of keys and folders |
 | `domain/web_sessions.py` | a web session's rules: how long it lasts |
 | `application/clock.py`, `adapters/system_clock.py` | the clock the application reads, and the wall clock behind it, in the container's `TZ` |
-| `application/library_files.py`, `adapters/filesystem/library_files.py` | the ports of the library's files, and the library folder behind them: atomic writes, `.trash/`, safe file resolution |
+| `application/library_files.py`, `adapters/filesystem/library_files.py` | the ports of the library's files, and the library folder behind them: atomic writes, each scan published as a hard link to the store's file, `.trash/`, safe file resolution |
+| `application/store.py`, `adapters/filesystem/store.py` | the port of the store, and `.store/` behind it, inside the library: the scan of each page under the ids of its document and its page, read-only, never overwritten, and the check, before the database opens, that the library's filesystem makes hard links |
+| `adapters/filesystem/directory_sync.py` | the sync of a directory, after which the names it gained survive a power loss; a filesystem that cannot sync one gets a warning |
 | `application/thumbnails.py`, `adapters/filesystem/thumbnails.py` | the port of the pages' thumbnails, and their cache behind it in the state directory's `thumbs/` |
 | `adapters/http_api/preview.py` | Markdown → allowlisted HTML, rendered one at a time in a worker thread |
 | `adapters/pillow_images.py`, `application/scan_images.py` | Pillow: upload checks, thumbnails, image sent to the sandbox, re-encoded illustrations; the ports through which the application handles them, and their errors |

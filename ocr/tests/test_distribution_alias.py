@@ -48,7 +48,7 @@ write_wheel = distribution_alias.write_wheel
 ALIAS = "opencv-contrib-python"
 TARGET = "opencv-contrib-python-headless"
 VERSION = "4.10.0.84"
-OTHER_REQUIREMENTS = "# The engine.\npaddleocr[doc-parser]==3.7.0\nsafetensors\n"
+OTHER_REQUIREMENTS = "# The engine.\npaddleocr[doc-parser]==3.8.0\nsafetensors\n"
 DIST_INFO = f"opencv_contrib_python-{VERSION}.dist-info"
 FIRST_WRITE_EPOCH_SECONDS = 1_700_000_000.0
 SECOND_WRITE_EPOCH_SECONDS = FIRST_WRITE_EPOCH_SECONDS + 86_400

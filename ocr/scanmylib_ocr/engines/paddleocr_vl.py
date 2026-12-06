@@ -1,4 +1,4 @@
-"""PaddleOCR-VL 1.6: PP-DocLayoutV3 layout analysis + PaddleOCR-VL-1.6 (0.9B) recognition.
+"""PaddleOCR-VL 1.8: PP-DocLayoutV4 layout analysis + PaddleOCR-VL-1.8 (0.9B) recognition.
 
 The layout model finds the blocks of a page and their reading order; each text,
 table or formula block is then read by the vision-language model, served by
@@ -23,10 +23,10 @@ from .base import EngineSpec, PageBlock, PageEngine, PageOptions, PageResult
 if TYPE_CHECKING:
     from ..config import Settings
 
-PIPELINE_VERSION = "v1.6"
-SERVED_MODEL_NAME = "PaddleOCR-VL-1.6"
-PADDLEX_MODEL_NAME = "PaddleOCR-VL-1.6-0.9B"
-LAYOUT_MODEL = "PP-DocLayoutV3"
+PIPELINE_VERSION = "v1.8"
+SERVED_MODEL_NAME = "PaddleOCR-VL-1.8"
+PADDLEX_MODEL_NAME = "PaddleOCR-VL-1.8-0.9B"
+LAYOUT_MODEL = "PP-DocLayoutV4"
 ORIENTATION_MODEL = "PP-LCNet_x1_0_doc_ori"
 UNWARPING_MODEL = "UVDoc"
 MAX_MODEL_LEN = 16384
@@ -70,7 +70,8 @@ class PaddleOCRVLSpec(EngineSpec):
     def vllm_serve_args(self, settings: Settings) -> list[str] | None:
         if settings.backend != "vllm":
             return None
-        # Flags of the official recipe (recipes.vllm.ai/PaddlePaddle/PaddleOCR-VL-1.6), plus:
+        # Flags of PaddleOCR-VL-1.6's official recipe (recipes.vllm.ai/PaddlePaddle/PaddleOCR-VL-1.6), kept for
+        # 1.8, whose recognition model has the same architecture, plus:
         # - --trust-request-mm-kwargs: PaddleOCR sends per-block min/max pixel bounds,
         #   which vLLM refuses unless told to trust its clients. The only client is
         #   the worker, over the sandbox's private loopback interface.

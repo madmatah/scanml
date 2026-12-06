@@ -37,7 +37,7 @@ stack's `.env` that changes only `SANDBOX_SETUP_DIR`; in a rehearsal, that copy
 passes the development stack's isolation checks before `ocr-setup` runs, and the
 sandboxes it renames must not be production's. What `ocr-setup` prints is
 untrusted: it runs without a terminal and its output goes through `cat -v`.
-Pinned versions: `paddlepaddle-gpu==3.2.1`, `paddleocr==3.7.0` and
+Pinned versions: `paddlepaddle-gpu==3.2.1`, `paddleocr==3.8.0` and
 `vllm==0.31.0`, in `ocr/setup/requirements-paddle.in` and
 `ocr/setup/requirements-vllm.in`, and the models by Hugging Face commit, in
 `ocr/setup/install.sh` (what is installed: `SANDBOX_DIR/MANIFEST.json`). OpenCV

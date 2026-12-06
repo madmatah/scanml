@@ -13,8 +13,8 @@ SANDBOX=/opt/sandbox
 LOG="$SANDBOX/setup.log"
 SETUP_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-MODEL_REPO="PaddlePaddle/PaddleOCR-VL-1.6"
-MODEL_REVISION="c5630abae1d940eafe0697512a0325494b02ab42"
+MODEL_REPO="PaddlePaddle/PaddleOCR-VL-1.8"
+MODEL_REVISION="ca6cbfe01cd8f7a226fdc4d0fcfed35f81695e0f"
 
 export UV_CACHE_DIR="$SANDBOX/cache/uv"
 export UV_LINK_MODE=copy
@@ -54,13 +54,13 @@ if ! step_done venv-vllm; then
     mark_done venv-vllm
 fi
 
-# 3. PaddleOCR-VL-1.6 weights, pinned to a known Hugging Face commit.
+# 3. PaddleOCR-VL-1.8 weights, pinned to a known Hugging Face commit.
 if ! step_done model-vl; then
     echo "--- [3/4] $MODEL_REPO@$MODEL_REVISION"
     "$SANDBOX/venv-vllm/bin/python" - << EOF
 from huggingface_hub import snapshot_download
 snapshot_download("$MODEL_REPO", revision="$MODEL_REVISION",
-                  local_dir="$SANDBOX/models/PaddleOCR-VL-1.6")
+                  local_dir="$SANDBOX/models/PaddleOCR-VL-1.8")
 EOF
     mark_done model-vl
 fi
@@ -73,7 +73,7 @@ if ! step_done models-paddlex; then
     "$SANDBOX/venv-vllm/bin/python" - << EOF
 from huggingface_hub import snapshot_download
 for name, revision in {
-    "PP-DocLayoutV3": "241f8bdfc77a7c7bee915a5057aaee58c235a8d3",
+    "PP-DocLayoutV4": "d77d29861881a39d6ca2585a586c34d8e0caffb1",
     "PP-LCNet_x1_0_doc_ori": "d3b95a6dff5fe8a94f2748e12b61cb26818a0df8",
     "UVDoc": "16c3f0ea9c2f0c6a57e24160f7eeaa7574613fa3",
 }.items():

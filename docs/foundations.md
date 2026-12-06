@@ -50,9 +50,9 @@ These constraints drive the choices in this document:
 | i18next, i18next-browser-languagedetector, react-i18next | 26.7.1, 8.3.0, 17.1.12 | The web UI's translations, with the English text as key and the language the browser prefers, given to its React components |
 | Node.js | 26 | The web UI's tools, unit tests (`node --test`) and build, in `node:26-trixie-slim` pinned by digest; never in the api's runtime image |
 | pnpm | 12.17.0 | The web UI's package manager: installs its dependencies and tools from its lockfile, under the guards of `pnpm-workspace.yaml` |
-| PaddleOCR, PaddlePaddle | 3.7.0, 3.2.1 | The OCR pipeline: PP-DocLayoutV3 layout analysis, UVDoc unwarping, orientation |
+| PaddleOCR, PaddlePaddle | 3.8.0, 3.2.1 | The OCR pipeline: PP-DocLayoutV4 layout analysis, UVDoc unwarping, orientation |
 | OpenCV (headless build) | 4.10.0.84 | The pipeline's image processing, without the GUI and so without libGL, Mesa and the X libraries; installed under the name of the GUI build that PaddleX requires, through an alias distribution |
-| PaddleOCR-VL-1.6, vLLM | 0.9B, 0.31.0 | The recognition model, served by vLLM inside the sandbox |
+| PaddleOCR-VL-1.8, vLLM | 0.9B, 0.31.0 | The recognition model, served by vLLM inside the sandbox |
 | Kotlin, Android Gradle Plugin, Gradle | 2.4.21, 9.4.1, 9.8.1 | The app and its build; `minSdk` 26, `targetSdk` 36 |
 | Jetpack Compose | BOM 2026.09.00 | The app's UI |
 | Kotlin coroutines, kotlinx.serialization | 1.11.0 | The app's concurrency, and its JSON |
@@ -153,7 +153,7 @@ states the rules, and `docs/SECURITY.md` the threat model, the guarantees and th
 
 | Topic | Choice |
 |---|---|
-| OCR engine | PaddleOCR-VL-1.6 (PP-DocLayoutV3 layout and the 0.9B vision-language model), served by vLLM inside the sandbox |
+| OCR engine | PaddleOCR-VL-1.8 (PP-DocLayoutV4 layout and the 0.9B vision-language model), served by vLLM inside the sandbox |
 | GPU use | the engine starts on the first page and unloads after 300 s without pages; ~4.4 GB of VRAM while loaded |
 | OCR options | page orientation detection always on; unwarping of curved pages on by default for books; footnotes and sidebars kept in the Markdown |
 | Formulas | kept as LaTeX in the Markdown, and typeset by KaTeX in the web UI |
@@ -257,7 +257,7 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 | OCR sandbox | `protocol`, `engines/base` | Messages between supervisor and worker, the interface of an engine | Application |
 | OCR sandbox | `manager`, `runtime`, `config`, `gpu`, `client` | Engine lifecycle and page queue, engine processes, settings, GPU readings, a client of the socket | Application and adapters |
 | OCR sandbox | `adapters/dumpable` | A process's descriptors kept from the other processes of the sandbox | Adapters |
-| OCR sandbox | `engines/paddleocr_vl`, `engines/images` | PaddleOCR-VL-1.6, and its image handling | Adapters |
+| OCR sandbox | `engines/paddleocr_vl`, `engines/images` | PaddleOCR-VL-1.8, and its image handling | Adapters |
 | OCR sandbox | `setup/install.sh`, `setup/distribution_alias.py` | The installation of the sandbox's environments and models, which only the setup image holds, and the alias distribution it installs in place of OpenCV's GUI build | Tools |
 | scripts | `lib/stack.py`, `lib/version.py`, `lib/formatting.py`, `lib/parallel_tests.py`, `lib/commit_areas.py`, `lib/passed_commit_check.py`, `lib/common.sh`, `lib/engine_check.sh` | The `.env` format and its copy with a setting changed, production's checkout and the isolation of a stack, where a deployment installs a new sandbox, and the settings that the check of a sandbox before a restart takes from the `ocr` service; the version of a build; what the gate hands to its formatters and linters, and what comes back; the gate's parallel run of the tests of the scripts; the areas a commit touches; the commits that already passed their per-commit check; shared shell functions; the check of the engine's environment in a new `ocr` container, and of a sandbox with a new image before a restart | Tools |
 | scripts | `setup.sh`, `dev-env.sh`, `dev.sh`, `build-apk.sh`, `check.sh`, `deploy.sh`, `prod.sh`, `release.py`, `e2e_test.py`, `verify-sandbox.sh` | Install, develop, build the app, check, deploy, operate, release, test end to end, verify the sandbox | Tools |
@@ -588,7 +588,7 @@ the built-in `/code-review`.
 ## References
 
 - Clean Architecture, Robert C. Martin: https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html
-- PaddleOCR (PaddleOCR-VL, PP-DocLayoutV3): https://github.com/PaddlePaddle/PaddleOCR
+- PaddleOCR (PaddleOCR-VL, PP-DocLayoutV4): https://github.com/PaddlePaddle/PaddleOCR
 - vLLM: https://docs.vllm.ai
 - FastAPI: https://fastapi.tiangolo.com
 - Android app architecture: https://developer.android.com/topic/architecture

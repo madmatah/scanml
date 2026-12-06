@@ -2,10 +2,10 @@
 
 Nothing is ever deleted here: removed documents, removed pages and OCR
 results replaced by a new run are moved to ``.trash/`` with a timestamp.
-Every file is written atomically (temporary file in the same folder, then
-rename), so agents reading the library never see half-written files. A
-scan is a hard link to the file that the store keeps, whole from its first
-moment.
+Every file of a document or of the index is written atomically (temporary
+file in the same folder, then rename), so agents reading the library never
+see half-written files. A scan and the files of a page's reading are hard
+links to the files that the store keeps, whole from their first moment.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePath
 
 from ...application.clock import Clock
+from ...application.library_files import ReadingPathRefused
 from ...domain import timestamps
 from .directory_sync import sync_directory
 
@@ -27,11 +28,13 @@ DOCUMENT_METADATA = "document.json"
 INDEX_MARKDOWN = "INDEX.md"
 INDEX_METADATA = "library.json"
 
-_NAME = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
+#: What names a per-page file, and so what a page's key may be: it holds no separator and starts with no dot, so that
+#: no path built from it leaves its folder.
+PAGE_FILE_NAME = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 # Files of a document folder that may be served or exported.
 _DOCUMENT_FILE = re.compile(
-    rf"document\.md|document\.json|pages/{_NAME}\.md|images/{_NAME}\.jpg"
-    rf"|ocr/{_NAME}\.json|scans/{_NAME}\.(?:jpg|png|webp)"
+    rf"document\.md|document\.json|pages/{PAGE_FILE_NAME}\.md|images/{PAGE_FILE_NAME}\.jpg"
+    rf"|ocr/{PAGE_FILE_NAME}\.json|scans/{PAGE_FILE_NAME}\.(?:jpg|png|webp)"
 )
 _SUBFOLDERS = ("pages", "images", "ocr", "scans")
 
@@ -61,6 +64,11 @@ def _create_synced_folder(folder: Path) -> None:
     for directory in reversed(missing):
         directory.mkdir(exist_ok=True)
         sync_directory(directory.parent)
+
+
+def _sync_parents(names: Iterable[Path]) -> None:
+    for directory in sorted({name.parent for name in names}):
+        sync_directory(directory)
 
 
 def _is_same_file(path: Path, other_path: Path) -> bool:
@@ -132,26 +140,37 @@ class FilesystemLibrary:
             candidates += sorted(images.glob(f"{key}_*.jpg"))
         return [path for path in candidates if path.is_file()]
 
-    def write_page_outputs(
-        self,
-        slug: str,
-        key: str,
-        markdown: str,
-        images: Sequence[tuple[str, bytes]],
-        raw: Mapping[str, object],
-    ) -> None:
-        """Store an OCR result; a previous result of the same page goes to the trash.
-
-        The Markdown is written last: its presence means the page is complete.
-        """
-        previous = self._page_outputs(slug, key)
-        if previous:
-            self._move_to_trash(slug, previous, f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}")
+    def publish_reading(self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]) -> None:
         folder = self.document_dir(slug)
-        for filename, data in images:
-            atomic_write(folder / "images" / filename, data)
-        atomic_write(folder / "ocr" / f"{key}.json", _json_bytes(raw))
-        atomic_write(folder / "pages" / f"{key}.md", markdown.encode("utf-8"))
+        markdown_path = f"pages/{key}.md"
+        escaped_key = re.escape(key)
+        reading_path = re.compile(rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{escaped_key}_[0-9]+\.jpg")
+        for path in paths:
+            if not reading_path.fullmatch(path):
+                raise ReadingPathRefused(f"not a file of a reading of the page {key}: {path!r}")
+        standing = self._standing_reading_names(slug, key, paths)
+        if standing:
+            self._move_to_trash(slug, standing, f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}")
+            _sync_parents(standing)
+        # The Markdown comes last, after the other names are synced: its presence means that the page's output is
+        # whole, after a power loss too.
+        markdown_last = (
+            [path for path in paths if path != markdown_path],
+            [path for path in paths if path == markdown_path],
+        )
+        for group in markdown_last:
+            names = [folder / path for path in group]
+            for path, name in zip(group, names, strict=True):
+                _create_synced_folder(name.parent)
+                os.link(Path(stored_reading) / path, name, follow_symlinks=False)
+            _sync_parents(names)
+
+    def _standing_reading_names(self, slug: str, key: str, paths: Sequence[str]) -> list[Path]:
+        folder = self.document_dir(slug)
+        candidates = [folder / "pages" / f"{key}.md", folder / "ocr" / f"{key}.json"]
+        candidates += sorted((folder / "images").glob(f"{key}_*.jpg"))
+        candidates += [folder / path for path in paths]
+        return [name for name in dict.fromkeys(candidates) if os.path.lexists(name)]
 
     def trash_page(self, slug: str, key: str, extension: str) -> Path | None:
         """Move a page's scan and OCR outputs to the trash."""

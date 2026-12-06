@@ -1,4 +1,5 @@
-"""The library's files on disk (adapters/filesystem/library_files.py): atomic writes, trash, safe file resolution."""
+"""The library's files on disk (adapters/filesystem/library_files.py): atomic writes, the scan and the reading published
+as links to the store's files, trash, safe file resolution."""
 
 from __future__ import annotations
 
@@ -6,15 +7,15 @@ import contextlib
 import errno
 import functools
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 
-from scanmylib.adapters.filesystem import library_files
 from scanmylib.adapters.filesystem.library_files import TRASH_DIR, FilesystemLibrary, atomic_write
+from scanmylib.application.library_files import ReadingPathRefused
 from support import FixedClock, fail_directory_syncs
 
 SLUG = "book"
@@ -23,6 +24,20 @@ SCAN = b"scan"
 OTHER_SCAN = b"another scan"
 ILLUSTRATION = b"img"
 PAGE_MARKDOWN = "text"
+MARKDOWN_PATH = f"pages/{KEY}.md"
+RAW_RESULT_PATH = f"ocr/{KEY}.json"
+FIRST_ILLUSTRATION_PATH = f"images/{KEY}_1.jpg"
+SECOND_ILLUSTRATION_PATH = f"images/{KEY}_2.jpg"
+READING = {FIRST_ILLUSTRATION_PATH: ILLUSTRATION, RAW_RESULT_PATH: b"{}", MARKDOWN_PATH: PAGE_MARKDOWN.encode()}
+READING_WITHOUT_ILLUSTRATION = {RAW_RESULT_PATH: b"{}", MARKDOWN_PATH: PAGE_MARKDOWN.encode()}
+EARLIER_READING = {
+    FIRST_ILLUSTRATION_PATH: b"i1",
+    SECOND_ILLUSTRATION_PATH: b"i2",
+    RAW_RESULT_PATH: b'{"v": 1}',
+    MARKDOWN_PATH: b"v1",
+}
+LATER_READING = {FIRST_ILLUSTRATION_PATH: b"j1", RAW_RESULT_PATH: b'{"v": 2}', MARKDOWN_PATH: b"v2"}
+SOMEONE_S_NOTES = b"notes that someone keeps beside the page"
 BOOK_MARKDOWN = "# Book\n"
 BOOK_METADATA = {"title": "Book"}
 TRASHED_AT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=2)))
@@ -70,6 +85,25 @@ def capture_published_scan(files: FilesystemLibrary, stored_scan: Path) -> Publi
     )
 
 
+class PublishedReading(NamedTuple):
+    stored_files: dict[str, tuple[int, int]]
+    published_files: dict[str, tuple[int, int]]
+    trash_folders: list[Path]
+
+
+class TrashedFile(NamedTuple):
+    found_path: str
+    trashed_contents: list[dict[str, bytes]]
+
+
+def capture_published_reading(files: FilesystemLibrary, stored_reading: Path) -> PublishedReading:
+    return PublishedReading(
+        stored_files=identify_files_under(stored_reading),
+        published_files=identify_files_under(files.document_dir(SLUG)),
+        trash_folders=sorted(files.trash.iterdir()),
+    )
+
+
 class TrashedTwice(NamedTuple):
     first_trash: Path | None
     second_trash: Path | None
@@ -86,10 +120,31 @@ def write_files(document_folder: Path, relative_paths: tuple[str, ...]) -> None:
         path.write_text("x")
 
 
-def write_all_but_markdown(path: Path, content: bytes) -> None:
-    if path.suffix == ".md":
-        raise OSError(errno.ENOSPC, "No space left on device")
-    atomic_write(path, content)
+def refuse_the_link_of_a_markdown(link: Callable[..., None]) -> Callable[..., None]:
+    def link_all_but_a_markdown(source: object, destination: object, **options: object) -> None:
+        if str(destination).endswith(".md"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        link(source, destination, **options)
+
+    return link_all_but_a_markdown
+
+
+def store_reading(files: FilesystemLibrary, name: str, contents: Mapping[str, bytes]) -> Path:
+    stored_reading = files.root / ".store" / "readings" / name
+    for path, content in contents.items():
+        (stored_reading / path).parent.mkdir(parents=True, exist_ok=True)
+        (stored_reading / path).write_bytes(content)
+    return stored_reading
+
+
+def publish_a_reading(files: FilesystemLibrary, name: str, contents: Mapping[str, bytes]) -> Path:
+    stored_reading = store_reading(files, name, contents)
+    files.publish_reading(SLUG, KEY, stored_reading, list(contents))
+    return stored_reading
+
+
+def identify_files_under(folder: Path) -> dict[str, tuple[int, int]]:
+    return {path.relative_to(folder).as_posix(): identify_file(path) for path in folder.rglob("*") if not path.is_dir()}
 
 
 def store_scan(files: FilesystemLibrary) -> Path:
@@ -106,7 +161,7 @@ def identify_file(path: Path) -> tuple[int, int]:
 
 def write_a_page_and_its_document(files: FilesystemLibrary) -> None:
     files.publish_scan(SLUG, KEY, "jpg", store_scan(files))
-    files.write_page_outputs(SLUG, KEY, PAGE_MARKDOWN, [(f"{KEY}_1.jpg", ILLUSTRATION)], {})
+    publish_a_reading(files, "reading", READING)
     files.write_document(SLUG, BOOK_MARKDOWN, BOOK_METADATA)
 
 
@@ -258,58 +313,141 @@ class TestTheLibraryFiles:
         class TestWhenThePageHasItsOcrOutput:
             @pytest.fixture
             def page_markdown(self, files: FilesystemLibrary) -> str:
-                files.write_page_outputs(SLUG, KEY, PAGE_MARKDOWN, [], {})
+                publish_a_reading(files, "reading", READING_WITHOUT_ILLUSTRATION)
                 return files.read_page_markdown(SLUG, KEY)
 
             def test_should_return_its_markdown(self, page_markdown: str) -> None:
                 assert page_markdown == PAGE_MARKDOWN
 
-    class TestTheWritePageOutputsMethod:
+    class TestThePublishReadingMethod:
+        class TestWhenThePageHasNoOcrOutputYet:
+            @pytest.fixture
+            def published_reading(self, files: FilesystemLibrary) -> PublishedReading:
+                stored_reading = publish_a_reading(files, "reading", READING)
+                return capture_published_reading(files, stored_reading)
+
+            def test_should_give_each_file_that_the_store_keeps_a_second_name_under_its_path_in_the_document(
+                self, published_reading: PublishedReading
+            ) -> None:
+                assert published_reading.published_files == published_reading.stored_files
+
+            def test_should_publish_every_file_of_the_reading(self, published_reading: PublishedReading) -> None:
+                assert sorted(published_reading.published_files) == sorted(READING)
+
+            def test_should_move_nothing_to_the_trash(self, published_reading: PublishedReading) -> None:
+                assert published_reading.trash_folders == []
+
         class TestWhenThePageHasAnEarlierOcrOutput:
-            @pytest.fixture(autouse=True)
-            def trash_folders(self, files: FilesystemLibrary) -> list[Path]:
-                first_images = [(f"{KEY}_1.jpg", b"i1"), (f"{KEY}_2.jpg", b"i2")]
-                files.write_page_outputs(SLUG, KEY, "v1", first_images, {"v": 1})
-                files.write_page_outputs(SLUG, KEY, "v2", [(f"{KEY}_1.jpg", b"j1")], {"v": 2})
-                return sorted(files.trash.iterdir())
+            @pytest.fixture
+            def published_reading(self, files: FilesystemLibrary) -> PublishedReading:
+                publish_a_reading(files, "earlier", EARLIER_READING)
+                stored_reading = publish_a_reading(files, "later", LATER_READING)
+                return capture_published_reading(files, stored_reading)
 
-            def test_should_keep_only_the_new_markdown(self, files: FilesystemLibrary) -> None:
-                assert (files.root / SLUG / "pages" / f"{KEY}.md").read_text() == "v2"
+            def test_should_leave_the_names_of_the_page_on_the_files_of_the_new_reading_only(
+                self, published_reading: PublishedReading
+            ) -> None:
+                assert published_reading.published_files == published_reading.stored_files
 
-            def test_should_keep_only_the_new_illustrations(self, files: FilesystemLibrary) -> None:
-                illustrations = files.root / SLUG / "images"
-                assert sorted(path.name for path in illustrations.iterdir()) == [f"{KEY}_1.jpg"]
+            def test_should_keep_only_the_new_markdown(
+                self, published_reading: PublishedReading, files: FilesystemLibrary
+            ) -> None:
+                assert files.read_page_markdown(SLUG, KEY) == "v2"
+
+            def test_should_keep_only_the_new_illustrations(self, published_reading: PublishedReading) -> None:
+                illustrations = [path for path in published_reading.published_files if path.startswith("images/")]
+                assert illustrations == [FIRST_ILLUSTRATION_PATH]
 
             def test_should_move_the_earlier_output_to_one_trash_folder_named_after_the_document_and_the_page(
-                self, trash_folders: list[Path]
+                self, published_reading: PublishedReading
             ) -> None:
-                names = [folder.name for folder in trash_folders]
+                names = [folder.name for folder in published_reading.trash_folders]
                 assert [(name.startswith(f"{SLUG}-"), name.endswith(f"-ocr-{KEY}")) for name in names] == [(True, True)]
 
-            def test_should_keep_the_earlier_markdown_in_the_trash(self, trash_folders: list[Path]) -> None:
-                assert [(folder / "pages" / f"{KEY}.md").read_text() for folder in trash_folders] == ["v1"]
+            def test_should_keep_every_file_of_the_earlier_output_in_the_trash(
+                self, published_reading: PublishedReading
+            ) -> None:
+                assert [read_files_under(folder) for folder in published_reading.trash_folders] == [EARLIER_READING]
 
-            def test_should_keep_every_earlier_illustration_in_the_trash(self, trash_folders: list[Path]) -> None:
-                illustrations = [sorted(path.name for path in (trash / "images").iterdir()) for trash in trash_folders]
-                assert illustrations == [[f"{KEY}_1.jpg", f"{KEY}_2.jpg"]]
+        class TestWhenSomeoneElsePutAFileAtANameOfThePage:
+            someone_s_files = (
+                ("at a path of the reading", RAW_RESULT_PATH),
+                ("at an illustration named after the page that the reading lacks", f"images/{KEY}_notes.jpg"),
+            )
+
+            @pytest.fixture(params=[path for _, path in someone_s_files], ids=[name for name, _ in someone_s_files])
+            def trashed_files(self, request: pytest.FixtureRequest, files: FilesystemLibrary) -> TrashedFile:
+                found_path: str = request.param
+                found_name = files.root / SLUG / found_path
+                found_name.parent.mkdir()
+                found_name.write_bytes(SOMEONE_S_NOTES)
+                publish_a_reading(files, "reading", READING)
+                return TrashedFile(found_path, [read_files_under(folder) for folder in sorted(files.trash.iterdir())])
+
+            def test_should_move_it_to_the_trash_since_it_may_be_all_that_someone_has_of_it(
+                self, trashed_files: TrashedFile
+            ) -> None:
+                assert trashed_files.trashed_contents == [{trashed_files.found_path: SOMEONE_S_NOTES}]
+
+        class TestWhenAPathIsNotThatOfAFileOfThePage:
+            refused_paths = (
+                ("a path out of the document", f"../{MARKDOWN_PATH}"),
+                ("an absolute path", "/etc/passwd"),
+                ("the markdown of another page", "pages/20261012-201530_ffffffff.md"),
+                ("the markdown of the document", "document.md"),
+                ("a scan", f"scans/{KEY}.jpg"),
+                ("an illustration without a number", f"images/{KEY}_.jpg"),
+                ("an illustration in a nested folder", f"images/a/{KEY}_1.jpg"),
+                ("a path that ends a line", f"{MARKDOWN_PATH}\n"),
+                ("an empty path", ""),
+            )
+
+            @pytest.fixture(params=[path for _, path in refused_paths], ids=[name for name, _ in refused_paths])
+            def publish_the_reading(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> Callable[[], None]:
+                files.write_document(SLUG, BOOK_MARKDOWN, BOOK_METADATA)
+                stored_reading = store_reading(files, "reading", READING)
+                (files.root / SLUG / "scans").mkdir()
+                (files.root / SLUG / "scans" / f"{KEY}.jpg").write_bytes(SCAN)
+                return functools.partial(files.publish_reading, SLUG, KEY, stored_reading, [*READING, request.param])
+
+            def test_should_refuse_it(self, publish_the_reading: Callable[[], None]) -> None:
+                with pytest.raises(ReadingPathRefused, match="not a file of a reading of the page"):
+                    publish_the_reading()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture
+                def document_files(
+                    self, publish_the_reading: Callable[[], None], files: FilesystemLibrary
+                ) -> dict[str, bytes]:
+                    with contextlib.suppress(ReadingPathRefused):
+                        publish_the_reading()
+                    return read_files_under(files.document_dir(SLUG))
+
+                def test_should_have_published_nothing_and_touched_no_file_of_the_document(
+                    self, document_files: dict[str, bytes]
+                ) -> None:
+                    assert sorted(document_files) == ["document.json", "document.md", f"scans/{KEY}.jpg"]
 
         class TestWhenTheDiskFailsOnThePageMarkdown:
             @pytest.fixture
-            def write_outputs(self, files: FilesystemLibrary, monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
-                monkeypatch.setattr(library_files, "atomic_write", write_all_but_markdown)
-                return functools.partial(
-                    files.write_page_outputs, SLUG, KEY, PAGE_MARKDOWN, [(f"{KEY}_1.jpg", ILLUSTRATION)], {}
-                )
+            def publish_the_reading(
+                self, files: FilesystemLibrary, monkeypatch: pytest.MonkeyPatch
+            ) -> Callable[[], None]:
+                stored_reading = store_reading(files, "reading", READING)
+                monkeypatch.setattr(os, "link", refuse_the_link_of_a_markdown(os.link))
+                return functools.partial(files.publish_reading, SLUG, KEY, stored_reading, list(READING))
 
-            def test_should_fail_with_the_error_of_the_disk(self, write_outputs: Callable[[], None]) -> None:
+            def test_should_fail_with_the_error_of_the_disk(self, publish_the_reading: Callable[[], None]) -> None:
                 with pytest.raises(OSError, match="No space left on device"):
-                    write_outputs()
+                    publish_the_reading()
 
             class TestWhenItHasFailed:
                 @pytest.fixture
-                def left_files(self, write_outputs: Callable[[], None], files: FilesystemLibrary) -> list[str]:
+                def left_files(self, publish_the_reading: Callable[[], None], files: FilesystemLibrary) -> list[str]:
                     with contextlib.suppress(OSError):
-                        write_outputs()
+                        publish_the_reading()
                     return sorted(read_files_under(files.document_dir(SLUG)))
 
                 def test_should_leave_the_ocr_output_without_its_markdown_since_the_markdown_marks_a_complete_page(
@@ -317,12 +455,25 @@ class TestTheLibraryFiles:
                 ) -> None:
                     assert left_files == [f"images/{KEY}_1.jpg", f"ocr/{KEY}.json"]
 
+        class TestWhenTheFilesystemCannotSyncADirectory:
+            @pytest.fixture
+            def published_reading(self, files: FilesystemLibrary, monkeypatch: pytest.MonkeyPatch) -> PublishedReading:
+                publish_a_reading(files, "earlier", EARLIER_READING)
+                fail_directory_syncs(monkeypatch, errno.EINVAL)
+                stored_reading = publish_a_reading(files, "later", LATER_READING)
+                return capture_published_reading(files, stored_reading)
+
+            def test_should_publish_the_reading_all_the_same_since_every_reading_would_fail_there_otherwise(
+                self, published_reading: PublishedReading
+            ) -> None:
+                assert published_reading.published_files == published_reading.stored_files
+
     class TestTheTrashPageMethod:
         class TestWhenThePageHasAScanAndAnOcrOutput:
             @pytest.fixture(autouse=True)
             def page_trash(self, files: FilesystemLibrary) -> Path | None:
                 files.publish_scan(SLUG, KEY, "jpg", store_scan(files))
-                files.write_page_outputs(SLUG, KEY, PAGE_MARKDOWN, [], {})
+                publish_a_reading(files, "reading", READING_WITHOUT_ILLUSTRATION)
                 return files.trash_page(SLUG, KEY, "jpg")
 
             def test_should_move_the_scan_to_the_trash_folder_it_returns(self, page_trash: Path | None) -> None:

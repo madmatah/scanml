@@ -12,20 +12,20 @@ Everything runs in Docker; nothing is installed on the host.
 | Files | Role |
 |---|---|
 | `config.py`, `version.py` | `SCANMYLIB_*` environment variables; the version the api reports, from the `VERSION` file beside the package |
-| `application/catalog.py`, `adapters/sqlite/catalog.py`, `adapters/sqlite/database.py`, `adapters/sqlite/rows.py`, `domain/records.py` | the port of the catalog of documents and pages, and the SQLite state behind it (`/state/scanmylib.db`, WAL, each commit synced to the disk): its transactions, queries and changes, the queue of pages to read and its claims, its rows read into typed records, and the summary of a document's layout written as JSON; an older schema is upgraded in place at start, after a copy is saved as `scanmylib.db.v<N>.bak` |
+| `application/catalog.py`, `adapters/sqlite/catalog.py`, `adapters/sqlite/database.py`, `adapters/sqlite/rows.py`, `domain/records.py` | the port of the catalog of documents, pages and readings, and the SQLite state behind it (`/state/scanmylib.db`, WAL, each commit synced to the disk): its transactions, queries and changes, the queue of pages to read and its claims, the reading recorded with its files when a page is read, its rows read into typed records, and the summary of a document's layout written as JSON; an older schema is upgraded in place at start, after a copy is saved as `scanmylib.db.v<N>.bak` |
 | `application/library.py` | all mutations: documents, pages, OCR results; keeps the catalog and the files in sync |
 | `application/status.py` | the status of the OCR: its engine's, and how many pages of its queue are in each status |
 | `domain/ordering.py` | page numbers (arabic, roman, spreads), inference, duplicates, placement and reading order, positions for a manual order, coverage |
 | `domain/documents.py` | a document's rules: what a new one takes, the slug of its folder, the summary of its layout |
 | `domain/pages.py` | a page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects |
-| `domain/readings.py` | a reading's rules: the identity of the engine that made it, as its OCR result declares it, cleaned |
+| `domain/readings.py` | a reading's rules: its id, and the identity of the engine that made it, as its OCR result declares it, cleaned |
 | `domain/assemble.py`, `application/publisher.py` | `document.md`, `document.json`, `INDEX.md`, `library.json`; the sections and page Markdown of a document's preview |
 | `domain/text.py` | user-entered text, slugs, collation |
 | `domain/timestamps.py` | moments written as text, in the API and in the names of keys and folders |
 | `domain/web_sessions.py` | a web session's rules: how long it lasts |
 | `application/clock.py`, `adapters/system_clock.py` | the clock the application reads, and the wall clock behind it, in the container's `TZ` |
-| `application/library_files.py`, `adapters/filesystem/library_files.py` | the ports of the library's files, and the library folder behind them: atomic writes, each scan published as a hard link to the store's file, `.trash/`, safe file resolution |
-| `application/store.py`, `adapters/filesystem/store.py` | the port of the store, and `.store/` behind it, inside the library: the scan of each page under the ids of its document and its page, read-only, never overwritten, and the check, before the database opens, that the library's filesystem makes hard links |
+| `application/library_files.py`, `adapters/filesystem/library_files.py` | the ports of the library's files, and the library folder behind them: atomic writes, each scan and each file of a page's reading published as a hard link to the store's file, the Markdown last, `.trash/`, safe file resolution |
+| `application/store.py`, `adapters/filesystem/store.py` | the port of the store, and `.store/` behind it, inside the library: the scan and every reading of each page under the ids of its document and its page, a reading in a folder of its own, read-only, never overwritten, and the check, before the database opens, that the library's filesystem makes hard links |
 | `adapters/filesystem/directory_sync.py` | the sync of a directory, after which the names it gained survive a power loss; a filesystem that cannot sync one gets a warning |
 | `application/thumbnails.py`, `adapters/filesystem/thumbnails.py` | the port of the pages' thumbnails, and their cache behind it in the state directory's `thumbs/` |
 | `adapters/http_api/preview.py` | Markdown → allowlisted HTML, rendered one at a time in a worker thread |

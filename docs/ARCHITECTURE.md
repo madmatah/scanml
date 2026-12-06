@@ -54,7 +54,7 @@ compose with production's `.env` only.
 2. Pages are stored in the app's private storage and uploaded by a WorkManager job when the PC is reachable (offline-first; retries with backoff; idempotent on `page_id`).
 3. The api writes the original into its store, at `.store/<document id>/<page id>/scan.<ext>`, read-only and synced to the disk, publishes it in `<doc>/scans/` as a hard link to that file, makes a thumbnail, then inserts a `queued` page row with the hash and the size of the scan: a row never names a file that is not there. The store never overwrites a file: a scan sent again keeps the file the store holds. The row's commit is synced to the disk too (SQLite's `synchronous = FULL`), so that a page whose receipt the phone got, and which the phone will not send again, survives a power loss.
 4. The api's single OCR loop sends the image (EXIF-transposed, rotated if requested, re-encoded, metadata stripped) to the sandbox over the Unix socket. The sandbox lazily starts vLLM + the pipeline worker on first use and unloads them (freeing VRAM) after `OCR_IDLE_UNLOAD_S` of inactivity.
-5. The api validates the result, writes `pages/<key>.md`, `images/<key>_<n>.jpg`, `ocr/<key>.json`, updates the page row (detected page numbers...), then re-assembles the document (`document.md`, `document.json`) and the library index (`INDEX.md`, `library.json`).
+5. The api validates the result and keeps it as a reading of the page: it writes its files into the store, in a folder of their own, `.store/<document id>/<page id>/readings/<reading id>/`, read-only and synced to the disk, the Markdown last; publishes each in the document's folder as a hard link to the store's file (`images/<key>_<n>.jpg`, `ocr/<key>.json`, then `pages/<key>.md`, last, so that its presence means that the page's output is whole), after moving what stood at the page's names to the trash; then records, in one transaction, the reading with the hash and the size of each file, the name, the model and the pipeline version that the result declares of its engine, the rotation, the detected page numbers and the summary, and makes it the page's current reading. A row never names a reading that was not published. When the publication or that transaction fails on a page that has a reading, the api publishes that reading again before it reports the failure, so that the document's folder shows the reading the row names; it does not when the completion is cancelled, as at a shutdown, since the cancelled publication may still be writing. The folder of a failed attempt stays in the store, where no row names it. The api then re-assembles the document (`document.md`, `document.json`) and the library index (`INDEX.md`, `library.json`).
 
 ## Library layout (LIBRARY_DIR) — the deliverable for agents
 
@@ -66,14 +66,22 @@ ScanMyLib/
   .store/                       # the api's own: what it keeps of each page, under ids, read-only
     <document-id>/<page-id>/
       scan.<ext>                # the scan of the page, as received from the phone
+      readings/<reading-id>/    # one OCR result of the page, laid out as a document's folder is for one page
+        pages/<key>.md
+        images/<key>_<n>.jpg
+        ocr/<key>.json
   <slug>/                       # one folder per document, slug from title at creation (stable)
     document.md                 # assembled Markdown: YAML front matter + pages in reading order
     document.json               # metadata + ordered page list + coverage/gaps (+ per-page info)
     pages/<key>.md              # one Markdown file per scanned page (images → ../images/...)
     images/<key>_<n>.jpg        # illustrations/photos cropped by the OCR layout model
     ocr/<key>.json              # raw OCR result: blocks with labels, bboxes, reading order
-    scans/<key>.<ext>           # original photo as received from the phone: a hard link to the store's file
+    scans/<key>.<ext>           # original photo as received from the phone
 ```
+
+A page's Markdown, illustrations, raw OCR result and scan are hard links to the store's files: those of its current
+reading, and its scan. A reading's folder mirrors a document's folder for one page, so that the Markdown's references
+to its illustrations (`../images/<key>_<n>.jpg`) resolve inside the reading as they do in the document.
 
 The store lies inside the library so that a hard link, which never crosses a filesystem, can publish each of its files
 in a document's folder: the same file under a second name, which takes no more disk. The api checks that the library

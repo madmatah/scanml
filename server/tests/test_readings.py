@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+
 import pytest
 
-from scanmylib.domain.readings import EngineIdentity, clean_engine_identifier, read_engine_identity
+from scanmylib.domain.readings import (
+    EngineIdentity,
+    build_reading_id,
+    clean_engine_identifier,
+    read_engine_identity,
+)
 
 MAX_IDENTIFIER_LENGTH = 64
+RANDOM_BYTES = bytes(range(0xF0, 0x100))
+TOO_FEW_RANDOM_BYTES = RANDOM_BYTES[:15]
 
 
 class TestTheReadings:
@@ -117,3 +127,23 @@ class TestTheReadings:
 
             def test_should_give_an_unknown_identity(self, identity: EngineIdentity) -> None:
                 assert identity == EngineIdentity(name=None, model=None, pipeline_version=None)
+
+    class TestTheBuildReadingIdFunction:
+        class TestWhenGivenSixteenRandomBytes:
+            @pytest.fixture
+            def reading_id(self) -> str:
+                return build_reading_id(RANDOM_BYTES)
+
+            def test_should_write_them_as_a_lowercase_hyphenated_uuid_of_version_4_as_the_ids_of_pages_are(
+                self, reading_id: str
+            ) -> None:
+                assert reading_id == "f0f1f2f3-f4f5-46f7-b8f9-fafbfcfdfeff"
+
+        class TestWhenGivenAnotherCountOfBytes:
+            @pytest.fixture
+            def build_the_reading_id(self) -> Callable[[], str]:
+                return functools.partial(build_reading_id, TOO_FEW_RANDOM_BYTES)
+
+            def test_should_refuse_them(self, build_the_reading_id: Callable[[], str]) -> None:
+                with pytest.raises(ValueError, match="built from 16 random bytes, not 15"):
+                    build_the_reading_id()

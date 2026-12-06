@@ -1,15 +1,24 @@
-"""The rows of the SQLite database, read into the records of documents and pages, and the summary of a document's layout
-written into them."""
+"""The rows of the SQLite database, read into the records of documents, pages and readings, and the summary of a
+document's layout written into them."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from ...domain.documents import LayoutSummary
 from ...domain.ordering import Coverage, PageNumber
-from ...domain.records import DocumentRecord, DocumentStats, PageClaim, PageRecord, ScanRecord
+from ...domain.readings import EngineIdentity
+from ...domain.records import (
+    DocumentRecord,
+    DocumentStats,
+    PageClaim,
+    PageRecord,
+    ReadingFile,
+    ReadingRecord,
+    ScanRecord,
+)
 
 
 def build_document_stats(stats: Mapping[str, int]) -> DocumentStats:
@@ -79,6 +88,7 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
         key=row["key"],
         scan_ext=row["scan_ext"],
         scan_record=scan_record,
+        reading_id=row["reading_id"],
         session_id=row["session_id"],
         seq=row["seq"],
         captured_at=row["captured_at"],
@@ -103,6 +113,24 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
         in_document=bool(row["in_document"]),
         placement=row["placement"],
         rank=row["rank"],
+    )
+
+
+def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> ReadingRecord:
+    return ReadingRecord(
+        id=row["id"],
+        page_id=row["page_id"],
+        engine=EngineIdentity(
+            name=row["engine_name"], model=row["engine_model"], pipeline_version=row["engine_pipeline_version"]
+        ),
+        rotation=row["rotation"],
+        detected_numbers=tuple(json.loads(row["detected_numbers"])),
+        summary=json.loads(row["summary"]) if row["summary"] else None,
+        created_at=row["created_at"],
+        files=tuple(
+            ReadingFile(path=file_row["path"], sha256=file_row["sha256"], size_bytes=file_row["size_bytes"])
+            for file_row in file_rows
+        ),
     )
 
 

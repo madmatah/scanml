@@ -11,17 +11,20 @@ hold no field, and otherwise sets the fields they hold, at least one, and keeps 
 clears the page's. Setting the positions of pages gives each its own, None clearing it, and clearing those of a document
 returns how many of its pages had one. Claiming takes the queued page uploaded first, then the one of smallest id, marks
 it as being read, and returns its claim, or None when no page is queued. A claim is current while its page is being read
-under the claim's generation: only then does ending its attempt record the outcome, or completing its page mark the page
-read, with its attempts cleared, the numbers detected on it and the summary of its OCR, and each says whether it did.
-Requeueing a page queues it for reading again, with its error and its attempts cleared, under a new generation, so that
-no claim taken before is current. A transaction's changes take effect together when its block ends, or none of them when
-it raises, and a transaction opened inside another joins it. The catalog is called from the event loop's thread only,
-and nothing is awaited inside a transaction, so that a transaction is atomic for the other coroutines.
+under the claim's generation: only then does ending its attempt record the outcome, or completing its page record its
+reading, and each says whether it did. Completing a page records the reading with its files, makes it the page's
+current reading, and marks the page read, with its attempts cleared and, as its own, the reading's detected numbers and
+summary: all of it together, or nothing when the claim is no longer current. A reading that does not exist reads as
+None, and a reading goes with its page. Requeueing a page queues it for reading again, with its error and its attempts
+cleared, under a new generation, so that no claim taken before is current; it keeps its current reading. A
+transaction's changes take effect together when its block ends, or none of them when it raises, and a transaction
+opened inside another joins it. The catalog is called from the event loop's thread only, and nothing is awaited inside
+a transaction, so that a transaction is atomic for the other coroutines.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,6 +33,7 @@ from typing import Protocol
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
+from ..domain.readings import EngineIdentity
 from ..domain.records import (
     DocumentChanges,
     DocumentRecord,
@@ -37,6 +41,8 @@ from ..domain.records import (
     PageChanges,
     PageClaim,
     PageRecord,
+    ReadingFile,
+    ReadingRecord,
     ScanRecord,
 )
 from .scan_images import ScanInfo
@@ -64,6 +70,17 @@ class NewPage:
     uploaded_at: datetime
 
 
+@dataclass(frozen=True)
+class NewReading:
+    id: str
+    engine: EngineIdentity
+    rotation: int
+    detected_numbers: tuple[str, ...]
+    summary: OcrSummary
+    created_at: datetime
+    files: tuple[ReadingFile, ...]
+
+
 class Catalog(Protocol):
     def open_transaction(self) -> AbstractContextManager[None]: ...
     def list_documents(self) -> list[DocumentRecord]: ...
@@ -88,5 +105,6 @@ class Catalog(Protocol):
     def remove_page(self, page_id: str) -> None: ...
     def claim_next_page(self) -> PageClaim | None: ...
     def end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> bool: ...
-    def complete_page(self, claim: PageClaim, detected_numbers: Sequence[str], ocr: OcrSummary) -> bool: ...
+    def complete_page(self, claim: PageClaim, reading: NewReading) -> bool: ...
+    def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def requeue_page(self, page_id: str) -> None: ...

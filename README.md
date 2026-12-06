@@ -229,13 +229,16 @@ formulas are LaTeX, as the model produces them.
 Nothing is ever erased: deleted documents and pages go to `LIBRARY_DIR/.trash/`.
 
 The library also holds `.store/`, a hidden folder that belongs to the api: do not edit, move or remove what it holds.
-It keeps the scan of each page, and the file in `scans/` is that same file under a second name (a hard link), so the
-scan takes its place on the disk once. Both names are read-only: a scan is never edited in place.
+It keeps the scan of each page and every result of its OCR, and the page's files in `scans/`, `pages/`, `images/` and
+`ocr/` are those same files under a second name (hard links), so each takes its place on the disk once. Both names
+are read-only, and so is any other name you linked one at: such a file is never edited in place. To change a page's
+text in a document's folder, replace its file with a new one; the api moves that file to the trash the next time it
+reads the page.
 
 ## Backup
 
 - `LIBRARY_DIR`: the library itself, `.store/` included, with a tool that keeps hard links (`rsync -H`, for example):
-  one that does not copies each scan twice, once under each of its names. Restore it onto a filesystem that makes hard
+  one that does not copies each scan and each file of a page twice, once under each of its names. Restore it onto a filesystem that makes hard
   links ([Requirements](#requirements)).
 - `DATA_DIR/state`: the database (page order, manual settings) and the access token. Each deployment also copies it into
   `DATA_DIR/backups/`.

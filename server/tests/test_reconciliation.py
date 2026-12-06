@@ -25,9 +25,8 @@ from scanmylib.adapters.sqlite.database import Database
 from scanmylib.application.library import LibraryService
 from scanmylib.application.publisher import Publisher
 from scanmylib.application.reconciliation import StoreReconciliation
-from support import FixedClock
+from support import RECONCILIATION_LOGGER, FixedClock
 
-RECONCILIATION_LOGGER = "scanmylib.application.reconciliation"
 MOMENT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=2)))
 READING_OF_THE_PAGES = "the pages are read"
 

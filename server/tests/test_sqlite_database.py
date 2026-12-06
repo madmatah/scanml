@@ -25,6 +25,7 @@ from scanmylib.app import create_app
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
 from support import AUTH, TOKEN
+from version_2_library import VERSION_2_PAGE_COLUMNS, VERSION_2_SCHEMA
 
 # The schema of version 1, as created by the api before manual page order (verbatim).
 VERSION_1_SCHEMA = """
@@ -174,85 +175,9 @@ def make_version_1_database(path: Path) -> None:
             )
 
 
-# The schema of version 2, as created by the api before the store (verbatim).
-VERSION_2_SCHEMA = """
-CREATE TABLE documents (
-    id          TEXT PRIMARY KEY,
-    slug        TEXT NOT NULL UNIQUE,
-    title       TEXT NOT NULL,
-    author      TEXT NOT NULL DEFAULT '',
-    kind        TEXT NOT NULL CHECK (kind IN ('book', 'document')),
-    notes       TEXT NOT NULL DEFAULT '',
-    unwarp      INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL,
-    updated_ts  REAL NOT NULL,
-    -- computed from the pages by ordering.compute_layout (JSON):
-    -- {"stats": {...}, "coverage": {...}, "cover_page_id": ..., "pages_in_document": n}
-    layout      TEXT NOT NULL DEFAULT '{}'
-);
-
-CREATE TABLE pages (
-    id               TEXT PRIMARY KEY,
-    document_id      TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    key              TEXT NOT NULL,
-    scan_ext         TEXT NOT NULL,
-    session_id       TEXT,
-    seq              INTEGER,
-    captured_at      TEXT NOT NULL,
-    captured_ts      REAL NOT NULL,
-    uploaded_at      TEXT NOT NULL,
-    uploaded_ts      REAL NOT NULL,
-    width            INTEGER NOT NULL,
-    height           INTEGER NOT NULL,
-    status           TEXT NOT NULL CHECK (status IN ('queued', 'processing', 'done', 'error')),
-    error            TEXT,
-    attempts         INTEGER NOT NULL DEFAULT 0,
-    -- bumped each time the page is queued again, so that a result computed
-    -- for an outdated request (old rotation, deleted page...) is discarded
-    generation       INTEGER NOT NULL DEFAULT 0,
-    rotation         INTEGER NOT NULL DEFAULT 0 CHECK (rotation IN (0, 90, 180, 270)),
-    excluded         INTEGER NOT NULL DEFAULT 0,
-    hint_number      INTEGER,
-    manual_number    INTEGER,
-    detected_numbers TEXT NOT NULL DEFAULT '[]',
-    ocr              TEXT,
-    -- place on the number line chosen by the user (page n at n, roman front
-    -- matter v at v - 10000), set by PUT /api/documents/{id}/order:
-    position         REAL,
-    -- computed by ordering.compute_layout:
-    number           INTEGER,
-    number_end       INTEGER,
-    front_matter     INTEGER NOT NULL DEFAULT 0,
-    number_source    TEXT,
-    page_label       TEXT,
-    duplicate_of     TEXT,
-    in_document      INTEGER NOT NULL DEFAULT 0,
-    placement        TEXT,
-    rank             INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (document_id, key)
-);
-
-CREATE INDEX pages_by_document ON pages (document_id, rank);
-CREATE INDEX pages_by_status ON pages (status, uploaded_ts);
-
-CREATE TABLE sessions (
-    id_hash            TEXT PRIMARY KEY,
-    token_fingerprint  TEXT NOT NULL,
-    created_at         TEXT NOT NULL,
-    expires_ts         REAL NOT NULL
-);
-"""
-
 VERSION_2_DOCUMENT_ID = "6f2c0000-0000-4000-8000-000000000001"
 READ_PAGE_ID = "0b000000-0000-4000-8000-000000000001"
 QUEUED_PAGE_ID = "0b000000-0000-4000-8000-000000000002"
-VERSION_2_PAGE_COLUMNS = (
-    "id, document_id, key, scan_ext, session_id, seq, captured_at, captured_ts, uploaded_at, uploaded_ts, width,"
-    " height, status, error, attempts, generation, rotation, excluded, hint_number, manual_number, detected_numbers,"
-    " ocr, position, number, number_end, front_matter, number_source, page_label, duplicate_of, in_document,"
-    " placement, rank"
-)
 VERSION_2_DOCUMENT_COLUMNS = "id, slug, title, author, kind, notes, unwarp, created_at, updated_at, updated_ts, layout"
 EARLIER_READING_ID = "7a000000-0000-4000-8000-000000000001"
 CURRENT_READING_ID = "7a000000-0000-4000-8000-000000000002"

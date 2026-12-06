@@ -1,9 +1,10 @@
 """Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
-for the OCR loop."""
+for the OCR loop, the log of the store's reconciliation, a page's record and the identity of the library's files."""
 
 from __future__ import annotations
 
 import io
+import logging
 import os
 import shutil
 import stat
@@ -13,7 +14,7 @@ import time
 import uuid
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -25,9 +26,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from scanmylib.adapters.sqlite.catalog import SqliteCatalog
+from scanmylib.adapters.sqlite.database import Database
 from scanmylib.app import create_app
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
+from scanmylib.domain.records import PageRecord
 
 TOKEN = "test-token-0123456789abcdefghijklmnopqrstuvwxyz"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -295,6 +299,57 @@ def wait_until_processed(client: TestClient, document_id: str, timeout_seconds: 
         return document if stats["queued"] == 0 and stats["processing"] == 0 else None
 
     return wait_for(settled, timeout_seconds)
+
+
+RECONCILIATION_LOGGER = "scanmylib.application.reconciliation"
+
+
+@contextmanager
+def capturing_the_reconciliation_s_log() -> Iterator[list[logging.LogRecord]]:
+    records: list[logging.LogRecord] = []
+
+    class RecordsHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logger = logging.getLogger(RECONCILIATION_LOGGER)
+    handler = RecordsHandler()
+    level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        yield records
+    finally:
+        logger.setLevel(level)
+        logger.removeHandler(handler)
+
+
+def select_summaries(records: list[logging.LogRecord]) -> list[str]:
+    return [record.getMessage() for record in records if record.getMessage().startswith("store reconciled in ")]
+
+
+def select_messages(records: list[logging.LogRecord], level: int) -> list[str]:
+    return [record.getMessage() for record in records if record.levelno == level]
+
+
+def read_page_record(settings: Settings, page_id: str) -> PageRecord:
+    with closing(Database(settings.db_path)) as database:
+        page = SqliteCatalog(database).get_page(page_id)
+    if page is None:
+        raise LookupError(f"no page {page_id}")
+    return page
+
+
+FileIdentities = dict[str, tuple[int, int]]
+
+
+def identify(name: Path) -> tuple[int, int]:
+    status = name.lstat()
+    return status.st_dev, status.st_ino
+
+
+def identify_files_under(folder: Path) -> FileIdentities:
+    return {path.relative_to(folder).as_posix(): identify(path) for path in folder.rglob("*") if not path.is_dir()}
 
 
 @dataclass(frozen=True)

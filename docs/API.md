@@ -101,7 +101,7 @@ Document object:
 | DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"`: every `position` cleared, automatic order |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
 | GET | `/api/documents/{id}/html` | – | `{"html": "<sanitized HTML of the whole document>"}` |
-| GET | `/api/documents/{id}/export.zip?scans=0` | – | zip of the document folder (`scans=1` includes original photos) |
+| GET | `/api/documents/{id}/export.zip?scans=0` | – | zip of the document folder (`scans=1` includes original photos); every entry has the permissions that the api gives the files it writes, whatever those of the file |
 | GET | `/api/documents/{id}/files/{path}` | – | a file inside the document folder (`images/…`, `pages/…`); path traversal rejected |
 
 `pages` order in `GET /api/documents/{id}`: the reading order used for

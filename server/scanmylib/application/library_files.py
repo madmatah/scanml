@@ -1,7 +1,7 @@
-"""A document's folder is named after its slug, and a page's files after its key. Locating a scan touches no disk. A
-scan is published as a second name of the file that the store keeps, which would survive a power loss once it is
-published: a name that already is that file is left as it is, and another file found at it moves to the trash first,
-as a deleted page's does.
+"""A document's folder is named after its slug, and a page's files after its key. Locating a document's folder or a
+scan touches no disk. A scan is published as a second name of the file that the store keeps, which would survive a
+power loss once it is published: a name that already is that file is left as it is, and another file found at it moves
+to the trash first, as a deleted page's does.
 
 A reading is published as second names of the files that the store keeps in the reading's folder, each under the path
 it has there: the page's Markdown at pages/<key>.md, its raw OCR result at ocr/<key>.json and its illustrations at
@@ -10,10 +10,10 @@ names no file of a page.
 
 A publication takes over the page's names: its Markdown, its raw OCR result, and every illustration named
 <key>_<n>.jpg, where n is a number, those that the reading lacks included, which it removes; no other name is one of
-the page's, whatever it starts with. A name that already is the reading's file is left as it
-is. A name that is another file of the store's folder of the page, given as stored_page, is replaced at once or removed,
-without the trash, since the store keeps that file. Whatever else stands at one of these names, a copy of the store's
-content and a symbolic link into the store included, moves to the trash first, to one folder for the whole publication.
+the page's, whatever it starts with. A name that already is the reading's file is left as it is. A name that is another
+file of the store's folder of the page, given as stored_page, is replaced at once or removed, without the trash, since
+the store keeps that file. Whatever else stands at one of these names, a copy of the store's content and a symbolic
+link into the store included, moves to the trash first, to one folder for the whole publication.
 
 The raw OCR result and the illustrations are published first, then the names that the reading lacks are removed, and
 the Markdown is published last. On a page that has a reading, the Markdown's name goes from that reading's file to the
@@ -68,6 +68,7 @@ class LibraryFiles(Protocol):
     def prepare(self) -> None: ...
     def has_folder(self, slug: str) -> bool: ...
     def create_folder(self, slug: str) -> None: ...
+    def locate_document(self, slug: str) -> PurePath: ...
     def locate_scan(self, slug: str, key: str, extension: str) -> PurePath: ...
     def publish_scan(self, slug: str, key: str, extension: str, stored_scan: PurePath) -> None: ...
     def read_page_markdown(self, slug: str, key: str) -> str: ...

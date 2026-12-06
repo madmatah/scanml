@@ -110,16 +110,26 @@ deleting it again moves what is left.
 At each start, the api reconciles the store with the documents' folders, in the background: it answers requests
 meanwhile, and the OCR loop starts once the reconciliation has ended, so that no page is read while its files are
 looked at. Document by document, under the lock that an upload, a new reading and a deletion of that document take,
-it publishes again the scan and the current reading that the database records for each page: a name that is missing,
+it first adopts the scans of a library written before the store: a page that has no record of its scan gets the file
+that its document's folder holds at `scans/<key>.<ext>` linked into the store, as `scan.<ext>` in the page's folder,
+made read-only, then hashed from the store's name and recorded, the rows of a document in one transaction once its
+files are in the store. Nothing is copied, moved or renamed: the file gains a second name and loses its write
+permission, so an api of before the store still reads the library as it left it. Only a regular file is adopted,
+read without following a link: a symbolic link, wherever it leads, a directory or nothing at the scan's name is
+logged and left as it is, and what a link leads to keeps its mode and gains no name. The folders that lead to the
+scan are held to the same rule: a document whose folder, or whose `scans/`, is a symbolic link is logged with its id,
+and nothing is adopted from that folder, whose names stay as they are. A stop before the rows leaves
+files in the store that the next start finds there, by their inode, and records. It then publishes again the scan and the current reading that the database records for each page: a name that is missing,
 as after a file was removed by hand or a publication was interrupted, becomes a hard link to the store's file again;
 a name left on another file of the page's store folder, such as another reading's, goes back to the recorded one; and
 a name that the current reading lacks, such as an illustration that a failed attempt left, is removed when it is a
 file of the page's store folder. It sends nothing to the trash: any other file found at one of the page's names, a
 symbolic link into the store included, is a file of someone else, which it leaves where it is. A page whose record
 names a file that the store lacks, or keeps under another size, is logged and left as it is: no row changes because a
-file is missing, since a library mounted at the wrong place would otherwise empty the database. A page whose id is not
-a lowercase hyphenated UUID, from which the store builds no path, is logged with its document's id and left as it is,
-and the other pages of its document are reconciled. A document that fails, on a disk error, a file the api may not
+file is missing, since a library mounted at the wrong place would otherwise empty the database. A page that has a
+name from which the store builds no path, an id that is not a lowercase hyphenated UUID, a key or a scan's extension
+outside its format, is logged with its document's id and left as it is, and the other pages of its document are
+reconciled and adopted. A document that fails, on a disk error, a file the api may not
 link or an id of its own that the store refuses, is logged with its id, the others go on, and the next start tries it
 again. The api then counts and logs the folders of the store that no row names, such as the folder of a failed
 attempt, and never moves one: a database that is empty or older by mistake would otherwise send the whole store to the

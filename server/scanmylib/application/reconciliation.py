@@ -1,12 +1,20 @@
 """The reconciliation of the store with the documents' folders, at each start of the api, in the background.
 
-Document by document, under the document's lock, it publishes again the scan and the current reading that the catalog
+Document by document, under the document's lock, it first adopts the scan of each page that has no record of one, as
+every page of a library written before the store: the file that the document's folder holds for the page gains a
+second name in the store, becomes read-only, and is recorded, the rows of a document together once its files are in
+the store. Only a regular file is adopted, read without following a link: whatever else stands at the scan's name, or
+nothing, is logged and left as it is. A document whose folder is a symbolic link, or whose folder of scans is one, is
+logged with its id, and nothing is adopted from that folder, whose names stay as they are.
+
+In the same pass it publishes again the scan and the current reading that the catalog
 records for each page, so that a folder that lost a page's files, or was left on another reading of the page, shows
 the recorded one again. It sends nothing to the trash, and leaves a file of someone else where it is. A page whose
 record names a file that the store lacks, or keeps under another size, is logged and left as it is: no row changes
-because a file is missing, since a library mounted at the wrong place would then empty the catalog. A page whose id
-the store builds no path from, as a row of an older catalog may hold, is logged with its document's id and left as it
-is, and the other pages of its document are reconciled; a document whose own id the store refuses fails as a whole.
+because a file is missing, since a library mounted at the wrong place would then empty the catalog. A page that has a
+name the store builds no path from, its id, its key or the extension of its scan, as a row of an older catalog may
+hold, is logged with its document's id and left as it is, and the other pages of its document are reconciled and
+adopted; a document whose own id the store refuses fails as a whole.
 
 It then counts the folders of the store that no row names, and never moves one: a catalog that is empty or older by
 mistake would otherwise send the whole store to the trash.
@@ -23,9 +31,10 @@ import contextlib
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 
 from ..domain.readings import find_files_not_as_recorded
-from ..domain.records import DocumentRecord, PageRecord, ReadingRecord
+from ..domain.records import DocumentRecord, PageRecord, ReadingRecord, ScanRecord
 from .catalog import Catalog
 from .library import LibraryService
 from .library_files import LibraryFiles, Republication
@@ -36,9 +45,16 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class _DocumentOutcome:
+    adopted_scan_count: int = 0
     unread_page_count: int = 0
     changed_path_count: int = 0
     path_left_alone_count: int = 0
+
+
+@dataclass(frozen=True)
+class _PageOutcome:
+    adopted_scan_record: ScanRecord | None = None
+    republications: tuple[Republication, ...] = ()
 
 
 class StoreReconciliation:
@@ -84,11 +100,13 @@ class StoreReconciliation:
         except Exception:
             log.exception("the reconciliation of the store stopped before its end")
         log.info(
-            "store reconciled in %.1f s: %d document(s) reconciled, %d failed, %d page(s) without a reading,"
-            " %d file(s) of someone else left alone, %d folder(s) of the store that no row names",
+            "store reconciled in %.1f s: %d document(s) reconciled, %d failed, %d scan(s) adopted,"
+            " %d page(s) without a reading, %d file(s) of someone else left alone,"
+            " %d folder(s) of the store that no row names",
             read_time() - started_at,
             len(outcomes),
             len(failed_document_ids),
+            sum(outcome.adopted_scan_count for outcome in outcomes),
             sum(outcome.unread_page_count for outcome in outcomes),
             sum(outcome.path_left_alone_count for outcome in outcomes),
             unnamed_folder_count,
@@ -101,16 +119,38 @@ class StoreReconciliation:
                 return _DocumentOutcome()
             self._store.locate_document(document_id)
             pages = self._catalog.list_pages(document_id)
+            linked_folders = await asyncio.to_thread(
+                self._store.find_linked_folders, self._files.locate_document(document.slug)
+            )
+            for linked_folder in linked_folders:
+                log.warning(
+                    "document %s: %s is a symbolic link: nothing is adopted from it, and the names it holds stay as"
+                    " they are",
+                    document.id,
+                    linked_folder,
+                )
             republications: list[Republication] = []
+            adopted_scan_records: dict[str, ScanRecord] = {}
             for page in pages:
                 reading = None if page.reading_id is None else self._catalog.get_reading(page.reading_id)
                 # One page for each call into a thread: a shutdown, which cannot stop a thread, waits for one page.
-                republications += await asyncio.to_thread(self._publish_page_again, document, page, reading)
+                page_outcome = await asyncio.to_thread(self._reconcile_page, document, page, reading, linked_folders)
+                republications += page_outcome.republications
+                if page_outcome.adopted_scan_record is not None:
+                    adopted_scan_records[page.id] = page_outcome.adopted_scan_record
+            # One transaction for the document, once its files are in the store: a stop before it leaves no row
+            # ahead of a file, and the next start finds the same files in the store and records them.
+            with self._catalog.open_transaction():
+                for page_id, scan_record in adopted_scan_records.items():
+                    self._catalog.record_scan(page_id, scan_record)
         outcome = _DocumentOutcome(
+            adopted_scan_count=len(adopted_scan_records),
             unread_page_count=sum(page.reading_id is None for page in pages),
             changed_path_count=sum(len(republication.changed_paths) for republication in republications),
             path_left_alone_count=sum(len(republication.paths_left_alone) for republication in republications),
         )
+        if adopted_scan_records:
+            log.info("document %s: %d scan(s) adopted into the store", document.slug, len(adopted_scan_records))
         if outcome.changed_path_count or outcome.path_left_alone_count:
             log.info(
                 "document %s: %d name(s) made again or removed, %d file(s) of someone else left alone",
@@ -120,19 +160,50 @@ class StoreReconciliation:
             )
         return outcome
 
-    def _publish_page_again(
-        self, document: DocumentRecord, page: PageRecord, reading: ReadingRecord | None
-    ) -> list[Republication]:
+    def _reconcile_page(
+        self,
+        document: DocumentRecord,
+        page: PageRecord,
+        reading: ReadingRecord | None,
+        linked_folders: Sequence[PurePath],
+    ) -> _PageOutcome:
         try:
             stored_page = self._store.locate_page(document.id, page.id)
+            self._store.locate_scan(document.id, page.id, page.scan_ext)
+            self._store.check_key(page.key)
         except StorePathRefused as exc:
             log.warning(
-                "page %s of the document %s: the store keeps nothing under its id (%s): the page is left as it is",
+                "page %s of the document %s: the store builds no path from one of its names (%s): the page is left as"
+                " it is",
                 page.key,
                 document.id,
                 exc,
             )
-            return []
+            return _PageOutcome()
+        adopted_scan_record = self._adopt_scan(document, page, linked_folders) if page.scan_record is None else None
+        republications = self._publish_page_again(document, page, reading, stored_page)
+        return _PageOutcome(adopted_scan_record, tuple(republications))
+
+    def _adopt_scan(
+        self, document: DocumentRecord, page: PageRecord, linked_folders: Sequence[PurePath]
+    ) -> ScanRecord | None:
+        published_scan = self._files.locate_scan(document.slug, page.key, page.scan_ext)
+        if any(linked_folder in published_scan.parents for linked_folder in linked_folders):
+            return None
+        stored_scan = self._store.adopt_scan(document.id, page.id, page.scan_ext, published_scan)
+        if stored_scan is None:
+            log.warning(
+                "page %s of %s: its folder holds no regular file at the name of its scan: no scan is adopted, and"
+                " what stands at that name is left as it is",
+                page.key,
+                document.slug,
+            )
+            return None
+        return stored_scan.record
+
+    def _publish_page_again(
+        self, document: DocumentRecord, page: PageRecord, reading: ReadingRecord | None, stored_page: PurePath
+    ) -> list[Republication]:
         republications = []
         if page.scan_record is not None:
             stored_size_bytes = self._store.measure_scan_bytes(document.id, page.id, page.scan_ext)

@@ -242,6 +242,9 @@ class FilesystemLibrary:
     def document_dir(self, slug: str) -> Path:
         return self.root / slug
 
+    def locate_document(self, slug: str) -> Path:
+        return self.document_dir(slug)
+
     def has_folder(self, slug: str) -> bool:
         return self.document_dir(slug).exists()
 

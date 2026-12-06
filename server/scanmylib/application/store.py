@@ -19,6 +19,19 @@ store, whatever its name, and listing those of the pages of a document the name 
 names of the folders of its readings, none when the store holds nothing of the document. Measuring and listing change
 nothing.
 
+Adopting a scan takes in the file that a library written before the store holds for a page, at the location given
+in its document's folder: the store gives that file a second name, its own, makes it read-only, and returns where it
+keeps it and the record of its content, read from its own name, once that name would survive a power loss. Only a
+regular file is adopted, read without following a link: a symbolic link, a directory, anything else or nothing at the
+location returns None, and changes nothing, neither there nor where a link leads. The folders that lead to the
+location from the library's root are held to the same rule: a location reached through a folder that is a symbolic
+link returns None too, so that no file is taken in from where such a link leads. Finding the linked folders of a
+document's folder, given by its location, returns that folder alone when it is a symbolic link itself, and otherwise
+those of its folders an adoption takes files from that are one: nothing is adopted from them. Checking a key raises
+StorePathRefused for one that names no file of a page. A scan that the store already keeps
+for the page as that same file, as an adoption that stopped midway leaves it, is completed and recorded; one that it
+keeps as another file raises StoreHoldsAnotherScan, and changes nothing.
+
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
 already holds raises StoreHoldsTheReading; each changes nothing. A file of the store is read-only, so that no write
@@ -70,6 +83,11 @@ class StoredReading:
 
 class Store(Protocol):
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan: ...
+    def adopt_scan(
+        self, document_id: str, page_id: str, extension: str, published_scan: PurePath
+    ) -> StoredScan | None: ...
+    def find_linked_folders(self, published_document: PurePath) -> Sequence[PurePath]: ...
+    def check_key(self, key: str) -> None: ...
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
     ) -> StoredReading: ...

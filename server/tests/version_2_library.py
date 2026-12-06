@@ -227,6 +227,12 @@ def build_version_2_library(settings: Settings, documents: Sequence[Version2Docu
     _make_database(settings.db_path, documents)
 
 
+def read_version_2_page_rows(database_path: Path) -> list[tuple[object, ...]]:
+    with closing(sqlite3.connect(database_path)) as connection:
+        query = f"SELECT {VERSION_2_PAGE_COLUMNS} FROM pages ORDER BY id"  # noqa: S608 (names from this file's constant, no outside text)
+        return connection.execute(query).fetchall()
+
+
 def _encode_json(content: object) -> bytes:
     return (json.dumps(content, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 

@@ -138,11 +138,12 @@ planned, and none is planned yet for the OCR sandbox.
   deletions move to `.trash/`. The api keeps each scan and each reading, one OCR result of a page, in a store inside
   the library, a hidden folder that only it writes, under the ids of the document and the page, which never change as
   a slug's folder may. A reading never changes once written, and has a folder of its own, so that reading a page again
-  never overwrites what an earlier engine gave. A document's folder shows the scan and the files of the page's current
-  reading as hard links, the same files under a second name: they take no more disk, a program that knows nothing of
-  the store reads them as regular files, and their read-only mode refuses a write in place, which would change the
-  store's copy without a trace. A reading is written to the store, published, then recorded, so that the database
-  never names a reading that the library does not show.
+  never overwrites what an earlier engine gave; a deleted page or document goes to the trash with its folder of the
+  store, so with every reading, under its ids, which say where it goes back. A document's folder shows the scan and
+  the files of the page's current reading as hard links, the same files under a second name: they take no more disk, a
+  program that knows nothing of the store reads them as regular files, and their read-only mode refuses a write in
+  place, which would change the store's copy without a trace. A reading is written to the store, published, then
+  recorded, so that the database never names a reading that the library does not show.
 - **The phone works offline first.** It keeps every page until the PC has it, retries on its own, and makes the ids of
   what it creates, so that a retry never duplicates a page.
 

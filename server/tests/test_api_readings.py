@@ -251,6 +251,41 @@ class RefusedResult:
     recorded: RecordedReadings
 
 
+@dataclass(frozen=True)
+class DeletedPageThenBook:
+    document_id: str
+    deleted_page_id: str
+    kept_page_id: str
+    page_trash_suffix: str
+    stored_files: FileIdentities
+    names_of_the_deleted_page: FileIdentities
+    trashed_once_the_page_is_deleted: dict[str, FileIdentities]
+    stored_files_once_the_page_is_deleted: FileIdentities
+    trashed_once_the_book_is_deleted: dict[str, FileIdentities]
+    stored_names_once_the_book_is_deleted: list[str]
+
+
+def identify_trashed_files(settings: Settings) -> dict[str, FileIdentities]:
+    trash = settings.library_dir / ".trash"
+    return {folder.name: identify_files_under(folder) for folder in sorted(trash.iterdir())}
+
+
+def select_under(files: FileIdentities, prefix: str) -> FileIdentities:
+    return {path: identity for path, identity in files.items() if path.startswith(prefix)}
+
+
+def select_trashed_store(trashed_files: FileIdentities) -> FileIdentities:
+    return {path.removeprefix("store/"): identity for path, identity in select_under(trashed_files, "store/").items()}
+
+
+def select_outside(files: FileIdentities, prefix: str) -> FileIdentities:
+    return {path: identity for path, identity in files.items() if not path.startswith(prefix)}
+
+
+def count_readings(stored_page: FileIdentities) -> int:
+    return len({PurePath(path).parts[3] for path in stored_page if PurePath(path).parts[2] == "readings"})
+
+
 class TestAPageThatIsRead:
     class TestWhenItsReadingIsKept:
         def test_should_keep_its_scan_and_its_reading_in_the_store_under_the_ids_of_its_document_and_its_page(
@@ -771,3 +806,92 @@ class TestAPageWhoseResultIsRefused:
 
         def test_should_move_nothing_to_the_trash(self, refused_result: RefusedResult) -> None:
             assert refused_result.trashed_names == []
+
+
+@pytest.fixture(scope="module")
+def deletions(tmp_path_factory: pytest.TempPathFactory) -> DeletedPageThenBook:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        store = api.settings.library_dir / ".store"
+        document_id = create_document(api.client)
+        deleted_page = upload(api.client, document_id, page_image(PAGE_NUMBER)).json()
+        kept_page = upload(api.client, document_id, page_image(PAGE_NUMBER + 1)).json()
+        wait_until_processed(api.client, document_id)
+        turn_the_page(api.client, deleted_page["id"])
+        wait_until_processed(api.client, document_id)
+        stored_files = identify_files_under(store)
+        names_of_the_deleted_page = {
+            path: identity
+            for path, identity in identify_files_under(api.settings.library_dir / SLUG).items()
+            if PurePath(path).name.startswith(deleted_page["key"])
+        }
+        api.client.delete(f"/api/pages/{deleted_page['id']}", headers=AUTH).raise_for_status()
+        trashed_once_the_page_is_deleted = identify_trashed_files(api.settings)
+        stored_files_once_the_page_is_deleted = identify_files_under(store)
+        api.client.delete(f"/api/documents/{document_id}", headers=AUTH).raise_for_status()
+        return DeletedPageThenBook(
+            document_id=document_id,
+            deleted_page_id=deleted_page["id"],
+            kept_page_id=kept_page["id"],
+            page_trash_suffix=f"-page-{deleted_page['key']}",
+            stored_files=stored_files,
+            names_of_the_deleted_page=names_of_the_deleted_page,
+            trashed_once_the_page_is_deleted=trashed_once_the_page_is_deleted,
+            stored_files_once_the_page_is_deleted=stored_files_once_the_page_is_deleted,
+            trashed_once_the_book_is_deleted=identify_trashed_files(api.settings),
+            stored_names_once_the_book_is_deleted=sorted(path.name for path in store.iterdir()),
+        )
+
+
+class TestAPageThenItsBookThatAreDeleted:
+    class TestWhenThePageThatWasReadTwiceIsDeleted:
+        def test_should_move_its_folder_of_the_store_to_the_trash_with_both_readings_under_its_id_and_its_book_s(
+            self, deletions: DeletedPageThenBook
+        ) -> None:
+            stored_page = select_under(deletions.stored_files, f"{deletions.document_id}/{deletions.deleted_page_id}/")
+            trashed_folders = list(deletions.trashed_once_the_page_is_deleted.values())
+            assert (
+                count_readings(stored_page),
+                [select_trashed_store(trashed) for trashed in trashed_folders],
+            ) == (2, [stored_page])
+
+        def test_should_move_its_scan_and_the_names_of_its_current_reading_to_the_same_trash_folder(
+            self, deletions: DeletedPageThenBook
+        ) -> None:
+            trashed_folders = list(deletions.trashed_once_the_page_is_deleted.values())
+            assert (
+                len(deletions.names_of_the_deleted_page) > 0,
+                [select_outside(trashed, "store/") for trashed in trashed_folders],
+            ) == (True, [deletions.names_of_the_deleted_page])
+
+        def test_should_leave_in_the_store_what_it_keeps_for_the_other_page_and_nothing_else(
+            self, deletions: DeletedPageThenBook
+        ) -> None:
+            stored_kept_page = select_under(
+                deletions.stored_files, f"{deletions.document_id}/{deletions.kept_page_id}/"
+            )
+            assert (len(stored_kept_page) > 0, deletions.stored_files_once_the_page_is_deleted) == (
+                True,
+                stored_kept_page,
+            )
+
+        class TestWhenItsBookIsThenDeleted:
+            def test_should_move_the_folder_of_the_store_of_the_book_into_the_trash_folder_of_the_book_under_its_id(
+                self, deletions: DeletedPageThenBook
+            ) -> None:
+                trashed_stores = [
+                    select_trashed_store(trashed)
+                    for name, trashed in deletions.trashed_once_the_book_is_deleted.items()
+                    if not name.endswith(deletions.page_trash_suffix)
+                ]
+                assert trashed_stores == [deletions.stored_files_once_the_page_is_deleted]
+
+            def test_should_leave_nothing_in_the_store(self, deletions: DeletedPageThenBook) -> None:
+                assert deletions.stored_names_once_the_book_is_deleted == []
+
+            def test_should_leave_the_trash_folder_of_the_page_as_it_was(self, deletions: DeletedPageThenBook) -> None:
+                trashed_pages = {
+                    name: trashed
+                    for name, trashed in deletions.trashed_once_the_book_is_deleted.items()
+                    if name.endswith(deletions.page_trash_suffix)
+                }
+                assert trashed_pages == deletions.trashed_once_the_page_is_deleted

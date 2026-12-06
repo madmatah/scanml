@@ -2,7 +2,8 @@
 
 Nothing is ever deleted here: removed documents, removed pages and the files
 that a new reading finds at a page's names are moved to ``.trash/`` with a
-timestamp. The one name that goes without the trash is a hard link to a file
+timestamp, a removed document or page with the folder that the store keeps
+for it. The one name that goes without the trash is a hard link to a file
 that the store keeps for the same page, which loses nothing.
 Every file of a document or of the index is written atomically (temporary
 file in the same folder, then rename), so agents reading the library never
@@ -28,6 +29,7 @@ from ...domain import timestamps
 from .directory_sync import sync_directory
 
 TRASH_DIR = ".trash"
+_TRASHED_STORE_DIR = "store"
 DOCUMENT_MARKDOWN = "document.md"
 DOCUMENT_METADATA = "document.json"
 INDEX_MARKDOWN = "INDEX.md"
@@ -150,6 +152,24 @@ def _list_illustration_names(images_folder: Path, key: str) -> list[Path]:
     return sorted(name for name in images_folder.iterdir() if illustration_name.fullmatch(name.name))
 
 
+def _move_under(folder: Path, moved_folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    os.rename(moved_folder, folder / moved_folder.name)
+
+
+def _make_folder_for_the_trashed_store(trash_folder: Path) -> Path | None:
+    if os.path.lexists(trash_folder) and (trash_folder.is_symlink() or not trash_folder.is_dir()):
+        return None
+    folder = trash_folder / _TRASHED_STORE_DIR
+    try:
+        trash_folder.mkdir(exist_ok=True)
+        # Made here, never found: a link that stands at this name would lead the store's folder out of the trash.
+        os.mkdir(folder)
+    except FileExistsError:
+        return None
+    return folder
+
+
 def _json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -204,9 +224,7 @@ class FilesystemLibrary:
     def _page_outputs(self, slug: str, key: str) -> list[Path]:
         folder = self.document_dir(slug)
         candidates = [folder / "pages" / f"{key}.md", folder / "ocr" / f"{key}.json"]
-        images = folder / "images"
-        if images.is_dir():
-            candidates += sorted(images.glob(f"{key}_*.jpg"))
+        candidates += _list_illustration_names(folder / "images", key)
         return [path for path in candidates if path.is_file()]
 
     def publish_reading(
@@ -260,26 +278,37 @@ class FilesystemLibrary:
         candidates += _list_illustration_names(folder / "images", key)
         return [name for name in candidates if os.path.lexists(name)]
 
-    def trash_page(self, slug: str, key: str, extension: str) -> Path | None:
-        """Move a page's scan and OCR outputs to the trash."""
+    def trash_page(self, slug: str, key: str, extension: str, stored_page: PurePath) -> Path | None:
         files = self._page_outputs(slug, key)
         scan = self.locate_scan(slug, key, extension)
         if scan.is_file():
             files.append(scan)
-        if not files:
+        stored_folder = Path(stored_page)
+        if not files and not os.path.lexists(stored_folder):
             return None
-        return self._move_to_trash(slug, files, f"{slug}-{timestamps.compact(self._clock.now())}-page-{key}")
+        trash_folder = self._move_to_trash(slug, files, f"{slug}-{timestamps.compact(self._clock.now())}-page-{key}")
+        if os.path.lexists(stored_folder):
+            _move_under(trash_folder / _TRASHED_STORE_DIR / stored_folder.parent.name, stored_folder)
+        return trash_folder
 
     # -- documents ---------------------------------------------------------
 
-    def trash_document(self, slug: str) -> Path | None:
-        """Move a whole document folder to the trash."""
+    def trash_document(self, slug: str, stored_document: PurePath) -> Path | None:
         folder = self.document_dir(slug)
-        if not folder.exists():
+        stored_folder = Path(stored_document)
+        has_folder = os.path.lexists(folder)
+        if not has_folder and not os.path.lexists(stored_folder):
             return None
-        target = self._unique_trash_dir(f"{slug}-{timestamps.compact(self._clock.now())}")
-        os.rename(folder, target)
-        return target
+        timestamp = timestamps.compact(self._clock.now())
+        trash_folder = self._unique_trash_dir(f"{slug}-{timestamp}")
+        if has_folder:
+            os.rename(folder, trash_folder)
+        if os.path.lexists(stored_folder):
+            folder_for_the_store = _make_folder_for_the_trashed_store(trash_folder)
+            if folder_for_the_store is None:
+                folder_for_the_store = self._unique_trash_dir(f"{slug}-{timestamp}-store") / _TRASHED_STORE_DIR
+            _move_under(folder_for_the_store, stored_folder)
+        return trash_folder
 
     def has_document_markdown(self, slug: str) -> bool:
         return (self.document_dir(slug) / DOCUMENT_MARKDOWN).is_file()
@@ -337,7 +366,7 @@ class FilesystemLibrary:
         self.prepare()
         target = self.trash / name
         suffix = 2
-        while target.exists():
+        while os.path.lexists(target):
             target = self.trash / f"{name}-{suffix}"
             suffix += 1
         return target

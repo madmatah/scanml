@@ -1866,8 +1866,10 @@ class TestAPage:
         def test_should_remove_its_scan_from_the_folder_of_its_document(self, deleted_page: DeletedPage) -> None:
             assert deleted_page.is_scan_left is False
 
-        def test_should_move_its_files_to_the_trash(self, deleted_page: DeletedPage) -> None:
-            assert deleted_page.trashed_contents == [["images", "ocr", "pages", "scans"]]
+        def test_should_move_its_files_to_the_trash_with_the_folder_that_the_store_keeps_for_it(
+            self, deleted_page: DeletedPage
+        ) -> None:
+            assert deleted_page.trashed_contents == [["images", "ocr", "pages", "scans", "store"]]
 
         def test_should_keep_the_other_page_in_its_document(self, deleted_page: DeletedPage) -> None:
             assert deleted_page.page_ids == [deleted_page.kept_id]

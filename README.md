@@ -233,7 +233,10 @@ It keeps the scan of each page and every result of its OCR, and the page's files
 `ocr/` are those same files under a second name (hard links), so each takes its place on the disk once. Both names
 are read-only, and so is any other name you linked one at: such a file is never edited in place. To change a page's
 text in a document's folder, replace its file with a new one; the api moves that file to the trash the next time it
-reads the page.
+reads the page. A deleted page or document goes to the trash with what `.store/` kept of it, every result of its OCR
+included, in a `store/` folder inside its trash folder, or in a trash folder of its own, named after the document's
+and ending in `-store`, when a symbolic link or a file, not a folder, stood at the document's name, or when its
+folder already held a `store`.
 
 ## Backup
 

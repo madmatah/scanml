@@ -215,7 +215,9 @@ class LibraryService:
             if document is None:
                 return False
             page_ids = self._catalog.list_page_ids(document_id)
-            trashed = await asyncio.to_thread(self._files.trash_document, document.slug)
+            trashed = await asyncio.to_thread(
+                self._files.trash_document, document.slug, self._store.locate_document(document_id)
+            )
             with self._catalog.open_transaction():
                 self._catalog.remove_document(document_id)
             await asyncio.to_thread(self._thumbnails.remove, page_ids)
@@ -390,7 +392,8 @@ class LibraryService:
             if page is None:
                 return False
             document = self.require_document(page.document_id)
-            await asyncio.to_thread(self._files.trash_page, document.slug, page.key, page.scan_ext)
+            stored_page = self._store.locate_page(page.document_id, page_id)
+            await asyncio.to_thread(self._files.trash_page, document.slug, page.key, page.scan_ext, stored_page)
             with self._catalog.open_transaction():
                 self._catalog.remove_page(page_id)
                 self._touch(page.document_id)

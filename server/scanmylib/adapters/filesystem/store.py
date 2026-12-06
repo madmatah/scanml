@@ -129,10 +129,15 @@ class FilesystemStore:
         return page_folder / _READINGS_FOLDER / address.reading_id
 
     def locate_page(self, document_id: str, page_id: str) -> Path:
-        for name, checked_id in (("document", document_id), ("page", page_id)):
-            if not _UUID.fullmatch(checked_id):
-                raise StorePathRefused(f"not the id of a {name}: {checked_id!r}")
-        return self.root / document_id / page_id
+        document_folder = self.locate_document(document_id)
+        if not _UUID.fullmatch(page_id):
+            raise StorePathRefused(f"not the id of a page: {page_id!r}")
+        return document_folder / page_id
+
+    def locate_document(self, document_id: str) -> Path:
+        if not _UUID.fullmatch(document_id):
+            raise StorePathRefused(f"not the id of a document: {document_id!r}")
+        return self.root / document_id
 
     def _create_folder(self, folder: Path) -> None:
         missing = []

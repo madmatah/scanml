@@ -24,9 +24,16 @@ names would survive a power loss once the reading is published. A page's Markdow
 
 A write of a document or of the index replaces a file at once, so that a reader sees the old content or the new.
 Nothing is deleted: a file of someone else found at a published name, a deleted page and a deleted document move to the
-library's trash, and a trash method returns the folder it moved them to, or None when there was nothing to move. Only
-the files the api serves resolve, and only inside their document's folder. A failure of the disk raises OSError, and
-reading the Markdown of a document whose file is missing raises FileNotFoundError.
+library's trash. A deleted page's scan, Markdown, raw OCR result and illustrations, those named <key>_<n>.jpg and no
+other, move to a trash folder of their own, and a deleted document's folder moves there whole. The folder that the
+store keeps for the page, or for the document, moves into that trash folder after them, with everything it holds,
+under store/ and the names it has in the store: store/<document id>/<page id>/ for a page, and store/<document id>/
+for a document. Where what stands at a deleted document's name is a symbolic link or a file, not a folder, or holds a
+name store, the store's folder moves to a trash folder of its own beside it, under the same store/<document id>/, never
+through a link. A trash method returns the folder it moved them to, or None when there was nothing to move, neither in
+the document's folder nor in the store; one that fails midway leaves the rest where it was, and moves it when it is
+called again. Only the files the api serves resolve, and only inside their document's folder. A failure of the disk
+raises OSError, and reading the Markdown of a document whose file is missing raises FileNotFoundError.
 """
 
 from __future__ import annotations
@@ -59,8 +66,8 @@ class LibraryFiles(Protocol):
         stored_page: PurePath,
         page_has_reading: bool,
     ) -> None: ...
-    def trash_page(self, slug: str, key: str, extension: str) -> PurePath | None: ...
-    def trash_document(self, slug: str) -> PurePath | None: ...
+    def trash_page(self, slug: str, key: str, extension: str, stored_page: PurePath) -> PurePath | None: ...
+    def trash_document(self, slug: str, stored_document: PurePath) -> PurePath | None: ...
     def has_document_markdown(self, slug: str) -> bool: ...
     def read_document_markdown(self, slug: str) -> str: ...
     def resolve_document_file(self, slug: str, relative: str) -> PurePath | None: ...

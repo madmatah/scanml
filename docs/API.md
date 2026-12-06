@@ -96,7 +96,7 @@ Document object:
 | PUT | `/api/documents/{id}` | `{"title", "author"?, "kind"?, "notes"?, "unwarp"?}` | upsert: `201` created / `200` updated → Document. `title` required on create. Slug is derived from the title at creation and never changes. |
 | GET | `/api/documents/{id}` | – | Document + `"pages": [Page…]` in reading order (see below) |
 | PATCH | `/api/documents/{id}` | any of `title, author, kind, notes, unwarp` | Document |
-| DELETE | `/api/documents/{id}` | – | `204`; folder moved to `LIBRARY/.trash/<slug>-<timestamp>` |
+| DELETE | `/api/documents/{id}` | – | `204`; folder moved to `LIBRARY/.trash/<slug>-<timestamp>`, and the folder that the store keeps for the document, with the scan and every reading of its pages, inside it, under `store/<document id>/`, or, where a symbolic link or a file, not a folder, stands at the document's name, or where its folder already holds an entry `store`, in a trash folder of its own, `LIBRARY/.trash/<slug>-<timestamp>-store`, under the same `store/<document id>/` |
 | PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
 | DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"`: every `position` cleared, automatic order |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
@@ -164,7 +164,7 @@ Page object:
 | GET | `/api/pages/{id}/html` | – | `{"html": "<sanitized HTML>"}` (image URLs point to `/api/documents/{doc}/files/images/…`) |
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
 | POST | `/api/pages/{id}/reprocess` | – | `202` Page (status back to `queued`); the new reading becomes the page's current one, and the earlier ones stay in the store |
-| DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, document reassembled |
+| DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
 

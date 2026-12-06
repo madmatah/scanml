@@ -63,6 +63,12 @@ ScanMyLib/
   INDEX.md                      # human/agent index of all documents (title, author, coverage, link)
   library.json                  # same, machine-readable
   .trash/                       # deleted documents/pages are moved here, never hard-deleted
+    <slug>-<time>/              # a deleted document: its folder, as it was
+      store/<document-id>/      # and the folder that the store kept for it
+    <slug>-<time>-store/        # or here, when a symbolic link or a file stood at its name, or its folder held a store
+      store/<document-id>/
+    <slug>-<time>-page-<key>/   # a deleted page: its files, under their paths in its document's folder
+      store/<document-id>/<page-id>/  # and the folder that the store kept for it
   .store/                       # the api's own: what it keeps of each page, under ids, read-only
     <document-id>/<page-id>/
       scan.<ext>                # the scan of the page, as received from the phone
@@ -88,6 +94,18 @@ in a document's folder: the same file under a second name, which takes no more d
 can make one before it opens its database, and refuses to start, the database as it was, when it cannot. A file of the
 store is read-only, and so is its published name, since a hard link shares its mode: a write in place through that
 name would change what the store keeps.
+
+Deleting a page moves its scan and the files of its current reading from its document's folder to a trash folder,
+then the folder that the store keeps for it, with its scan and every reading, into that trash folder, under
+`store/<document id>/<page id>/`, and only then removes its rows. Deleting a document moves its folder to the trash,
+then its folder of the store inside it, under `store/<document id>/`. Where what stands at the document's name is a
+symbolic link or a file, not a folder, or a folder that already holds a name `store`, the store's folder moves instead
+to a trash folder of its own beside it, `.trash/<slug>-<time>-store/`, under the same `store/<document id>/`, so that
+it never leaves the trash through a link. The published names show which reading was current, and the ids in the path
+say where the folder goes back; the two are names of the same files, so the trash holds each once. Of a page's
+illustrations, only the names `<key>_<n>.jpg`, where `<n>` is a number, are the page's: a new reading or a deletion
+leaves any other image where it is. A deletion that fails midway leaves the page or the document in the database, and
+deleting it again moves what is left.
 
 `<key>` = `<captured_at as YYYYMMDD-HHMMSS>_<first 8 hex chars of page_id>` — stable, sorts by capture time.
 

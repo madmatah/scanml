@@ -631,3 +631,24 @@ class TestTheStore:
             def test_should_refuse_to_build_a_path_from_it(self, locate_the_reading: Callable[[], Path]) -> None:
                 with pytest.raises(StorePathRefused, match="not the id of a reading"):
                     locate_the_reading()
+
+    class TestTheLocateDocumentMethod:
+        class TestWhenTheStoreHoldsNothingOfTheDocument:
+            @pytest.fixture
+            def located_document(self, store: FilesystemStore, library: Path) -> tuple[Path, list[str]]:
+                folder = store.locate_document(DOCUMENT_ID)
+                return folder, sorted(path.relative_to(library).as_posix() for path in library.rglob("*"))
+
+            def test_should_name_the_folder_that_holds_its_pages_and_create_nothing_since_locating_touches_no_disk(
+                self, located_document: tuple[Path, list[str]], library: Path
+            ) -> None:
+                assert located_document == (library / ".store" / DOCUMENT_ID, [".store"])
+
+        class TestWhenItsIdIsOutsideItsFormat:
+            @pytest.fixture
+            def locate_the_document(self, store: FilesystemStore) -> Callable[[], Path]:
+                return lambda: store.locate_document("..")
+
+            def test_should_refuse_to_build_a_path_from_it(self, locate_the_document: Callable[[], Path]) -> None:
+                with pytest.raises(StorePathRefused, match="not the id of a document"):
+                    locate_the_document()

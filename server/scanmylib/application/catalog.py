@@ -5,7 +5,8 @@ pages in each status, zero for a status that no page has. Requeueing the interru
 reading was under way, and returns how many there were. Storing a layout gives each page of the document its placement,
 which the layout holds for every one of them, and the document its summary. Adding a document records it as created and
 last updated at the moment given, touching it records the moment of its last update, and removing it removes its pages
-with it. Adding a page records it queued for reading. Updating a document or a page raises ValueError when its changes
+with it. Adding a page records it queued for reading, with the record of its scan, which a page of an older library
+lacks until its scan is in the store. Updating a document or a page raises ValueError when its changes
 hold no field, and otherwise sets the fields they hold, at least one, and keeps the others; a manual number of None
 clears the page's. Setting the positions of pages gives each its own, None clearing it, and clearing those of a document
 returns how many of its pages had one. Claiming takes the queued page uploaded first, then the one of smallest id, marks
@@ -29,7 +30,15 @@ from typing import Protocol
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
-from ..domain.records import DocumentChanges, DocumentRecord, OcrSummary, PageChanges, PageClaim, PageRecord
+from ..domain.records import (
+    DocumentChanges,
+    DocumentRecord,
+    OcrSummary,
+    PageChanges,
+    PageClaim,
+    PageRecord,
+    ScanRecord,
+)
 from .scan_images import ScanInfo
 
 
@@ -47,6 +56,7 @@ class NewPage:
     document_id: str
     key: str
     scan: ScanInfo
+    scan_record: ScanRecord
     session_id: str | None
     seq: int | None
     hint_number: int | None

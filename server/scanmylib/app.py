@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from .adapters.filesystem.library_files import FilesystemLibrary
+from .adapters.filesystem.store import FilesystemStore
 from .adapters.filesystem.thumbnails import FilesystemThumbnails
 from .adapters.filesystem.token_file import load_or_create_token
 from .adapters.http_api.dependencies import HttpApiSettings, Services
@@ -43,6 +44,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        store = FilesystemStore(settings.library_dir)
+        # Before the database opens: a library that cannot hold the store stops the api with its database as it was,
+        # not upgraded, so that the previous release still opens it.
+        store.prepare()
         db = Database(settings.db_path)
         catalog = SqliteCatalog(db)
         clock = SystemClock()
@@ -52,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library = LibraryService(
             catalog,
             files,
+            store,
             thumbnails,
             Publisher(files, clock),
             clock,

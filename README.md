@@ -34,6 +34,9 @@ Phone (ScanMyLib app)  ──Wi-Fi──▶  PC: api ──socket──▶ OCR s
 - **Disk**: about 17 GB for the OCR sandbox (environments and models), 3 GB for the Android toolchain, plus the library;
   a deployment that installs a new sandbox (`--new-sandbox`) needs 36 GiB free next to it, and keeps the replaced one,
   17 GB, until you remove it.
+- **Library**: `LIBRARY_DIR` on one filesystem that makes hard links, as ext4, XFS, Btrfs, ZFS and NTFS do. FAT and
+  exFAT, as on many USB disks, do not, nor do some network shares and cloud-drive folders: the api says so and refuses
+  to start there.
 - **Phone**: Android 8.0 or newer. The Google document scanner and the QR code reader of the app need Google Play
   services; without them, the app's own camera, photo import and manual pairing still work.
 - **Development**: the GitHub CLI (`gh`), logged in, with which the pull requests are opened and updated, and their
@@ -225,9 +228,15 @@ formulas are LaTeX, as the model produces them.
 
 Nothing is ever erased: deleted documents and pages go to `LIBRARY_DIR/.trash/`.
 
+The library also holds `.store/`, a hidden folder that belongs to the api: do not edit, move or remove what it holds.
+It keeps the scan of each page, and the file in `scans/` is that same file under a second name (a hard link), so the
+scan takes its place on the disk once. Both names are read-only: a scan is never edited in place.
+
 ## Backup
 
-- `LIBRARY_DIR`: the library itself.
+- `LIBRARY_DIR`: the library itself, `.store/` included, with a tool that keeps hard links (`rsync -H`, for example):
+  one that does not copies each scan twice, once under each of its names. Restore it onto a filesystem that makes hard
+  links ([Requirements](#requirements)).
 - `DATA_DIR/state`: the database (page order, manual settings) and the access token. Each deployment also copies it into
   `DATA_DIR/backups/`.
 - `ANDROID_DIR/keystore`: the app's signing key. Without it, a new version of the app cannot update the installed one.

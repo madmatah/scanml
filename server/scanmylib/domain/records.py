@@ -60,11 +60,21 @@ class OcrSummary(TypedDict):
 
 
 @dataclass(frozen=True)
+class ScanRecord:
+    """What the store holds of a page's scan."""
+
+    sha256: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
 class PageRecord:
     id: str
     document_id: str
     key: str
     scan_ext: str
+    #: None until the page's scan is in the store.
+    scan_record: ScanRecord | None
     session_id: str | None
     seq: int | None
     captured_at: str

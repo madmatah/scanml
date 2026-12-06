@@ -15,11 +15,12 @@ import pytest
 
 from scanmylib.adapters.filesystem import library_files
 from scanmylib.adapters.filesystem.library_files import TRASH_DIR, FilesystemLibrary, atomic_write
-from support import FixedClock
+from support import FixedClock, fail_directory_syncs
 
 SLUG = "book"
 KEY = "20261012-201530_1a2b3c4d"
 SCAN = b"scan"
+OTHER_SCAN = b"another scan"
 ILLUSTRATION = b"img"
 PAGE_MARKDOWN = "text"
 BOOK_MARKDOWN = "# Book\n"
@@ -30,6 +31,43 @@ TRASHED_AT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=
 class RefusedPath(NamedTuple):
     path: str
     files_it_names: tuple[str, ...]
+
+
+class PublishedScan(NamedTuple):
+    stored_file: tuple[int, int]
+    published_file: tuple[int, int]
+    scan_names: list[str]
+    trash_folders: list[Path]
+
+
+class ScanPublishedOverAFile(NamedTuple):
+    stored_file: tuple[int, int]
+    published_file: tuple[int, int]
+    found_file: tuple[int, int]
+    trash_folder_names: list[str]
+    trashed_files: list[tuple[int, int]]
+
+
+def put_a_scan_of_other_content(scan_name: Path, stored_scan: Path) -> None:
+    scan_name.write_bytes(OTHER_SCAN)
+
+
+def put_a_copy_of_the_stored_scan(scan_name: Path, stored_scan: Path) -> None:
+    scan_name.write_bytes(stored_scan.read_bytes())
+
+
+def put_a_symbolic_link_to_the_stored_scan(scan_name: Path, stored_scan: Path) -> None:
+    scan_name.symlink_to(stored_scan)
+
+
+def capture_published_scan(files: FilesystemLibrary, stored_scan: Path) -> PublishedScan:
+    scans_folder = files.root / SLUG / "scans"
+    return PublishedScan(
+        stored_file=identify_file(stored_scan),
+        published_file=identify_file(scans_folder / f"{KEY}.jpg"),
+        scan_names=os.listdir(scans_folder),
+        trash_folders=sorted(files.trash.iterdir()),
+    )
 
 
 class TrashedTwice(NamedTuple):
@@ -54,8 +92,20 @@ def write_all_but_markdown(path: Path, content: bytes) -> None:
     atomic_write(path, content)
 
 
+def store_scan(files: FilesystemLibrary) -> Path:
+    stored_scan = files.root / ".store" / "scan.jpg"
+    stored_scan.parent.mkdir(exist_ok=True)
+    stored_scan.write_bytes(SCAN)
+    return stored_scan
+
+
+def identify_file(path: Path) -> tuple[int, int]:
+    status = path.lstat()
+    return status.st_dev, status.st_ino
+
+
 def write_a_page_and_its_document(files: FilesystemLibrary) -> None:
-    files.write_scan(SLUG, KEY, "jpg", SCAN)
+    files.publish_scan(SLUG, KEY, "jpg", store_scan(files))
     files.write_page_outputs(SLUG, KEY, PAGE_MARKDOWN, [(f"{KEY}_1.jpg", ILLUSTRATION)], {})
     files.write_document(SLUG, BOOK_MARKDOWN, BOOK_METADATA)
 
@@ -100,6 +150,101 @@ class TestTheLibraryFiles:
             self, scan_path: Path, files: FilesystemLibrary
         ) -> None:
             assert list(files.document_dir(SLUG).iterdir()) == []
+
+    class TestThePublishScanMethod:
+        @pytest.fixture
+        def stored_scan(self, files: FilesystemLibrary) -> Path:
+            return store_scan(files)
+
+        class TestWhenItsNameIsFree:
+            @pytest.fixture
+            def published_scan(self, files: FilesystemLibrary, stored_scan: Path) -> PublishedScan:
+                files.publish_scan(SLUG, KEY, "jpg", stored_scan)
+                return capture_published_scan(files, stored_scan)
+
+            def test_should_give_the_file_that_the_store_keeps_a_second_name_in_the_scans_folder_of_the_document(
+                self, published_scan: PublishedScan
+            ) -> None:
+                assert published_scan.published_file == published_scan.stored_file
+
+            def test_should_move_nothing_to_the_trash(self, published_scan: PublishedScan) -> None:
+                assert published_scan.trash_folders == []
+
+            class TestWhenItIsPublishedAgain:
+                @pytest.fixture
+                def published_again(
+                    self, files: FilesystemLibrary, stored_scan: Path, published_scan: PublishedScan
+                ) -> PublishedScan:
+                    files.publish_scan(SLUG, KEY, "jpg", stored_scan)
+                    return capture_published_scan(files, stored_scan)
+
+                def test_should_leave_its_name_on_the_stored_file(self, published_again: PublishedScan) -> None:
+                    assert published_again.published_file == published_again.stored_file
+
+                def test_should_move_nothing_to_the_trash_since_its_name_already_is_the_stored_file(
+                    self, published_again: PublishedScan
+                ) -> None:
+                    assert published_again.trash_folders == []
+
+                def test_should_leave_no_other_name_in_the_scans_folder(self, published_again: PublishedScan) -> None:
+                    assert published_again.scan_names == [f"{KEY}.jpg"]
+
+        class TestWhenTheFilesystemCannotSyncADirectory:
+            @pytest.fixture
+            def published_scan(
+                self, files: FilesystemLibrary, stored_scan: Path, monkeypatch: pytest.MonkeyPatch
+            ) -> PublishedScan:
+                fail_directory_syncs(monkeypatch, errno.EINVAL)
+                files.publish_scan(SLUG, KEY, "jpg", stored_scan)
+                return capture_published_scan(files, stored_scan)
+
+            def test_should_publish_the_scan_all_the_same_since_every_upload_would_fail_there_otherwise(
+                self, published_scan: PublishedScan
+            ) -> None:
+                assert published_scan.published_file == published_scan.stored_file
+
+        class TestWhenAnotherFileIsAtItsName:
+            @pytest.fixture(
+                params=[
+                    put_a_scan_of_other_content,
+                    put_a_copy_of_the_stored_scan,
+                    put_a_symbolic_link_to_the_stored_scan,
+                ],
+                ids=["of other content", "a copy of the stored scan", "a symbolic link to the stored scan"],
+            )
+            def published_scan(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary, stored_scan: Path
+            ) -> ScanPublishedOverAFile:
+                put_a_file_at_the_name: Callable[[Path, Path], None] = request.param
+                scan_name = files.root / SLUG / "scans" / f"{KEY}.jpg"
+                scan_name.parent.mkdir()
+                put_a_file_at_the_name(scan_name, stored_scan)
+                found_file = identify_file(scan_name)
+                files.publish_scan(SLUG, KEY, "jpg", stored_scan)
+                trash_folders = sorted(files.trash.iterdir())
+                return ScanPublishedOverAFile(
+                    stored_file=identify_file(stored_scan),
+                    published_file=identify_file(scan_name),
+                    found_file=found_file,
+                    trash_folder_names=[folder.name for folder in trash_folders],
+                    trashed_files=[identify_file(path) for path in files.trash.glob(f"*/scans/{KEY}.jpg")],
+                )
+
+            def test_should_give_its_name_to_the_stored_file(self, published_scan: ScanPublishedOverAFile) -> None:
+                assert published_scan.published_file == published_scan.stored_file
+
+            def test_should_move_the_file_it_found_to_the_trash_since_it_may_be_all_that_someone_has_of_it(
+                self, published_scan: ScanPublishedOverAFile
+            ) -> None:
+                assert published_scan.trashed_files == [published_scan.found_file]
+
+            def test_should_name_the_trash_folder_as_the_one_of_a_deleted_page(
+                self, published_scan: ScanPublishedOverAFile
+            ) -> None:
+                names = published_scan.trash_folder_names
+                assert [(name.startswith(f"{SLUG}-"), name.endswith(f"-page-{KEY}")) for name in names] == [
+                    (True, True)
+                ]
 
     class TestTheReadPageMarkdownMethod:
         class TestWhenThePageHasNoOcrOutputYet:
@@ -176,7 +321,7 @@ class TestTheLibraryFiles:
         class TestWhenThePageHasAScanAndAnOcrOutput:
             @pytest.fixture(autouse=True)
             def page_trash(self, files: FilesystemLibrary) -> Path | None:
-                files.write_scan(SLUG, KEY, "jpg", SCAN)
+                files.publish_scan(SLUG, KEY, "jpg", store_scan(files))
                 files.write_page_outputs(SLUG, KEY, PAGE_MARKDOWN, [], {})
                 return files.trash_page(SLUG, KEY, "jpg")
 

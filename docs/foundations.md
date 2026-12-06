@@ -135,7 +135,11 @@ planned, and none is planned yet for the OCR sandbox.
 - **The library is the product.** Each document is a folder with `document.md` (its pages in reading order), a Markdown
   file per page, the cropped illustrations, the raw OCR results and the original scans; `INDEX.md` and `library.json`
   list the documents. Nothing is hard-deleted, so that a mistake never loses a scan that may exist nowhere else:
-  deletions move to `.trash/`.
+  deletions move to `.trash/`. The api keeps each scan in a store inside the library, a hidden folder that only it
+  writes, under the ids of the document and the page, which never change as a slug's folder may. A document's folder
+  shows it as a hard link, the same file under a second name: it takes no more disk, a program that knows nothing of
+  the store reads it as a regular file, and its read-only mode refuses a write in place, which would change the
+  store's copy without a trace.
 - **The phone works offline first.** It keeps every page until the PC has it, retries on its own, and makes the ids of
   what it creates, so that a retry never duplicates a page.
 
@@ -193,14 +197,14 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 | api | `domain/timestamps` | Moments written as text, in the API and in the names of keys and folders | Domain |
 | api | `domain/web_sessions` | A web session's rules: how long it lasts | Domain |
 | api | `application/library`, `application/ocr_loop`, `application/publisher`, `application/debounce`, `application/status` | Documents and pages kept in sync with the library; the single OCR loop; publication of the library files, and the sections of a document's preview; the status of the OCR, its engine's and its queue's | Application |
-| api | `application/clock`, `application/scan_images`, `application/ocr_engine`, `application/library_files`, `application/thumbnails`, `application/catalog`, `application/web_sessions` | The ports of the clock, of the images of the scans, of the OCR engine, of the library's files, of the pages' thumbnails, of the catalog of documents and pages and of the web sessions | Application |
+| api | `application/clock`, `application/scan_images`, `application/ocr_engine`, `application/library_files`, `application/store`, `application/thumbnails`, `application/catalog`, `application/web_sessions` | The ports of the clock, of the images of the scans, of the OCR engine, of the library's files, of the store that keeps each page's scan, of the pages' thumbnails, of the catalog of documents and pages and of the web sessions | Application |
 | api | `application/access` | Who may use the api: the token, compared in constant time, and the web sessions opened with it | Application |
 | api | `domain/assemble` | Rendering of the library files | Domain |
 | api | `adapters/http_api/preview` | The HTML previews: their rendering, one at a time in a worker thread, and the URL of a document's files | Adapters |
 | api | `adapters/sqlite/database`, `adapters/sqlite/rows`, `adapters/sqlite/catalog`, `adapters/sqlite/web_sessions` | SQLite state, its rows read into records, the summary of a document's layout written as JSON, and the catalog of documents and pages and the web sessions over them | Adapters |
 | api | `adapters/system_clock` | The wall clock, in the server's time zone | Adapters |
 | api | `adapters/pillow_images` | Pillow: the checks of an upload, thumbnails, the image sent to the OCR, re-encoded illustrations | Adapters |
-| api | `adapters/filesystem/library_files`, `adapters/filesystem/thumbnails`, `adapters/filesystem/token_file`, `adapters/filesystem/published_apk` | The library's files, atomic writes and trash; the thumbnails, a cache in the state directory; the API token, in a file of the state directory that only its owner reads; the published APK's metadata | Adapters |
+| api | `adapters/filesystem/library_files`, `adapters/filesystem/store`, `adapters/filesystem/directory_sync`, `adapters/filesystem/thumbnails`, `adapters/filesystem/token_file`, `adapters/filesystem/published_apk` | The library's files, atomic writes and trash; the store, inside the library, its read-only files and its check that the library makes hard links; the sync of a directory, which makes its names survive a power loss; the thumbnails, a cache in the state directory; the API token, in a file of the state directory that only its owner reads; the published APK's metadata | Adapters |
 | api | `adapters/ocr_sandbox/client`, `adapters/ocr_sandbox/results`, `adapters/ocr_sandbox/sanitize`, `adapters/ocr_sandbox/engine` | The OCR sandbox: the client of its protocol, the validation of its untrusted results, the sanitizer of their Markdown, and the OCR engine over them, which times the reading of a page and validates the untrusted status of the sandbox | Adapters |
 | api | `adapters/zip_archives`, `adapters/qr_codes` | Zip archives, QR codes | Adapters |
 | api | `adapters/http_api/documents`, `adapters/http_api/pages`, `adapters/http_api/system`, `adapters/http_api/web`, `adapters/http_api/schemas`, `adapters/http_api/serializers`, `adapters/http_api/dependencies`, `adapters/http_api/authentication`, `adapters/http_api/middleware`, `adapters/http_api/static_files`, `adapters/http_api/error_answers`, `adapters/http_api/fastapi_application` | HTTP routes, the times that clients send, the credential of each request, security headers and body limits, the web UI's static files and their caching, the answers to errors, and the FastAPI application that assembles them | Adapters |

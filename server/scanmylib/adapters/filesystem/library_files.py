@@ -3,7 +3,9 @@
 Nothing is ever deleted here: removed documents, removed pages and OCR
 results replaced by a new run are moved to ``.trash/`` with a timestamp.
 Every file is written atomically (temporary file in the same folder, then
-rename), so agents reading the library never see half-written files.
+rename), so agents reading the library never see half-written files. A
+scan is a hard link to the file that the store keeps, whole from its first
+moment.
 """
 
 from __future__ import annotations
@@ -13,10 +15,11 @@ import os
 import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from ...application.clock import Clock
 from ...domain import timestamps
+from .directory_sync import sync_directory
 
 TRASH_DIR = ".trash"
 DOCUMENT_MARKDOWN = "document.md"
@@ -49,6 +52,27 @@ def atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _create_synced_folder(folder: Path) -> None:
+    missing = []
+    directory = folder
+    while not directory.exists():
+        missing.append(directory)
+        directory = directory.parent
+    for directory in reversed(missing):
+        directory.mkdir(exist_ok=True)
+        sync_directory(directory.parent)
+
+
+def _is_same_file(path: Path, other_path: Path) -> bool:
+    """Whether the two names are one file, a symbolic link being a file of its own, whatever it points to."""
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    other_status = os.lstat(other_path)
+    return (status.st_dev, status.st_ino) == (other_status.st_dev, other_status.st_ino)
+
+
 def _json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -74,15 +98,21 @@ class FilesystemLibrary:
         return self.document_dir(slug).exists()
 
     def create_folder(self, slug: str) -> None:
-        self.document_dir(slug).mkdir(parents=True, exist_ok=True)
+        _create_synced_folder(self.document_dir(slug))
 
     # -- pages -------------------------------------------------------------
 
     def locate_scan(self, slug: str, key: str, extension: str) -> Path:
         return self.document_dir(slug) / "scans" / f"{key}.{extension}"
 
-    def write_scan(self, slug: str, key: str, extension: str, encoded_scan: bytes) -> None:
-        atomic_write(self.locate_scan(slug, key, extension), encoded_scan)
+    def publish_scan(self, slug: str, key: str, extension: str, stored_scan: PurePath) -> None:
+        scan = self.locate_scan(slug, key, extension)
+        _create_synced_folder(scan.parent)
+        if not _is_same_file(scan, Path(stored_scan)):
+            if os.path.lexists(scan):
+                self._move_to_trash(slug, [scan], f"{slug}-{timestamps.compact(self._clock.now())}-page-{key}")
+            os.link(stored_scan, scan, follow_symlinks=False)
+        sync_directory(scan.parent)
 
     def page_markdown_path(self, slug: str, key: str) -> Path:
         return self.document_dir(slug) / "pages" / f"{key}.md"

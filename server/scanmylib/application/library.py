@@ -7,6 +7,8 @@ Every mutation goes through `LibraryService`:
   reading order and coverage (ordering.py) and stores them;
 * file changes in a document folder happen under that document's lock, so a
   deletion (move to the trash) never races with a write into the folder;
+* a scan is written to the store, then published in its document folder, then
+  recorded: a page's row never names a file that is not there;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
   debounced background batch (`schedule`), or immediately via `flush`.
 """
@@ -38,6 +40,7 @@ from ..domain.records import (
     PageClaim,
     PageRecord,
     PageUpload,
+    ScanRecord,
 )
 from .catalog import Catalog, NewPage, QueueCounts
 from .clock import Clock
@@ -46,6 +49,7 @@ from .library_files import LibraryFiles
 from .ocr_engine import PageOcrOutput
 from .publisher import DocumentSections, Publisher
 from .scan_images import ImageRejected, ScanImages
+from .store import Store
 from .thumbnails import Thumbnails
 
 log = logging.getLogger(__name__)
@@ -56,6 +60,7 @@ class LibraryService:
         self,
         catalog: Catalog,
         files: LibraryFiles,
+        store: Store,
         thumbnails: Thumbnails,
         publisher: Publisher,
         clock: Clock,
@@ -65,6 +70,7 @@ class LibraryService:
     ) -> None:
         self._catalog = catalog
         self._files = files
+        self._store = store
         self._thumbnails = thumbnails
         self._clock = clock
         self._scan_images = scan_images
@@ -246,9 +252,7 @@ class LibraryService:
             self._storing.add(upload.page_id)
             try:
                 key = self._free_key(document_id, captured, upload.page_id)
-                await asyncio.to_thread(
-                    self._store_scan, document.slug, key, info.ext, upload.data, upload.page_id, thumbnail
-                )
+                scan_record = await asyncio.to_thread(self._store_scan, document, key, info.ext, upload, thumbnail)
                 uploaded = self._clock.now()
                 with self._catalog.open_transaction():
                     self._catalog.add_page(
@@ -257,6 +261,7 @@ class LibraryService:
                             document_id=document_id,
                             key=key,
                             scan=info,
+                            scan_record=scan_record,
                             session_id=upload.session_id,
                             seq=upload.seq,
                             hint_number=upload.hint_number,
@@ -284,9 +289,13 @@ class LibraryService:
                 return key
         raise Conflict("page key already in use")
 
-    def _store_scan(self, slug: str, key: str, ext: str, data: bytes, page_id: str, thumbnail: bytes) -> None:
-        self._files.write_scan(slug, key, ext, data)
-        self._thumbnails.store(page_id, thumbnail)
+    def _store_scan(
+        self, document: DocumentRecord, key: str, extension: str, upload: PageUpload, thumbnail: bytes
+    ) -> ScanRecord:
+        stored_scan = self._store.write_scan(document.id, upload.page_id, extension, upload.data)
+        self._files.publish_scan(document.slug, key, extension, stored_scan.location)
+        self._thumbnails.store(upload.page_id, thumbnail)
+        return stored_scan.record
 
     async def patch_page(self, page_id: str, changes: PageChanges) -> PageRecord:
         """Apply user corrections; a new rotation re-queues the page for OCR."""

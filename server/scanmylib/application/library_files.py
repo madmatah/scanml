@@ -1,10 +1,19 @@
 """A document's folder is named after its slug, and a page's files after its key. Locating a scan touches no disk. A
 scan is published as a second name of the file that the store keeps, which would survive a power loss once it is
 published: a name that already is that file is left as it is, and another file found at it moves to the trash first,
-as a deleted page's does. A write replaces a file at once, so that a reader sees the old content or the new. A page's
-Markdown is written last, so that its presence means that its OCR output is complete; it is empty until then. Nothing
-is deleted: a replaced OCR output, a deleted page and a deleted document move to the library's trash, and a trash
-method returns the folder it moved them to, or None when there was nothing to move. Only the files the api serves
+as a deleted page's does.
+
+A reading is published as second names of the files that the store keeps in the reading's folder, each under the path
+it has there: the page's Markdown at pages/<key>.md, its raw OCR result at ocr/<key>.json and its illustrations at
+images/<key>_<n>.jpg; any other path raises ReadingPathRefused, before any file is touched. Whatever stands at the
+page's Markdown, at its raw OCR result, at an illustration named after its key or at a path of the reading moves to one
+folder of the trash first. The Markdown is published last, so that its presence means that the page's OCR output is
+complete, and a publication that fails leaves the names it made. The names would survive a power loss once the reading
+is published. A page's Markdown reads as empty until it is published.
+
+A write of a document or of the index replaces a file at once, so that a reader sees the old content or the new.
+Nothing is deleted: a replaced OCR output, a deleted page and a deleted document move to the library's trash, and a
+trash method returns the folder it moved them to, or None when there was nothing to move. Only the files the api serves
 resolve, and only inside their document's folder. A failure of the disk raises OSError, and reading the Markdown of a
 document whose file is missing raises FileNotFoundError.
 """
@@ -16,7 +25,10 @@ from pathlib import PurePath
 from typing import Protocol
 
 from ..domain.assemble import DocumentMetadata, IndexMetadata
-from .ocr_engine import RawOcrResult
+
+
+class ReadingPathRefused(ValueError):
+    """A path that is not one of the page's Markdown, raw OCR result or illustrations."""
 
 
 class LibraryFiles(Protocol):
@@ -26,9 +38,7 @@ class LibraryFiles(Protocol):
     def locate_scan(self, slug: str, key: str, extension: str) -> PurePath: ...
     def publish_scan(self, slug: str, key: str, extension: str, stored_scan: PurePath) -> None: ...
     def read_page_markdown(self, slug: str, key: str) -> str: ...
-    def write_page_outputs(
-        self, slug: str, key: str, markdown: str, images: Sequence[tuple[str, bytes]], raw: RawOcrResult
-    ) -> None: ...
+    def publish_reading(self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]) -> None: ...
     def trash_page(self, slug: str, key: str, extension: str) -> PurePath | None: ...
     def trash_document(self, slug: str) -> PurePath | None: ...
     def has_document_markdown(self, slug: str) -> bool: ...

@@ -7,8 +7,9 @@ Every mutation goes through `LibraryService`:
   reading order and coverage (ordering.py) and stores them;
 * file changes in a document folder happen under that document's lock, so a
   deletion (move to the trash) never races with a write into the folder;
-* a scan is written to the store, then published in its document folder, then
-  recorded: a page's row never names a file that is not there;
+* a scan, and a reading, is written to the store, then published in its document
+  folder, then recorded: a row never names a file that is not there, and a
+  publication that fails puts the page's current reading back in the folder;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
   debounced background batch (`schedule`), or immediately via `flush`.
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -31,6 +33,7 @@ from ..domain.pages import (
     propose_page_keys,
     summarize_ocr,
 )
+from ..domain.readings import build_reading_id
 from ..domain.records import (
     Conflict,
     DocumentChanges,
@@ -42,14 +45,14 @@ from ..domain.records import (
     PageUpload,
     ScanRecord,
 )
-from .catalog import Catalog, NewPage, QueueCounts
+from .catalog import Catalog, NewPage, NewReading, QueueCounts
 from .clock import Clock
 from .debounce import DebouncedBatch
 from .library_files import LibraryFiles
 from .ocr_engine import PageOcrOutput
 from .publisher import DocumentSections, Publisher
 from .scan_images import ImageRejected, ScanImages
-from .store import Store
+from .store import ReadingAddress, Store
 from .thumbnails import Thumbnails
 
 log = logging.getLogger(__name__)
@@ -434,28 +437,71 @@ class LibraryService:
             page = self.get_page(claim.page_id)
             if page is None or page.generation != claim.generation or page.status != "processing":
                 return False
-            await asyncio.to_thread(
-                self._files.write_page_outputs,
-                claim.slug,
-                claim.key,
-                output.markdown,
-                [(image.filename, image.data) for image in output.images],
-                output.raw,
+            address = ReadingAddress(claim.document_id, claim.page_id, build_reading_id(secrets.token_bytes(16)))
+            stored_reading = await asyncio.to_thread(
+                self._store.write_reading, address, claim.key, output.markdown, output.images, output.raw
             )
-            ocr = summarize_ocr(
-                engine=output.engine,
-                markdown=output.markdown,
-                image_count=len(output.images),
-                duration_seconds=duration_s,
-                finished_at=self._clock.now(),
-            )
-            with self._catalog.open_transaction():
-                if not self._catalog.complete_page(claim, output.detected_numbers, ocr):
-                    return False
-                self._touch(claim.document_id)
-                self._refresh_layout(claim.document_id)
+            try:
+                await asyncio.to_thread(
+                    self._files.publish_reading,
+                    claim.slug,
+                    claim.key,
+                    stored_reading.folder,
+                    [file.path for file in stored_reading.files],
+                )
+                finished_at = self._clock.now()
+                reading = NewReading(
+                    id=address.reading_id,
+                    engine=output.engine_identity,
+                    rotation=claim.rotation,
+                    detected_numbers=output.detected_numbers,
+                    summary=summarize_ocr(
+                        engine=output.engine,
+                        markdown=output.markdown,
+                        image_count=len(output.images),
+                        duration_seconds=duration_s,
+                        finished_at=finished_at,
+                    ),
+                    created_at=finished_at,
+                    files=stored_reading.files,
+                )
+                with self._catalog.open_transaction():
+                    if not self._catalog.complete_page(claim, reading):
+                        return False
+                    self._touch(claim.document_id)
+                    self._refresh_layout(claim.document_id)
+            # Not BaseException: at a shutdown, the canceled publication's thread may still be writing, and putting
+            # the current reading back would race it.
+            except Exception:
+                await self._put_back_current_reading(claim, page)
+                raise
         self._assembly.schedule(claim.document_id)
         return True
+
+    async def _put_back_current_reading(self, claim: PageClaim, page: PageRecord) -> None:
+        """Publish again the reading that the page's row names, so that a failed publication leaves no name of its
+        attempt in the output."""
+        if page.reading_id is None:
+            return
+        try:
+            current_reading = self._catalog.get_reading(page.reading_id)
+            if current_reading is None:
+                raise LookupError(f"the page's current reading, {page.reading_id}, is not recorded")
+            address = ReadingAddress(claim.document_id, claim.page_id, current_reading.id)
+            await asyncio.to_thread(
+                self._files.publish_reading,
+                claim.slug,
+                claim.key,
+                self._store.locate_reading(address),
+                [file.path for file in current_reading.files],
+            )
+        # The failure that follows is the publication's, which the caller raises: this one must not replace it.
+        except Exception:
+            log.exception(
+                "page %s: cannot publish its current reading again after a failed publication,"
+                " so its files in the library may mix two readings until it is read again",
+                claim.key,
+            )
 
     # -- layout and assembly ---------------------------------------------------
 

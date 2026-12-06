@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import TypedDict
 
 from .ordering import Coverage, PageInput, PageNumber
+from .readings import EngineIdentity
 
 
 class NotFound(LookupError):
@@ -68,6 +69,31 @@ class ScanRecord:
 
 
 @dataclass(frozen=True)
+class ReadingFile:
+    """What the store holds of one file of a reading."""
+
+    #: Relative to the reading's folder, and to the folder of the page's document, where the file is published.
+    path: str
+    sha256: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
+class ReadingRecord:
+    """One OCR result of a page, which never changes once written."""
+
+    id: str
+    page_id: str
+    engine: EngineIdentity
+    #: The page's rotation when it was read, None when unknown.
+    rotation: int | None
+    detected_numbers: tuple[str, ...]
+    summary: OcrSummary | None
+    created_at: str
+    files: tuple[ReadingFile, ...]
+
+
+@dataclass(frozen=True)
 class PageRecord:
     id: str
     document_id: str
@@ -75,6 +101,8 @@ class PageRecord:
     scan_ext: str
     #: None until the page's scan is in the store.
     scan_record: ScanRecord | None
+    #: The page's current reading, None until one is in the store.
+    reading_id: str | None
     session_id: str | None
     seq: int | None
     captured_at: str

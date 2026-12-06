@@ -1,13 +1,13 @@
-"""The catalog of documents and pages, in the SQLite database."""
+"""The catalog of documents, pages and readings, in the SQLite database."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 
-from ...application.catalog import NewPage, QueueCounts
+from ...application.catalog import NewPage, NewReading, QueueCounts
 from ...domain import timestamps
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
@@ -16,13 +16,19 @@ from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
     DocumentRecord,
-    OcrSummary,
     PageChanges,
     PageClaim,
     PageRecord,
+    ReadingRecord,
 )
 from .database import Database
-from .rows import build_document_record, build_page_claim, build_page_record, encode_layout_summary
+from .rows import (
+    build_document_record,
+    build_page_claim,
+    build_page_record,
+    build_reading_record,
+    encode_layout_summary,
+)
 
 _LAYOUT_COLUMNS = (
     "number",
@@ -238,16 +244,52 @@ class SqliteCatalog:
             > 0
         )
 
-    def complete_page(self, claim: PageClaim, detected_numbers: Sequence[str], ocr: OcrSummary) -> bool:
-        return (
+    def complete_page(self, claim: PageClaim, reading: NewReading) -> bool:
+        with self._database.transaction():
+            is_current = self._database.one(
+                "SELECT 1 FROM pages WHERE id = ? AND generation = ? AND status = 'processing'",
+                (claim.page_id, claim.generation),
+            )
+            if is_current is None:
+                return False
+            detected_numbers = json.dumps(list(reading.detected_numbers))
+            summary = json.dumps(reading.summary)
+            self._database.execute(
+                "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
+                " detected_numbers, summary, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    reading.id,
+                    claim.page_id,
+                    reading.engine.name,
+                    reading.engine.model,
+                    reading.engine.pipeline_version,
+                    reading.rotation,
+                    detected_numbers,
+                    summary,
+                    timestamps.iso(reading.created_at),
+                    reading.created_at.timestamp(),
+                ),
+            )
+            for file in reading.files:
+                self._database.execute(
+                    "INSERT INTO reading_files (reading_id, path, sha256, size_bytes) VALUES (?, ?, ?, ?)",
+                    (reading.id, file.path, file.sha256, file.size_bytes),
+                )
             self._database.execute(
                 "UPDATE pages SET status = 'done', error = NULL, attempts = 0,"
-                " detected_numbers = ?, ocr = ?"
-                " WHERE id = ? AND generation = ? AND status = 'processing'",
-                (json.dumps(list(detected_numbers)), json.dumps(ocr), claim.page_id, claim.generation),
-            ).rowcount
-            > 0
+                " detected_numbers = ?, ocr = ?, reading_id = ? WHERE id = ?",
+                (detected_numbers, summary, reading.id, claim.page_id),
+            )
+            return True
+
+    def get_reading(self, reading_id: str) -> ReadingRecord | None:
+        row = self._database.one("SELECT * FROM readings WHERE id = ?", (reading_id,))
+        if row is None:
+            return None
+        file_rows = self._database.all(
+            "SELECT path, sha256, size_bytes FROM reading_files WHERE reading_id = ? ORDER BY path", (reading_id,)
         )
+        return build_reading_record(row, file_rows)
 
     def requeue_page(self, page_id: str) -> None:
         self._database.execute(

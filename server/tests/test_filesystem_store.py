@@ -1,11 +1,13 @@
-"""The store on disk (adapters/filesystem/store.py): its layout, its read-only files, a scan written twice, the ids and
-extensions it refuses, what it tolerates of a filesystem, and a library that cannot make hard links."""
+"""The store on disk (adapters/filesystem/store.py): its layout, its read-only files, a scan and a reading written
+twice, the ids, extensions, keys and illustration names it refuses, what it tolerates of a filesystem, and a library
+that cannot make hard links."""
 
 from __future__ import annotations
 
 import contextlib
 import errno
 import hashlib
+import json
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -14,8 +16,16 @@ from typing import NamedTuple
 import pytest
 
 from scanmylib.adapters.filesystem.store import FilesystemStore, HardLinksUnavailable
-from scanmylib.application.store import StoredScan, StoreHoldsAnotherScan, StorePathRefused
-from scanmylib.domain.records import ScanRecord
+from scanmylib.application.ocr_engine import OutputImage, RawOcrResult
+from scanmylib.application.store import (
+    ReadingAddress,
+    StoredReading,
+    StoredScan,
+    StoreHoldsAnotherScan,
+    StoreHoldsTheReading,
+    StorePathRefused,
+)
+from scanmylib.domain.records import ReadingFile, ScanRecord
 from support import fail_directory_syncs
 
 DOCUMENT_ID = "0f000000-0000-4000-8000-000000000000"
@@ -24,6 +34,99 @@ SCAN = b"scan"
 OTHER_SCAN = b"another scan"
 SCAN_RECORD = ScanRecord(sha256=hashlib.sha256(SCAN).hexdigest(), size_bytes=len(SCAN))
 STORED_SCAN_PATH = f".store/{DOCUMENT_ID}/{PAGE_ID}/scan.jpg"
+READING_ID = "4f000000-0000-4000-8000-000000000000"
+READING_ADDRESS = ReadingAddress(DOCUMENT_ID, PAGE_ID, READING_ID)
+READING_FOLDER = f".store/{DOCUMENT_ID}/{PAGE_ID}/readings/{READING_ID}"
+KEY = "20261012-201530_1f000000"
+MARKDOWN = "## Chapter 1\n\nA café, as the page prints it.\n"
+OTHER_MARKDOWN = "## Chapter 2\n"
+FIRST_ILLUSTRATION = OutputImage(f"{KEY}_1.jpg", b"first illustration")
+SECOND_ILLUSTRATION = OutputImage(f"{KEY}_2.jpg", b"second illustration")
+ILLUSTRATIONS = (FIRST_ILLUSTRATION, SECOND_ILLUSTRATION)
+RAW_RESULT: RawOcrResult = {
+    "key": KEY,
+    "request_id": None,
+    "width": 1200,
+    "height": 1600,
+    "engine": {"name": "example-ocr", "pipeline_version": "1", "model": "Example-OCR", "backend": None},
+    "timings": {"queue_s": None, "load_s": None, "infer_s": 1.5},
+    "preprocess": None,
+    "page_continuation": None,
+    "page_numbers": ["12"],
+    "images": [],
+    "rejected_images": [],
+    "blocks": [{"label": "text", "content": "A café", "bbox": None, "order": 1}],
+}
+ENCODED_MARKDOWN = MARKDOWN.encode("utf-8")
+READING_CONTENTS = {
+    f"images/{KEY}_1.jpg": FIRST_ILLUSTRATION.data,
+    f"images/{KEY}_2.jpg": SECOND_ILLUSTRATION.data,
+    f"ocr/{KEY}.json": (json.dumps(RAW_RESULT, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+    f"pages/{KEY}.md": ENCODED_MARKDOWN,
+}
+
+
+class WrittenReading(NamedTuple):
+    stored_reading: StoredReading
+    library_files: dict[str, bytes]
+    modes: set[str]
+
+
+class RefusedReading(NamedTuple):
+    write_the_reading: Callable[[], StoredReading]
+    library_files: dict[str, bytes]
+    held_files: dict[str, tuple[int, int]]
+
+
+class RefusedReadingPath(NamedTuple):
+    address: ReadingAddress
+    key: str
+    illustration_name: str
+    refusal: str
+
+
+ACCEPTED_KEYS = (KEY, "example-page.2")
+ACCEPTED_KEY_IDS = ("a compact time and a prefix of the page's id", "another name that a document's folder serves")
+REFUSED_READING_PATHS = (
+    RefusedReadingPath(ReadingAddress("..", PAGE_ID, READING_ID), KEY, f"{KEY}_1.jpg", "not the id of a document"),
+    RefusedReadingPath(ReadingAddress(DOCUMENT_ID, "..", READING_ID), KEY, f"{KEY}_1.jpg", "not the id of a page"),
+    RefusedReadingPath(ReadingAddress(DOCUMENT_ID, PAGE_ID, ".."), KEY, f"{KEY}_1.jpg", "not the id of a reading"),
+    RefusedReadingPath(
+        ReadingAddress(DOCUMENT_ID, PAGE_ID, READING_ID.upper()), KEY, f"{KEY}_1.jpg", "not the id of a reading"
+    ),
+    RefusedReadingPath(
+        ReadingAddress(DOCUMENT_ID, PAGE_ID, f"{READING_ID}/x"), KEY, f"{KEY}_1.jpg", "not the id of a reading"
+    ),
+    RefusedReadingPath(READING_ADDRESS, "../escaped", "../escaped_1.jpg", "not the key of a page"),
+    RefusedReadingPath(READING_ADDRESS, "sub/page", "sub/page_1.jpg", "not the key of a page"),
+    RefusedReadingPath(READING_ADDRESS, ".hidden", ".hidden_1.jpg", "not the key of a page"),
+    RefusedReadingPath(READING_ADDRESS, "", "_1.jpg", "not the key of a page"),
+    RefusedReadingPath(READING_ADDRESS, f"{KEY}\n", f"{KEY}\n_1.jpg", "not the key of a page"),
+    RefusedReadingPath(READING_ADDRESS, KEY, "20261012-201530_2f000000_1.jpg", "not the name of an illustration"),
+    RefusedReadingPath(READING_ADDRESS, KEY, f"{KEY}_1.png", "not the name of an illustration"),
+    RefusedReadingPath(READING_ADDRESS, KEY, f"{KEY}_one.jpg", "not the name of an illustration"),
+    RefusedReadingPath(READING_ADDRESS, KEY, f"{KEY}_.jpg", "not the name of an illustration"),
+    RefusedReadingPath(READING_ADDRESS, KEY, f"{KEY}_1.jpg/../../x.jpg", "not the name of an illustration"),
+    RefusedReadingPath(READING_ADDRESS, KEY, f"../{KEY}_1.jpg", "not the name of an illustration"),
+)
+REFUSED_READING_PATH_IDS = (
+    "a document id that leads out of the store",
+    "a page id that leads out of its document",
+    "a reading id that leads out of its page",
+    "a reading id in uppercase",
+    "a reading id that names a folder inside another",
+    "a key that leads out of the reading",
+    "a key with a separator",
+    "a key that starts with a dot",
+    "an empty key",
+    "a key that ends a line",
+    "an illustration named after another page",
+    "an illustration that is no jpg",
+    "an illustration whose number is a word",
+    "an illustration without a number",
+    "an illustration whose name leads out of the reading",
+    "an illustration whose name starts outside the reading",
+)
 
 
 class WrittenScan(NamedTuple):
@@ -92,6 +195,28 @@ def capture_written_scan(library: Path, stored_scan: StoredScan) -> WrittenScan:
         library_files=read_files_under(library),
         mode=oct(location.stat().st_mode & 0o777),
     )
+
+
+def write_the_example_reading(store: FilesystemStore) -> StoredReading:
+    return store.write_reading(READING_ADDRESS, KEY, MARKDOWN, ILLUSTRATIONS, RAW_RESULT)
+
+
+def capture_written_reading(library: Path, stored_reading: StoredReading) -> WrittenReading:
+    folder = Path(stored_reading.folder)
+    return WrittenReading(
+        stored_reading=stored_reading,
+        library_files=read_files_under(library),
+        modes={oct(path.stat().st_mode & 0o777) for path in folder.rglob("*") if path.is_file()},
+    )
+
+
+def refuse_the_link_of_a_markdown(link: Callable[..., None]) -> Callable[..., None]:
+    def link_all_but_a_markdown(source: object, destination: object, **options: object) -> None:
+        if str(destination).endswith(".md"):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        link(source, destination, **options)
+
+    return link_all_but_a_markdown
 
 
 def refuse_every_hard_link(source: object, destination: object, **options: object) -> None:
@@ -309,3 +434,200 @@ class TestTheStore:
                     self, library_files: dict[str, bytes]
                 ) -> None:
                     assert library_files == {}
+
+    class TestTheWriteReadingMethod:
+        class TestWhenThePageHasNoReadingUnderTheId:
+            @pytest.fixture
+            def written_reading(self, store: FilesystemStore, library: Path) -> WrittenReading:
+                return capture_written_reading(library, write_the_example_reading(store))
+
+            def test_should_keep_the_reading_in_a_folder_of_its_page_named_after_its_id_as_a_document_lays_a_page_out(
+                self, written_reading: WrittenReading
+            ) -> None:
+                assert written_reading.library_files == {
+                    f"{READING_FOLDER}/{path}": content for path, content in READING_CONTENTS.items()
+                }
+
+            def test_should_return_the_folder_that_holds_the_reading(
+                self, written_reading: WrittenReading, library: Path
+            ) -> None:
+                assert written_reading.stored_reading.folder == library / READING_FOLDER
+
+            def test_should_return_the_hash_and_the_size_of_each_file_with_the_markdown_last_since_it_is_written_last(
+                self, written_reading: WrittenReading
+            ) -> None:
+                assert written_reading.stored_reading.files == tuple(
+                    ReadingFile(path, hashlib.sha256(content).hexdigest(), len(content))
+                    for path, content in READING_CONTENTS.items()
+                )
+
+            def test_should_make_every_file_read_only_so_that_no_write_through_another_of_its_names_changes_it(
+                self, written_reading: WrittenReading
+            ) -> None:
+                assert written_reading.modes == {"0o444"}
+
+            class TestWhenAReadingIsWrittenUnderTheSameId:
+                @pytest.fixture
+                def refused_reading(
+                    self, store: FilesystemStore, library: Path, written_reading: WrittenReading
+                ) -> RefusedReading:
+                    return RefusedReading(
+                        write_the_reading=lambda: store.write_reading(
+                            READING_ADDRESS, KEY, OTHER_MARKDOWN, (), RAW_RESULT
+                        ),
+                        library_files=read_files_under(library),
+                        held_files={path.as_posix(): identify_file(path) for path in library.rglob("*")},
+                    )
+
+                def test_should_refuse_it(self, refused_reading: RefusedReading) -> None:
+                    with pytest.raises(StoreHoldsTheReading, match="already holds a reading of the page under this id"):
+                        refused_reading.write_the_reading()
+
+                class TestWhenTheRefusalIsOver:
+                    @pytest.fixture(autouse=True)
+                    def refusal(self, refused_reading: RefusedReading) -> None:
+                        with contextlib.suppress(StoreHoldsTheReading):
+                            refused_reading.write_the_reading()
+
+                    def test_should_leave_every_file_it_holds_untouched_since_the_store_never_overwrites_a_file(
+                        self, refused_reading: RefusedReading, library: Path
+                    ) -> None:
+                        held_files = {path.as_posix(): identify_file(path) for path in library.rglob("*")}
+                        assert (held_files, read_files_under(library)) == (
+                            refused_reading.held_files,
+                            refused_reading.library_files,
+                        )
+
+        class TestWhenTheReadingHasNoIllustration:
+            @pytest.fixture
+            def written_reading(self, store: FilesystemStore, library: Path) -> WrittenReading:
+                stored_reading = store.write_reading(READING_ADDRESS, KEY, MARKDOWN, (), RAW_RESULT)
+                return capture_written_reading(library, stored_reading)
+
+            def test_should_keep_its_raw_ocr_result_and_its_markdown_only(
+                self, written_reading: WrittenReading
+            ) -> None:
+                assert sorted(written_reading.library_files) == [
+                    f"{READING_FOLDER}/ocr/{KEY}.json",
+                    f"{READING_FOLDER}/pages/{KEY}.md",
+                ]
+
+        class TestWhenTheKeyIsOneThatNamesAFileOfADocument:
+            @pytest.fixture(params=ACCEPTED_KEYS, ids=ACCEPTED_KEY_IDS)
+            def key(self, request: pytest.FixtureRequest) -> str:
+                key: str = request.param
+                return key
+
+            @pytest.fixture
+            def written_reading(self, store: FilesystemStore, library: Path, key: str) -> WrittenReading:
+                illustrations = (OutputImage(f"{key}_1.jpg", FIRST_ILLUSTRATION.data),)
+                stored_reading = store.write_reading(READING_ADDRESS, key, MARKDOWN, illustrations, RAW_RESULT)
+                return capture_written_reading(library, stored_reading)
+
+            def test_should_keep_the_reading_under_it_so_that_a_page_of_an_older_library_can_be_read_again(
+                self, written_reading: WrittenReading, key: str
+            ) -> None:
+                assert sorted(written_reading.library_files) == [
+                    f"{READING_FOLDER}/images/{key}_1.jpg",
+                    f"{READING_FOLDER}/ocr/{key}.json",
+                    f"{READING_FOLDER}/pages/{key}.md",
+                ]
+
+        class TestWhenAnIdTheKeyOrAnIllustrationNameIsOutsideItsFormat:
+            @pytest.fixture(params=REFUSED_READING_PATHS, ids=REFUSED_READING_PATH_IDS)
+            def refused_path(self, request: pytest.FixtureRequest) -> RefusedReadingPath:
+                path: RefusedReadingPath = request.param
+                return path
+
+            @pytest.fixture
+            def write_the_reading(
+                self, store: FilesystemStore, refused_path: RefusedReadingPath
+            ) -> Callable[[], StoredReading]:
+                illustrations = (OutputImage(refused_path.illustration_name, FIRST_ILLUSTRATION.data),)
+                return lambda: store.write_reading(
+                    refused_path.address, refused_path.key, MARKDOWN, illustrations, RAW_RESULT
+                )
+
+            def test_should_refuse_to_build_a_path_from_it(
+                self, write_the_reading: Callable[[], StoredReading], refused_path: RefusedReadingPath
+            ) -> None:
+                with pytest.raises(StorePathRefused, match=refused_path.refusal):
+                    write_the_reading()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture
+                def library_names(self, write_the_reading: Callable[[], StoredReading], tmp_path: Path) -> list[str]:
+                    with contextlib.suppress(StorePathRefused):
+                        write_the_reading()
+                    return sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*"))
+
+                def test_should_have_created_no_file_and_no_folder(self, library_names: list[str]) -> None:
+                    assert library_names == ["library", "library/.store"]
+
+        class TestWhenTheDiskFailsOnTheMarkdown:
+            @pytest.fixture
+            def write_the_reading(
+                self, store: FilesystemStore, monkeypatch: pytest.MonkeyPatch
+            ) -> Callable[[], StoredReading]:
+                monkeypatch.setattr(os, "link", refuse_the_link_of_a_markdown(os.link))
+                return lambda: write_the_example_reading(store)
+
+            def test_should_fail_with_the_error_of_the_disk(
+                self, write_the_reading: Callable[[], StoredReading]
+            ) -> None:
+                with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)):
+                    write_the_reading()
+
+            class TestWhenItHasFailed:
+                @pytest.fixture
+                def library_files(
+                    self, write_the_reading: Callable[[], StoredReading], library: Path
+                ) -> dict[str, bytes]:
+                    with contextlib.suppress(OSError):
+                        write_the_reading()
+                    return read_files_under(library)
+
+                def test_should_leave_the_reading_without_its_markdown_since_the_markdown_marks_a_whole_reading(
+                    self, library_files: dict[str, bytes]
+                ) -> None:
+                    assert sorted(library_files) == [
+                        f"{READING_FOLDER}/images/{KEY}_1.jpg",
+                        f"{READING_FOLDER}/images/{KEY}_2.jpg",
+                        f"{READING_FOLDER}/ocr/{KEY}.json",
+                    ]
+
+        class TestWhenTheFilesystemCannotSyncADirectory:
+            @pytest.fixture
+            def written_reading(
+                self, store: FilesystemStore, library: Path, monkeypatch: pytest.MonkeyPatch
+            ) -> WrittenReading:
+                fail_directory_syncs(monkeypatch, errno.EINVAL)
+                return capture_written_reading(library, write_the_example_reading(store))
+
+            def test_should_keep_the_reading_all_the_same_since_every_write_would_fail_there_otherwise(
+                self, written_reading: WrittenReading
+            ) -> None:
+                assert sorted(written_reading.library_files) == [
+                    f"{READING_FOLDER}/{path}" for path in READING_CONTENTS
+                ]
+
+    class TestTheLocateReadingMethod:
+        class TestWhenTheStoreHoldsNoSuchReading:
+            @pytest.fixture
+            def located_reading(self, store: FilesystemStore, library: Path) -> tuple[Path, list[str]]:
+                folder = store.locate_reading(READING_ADDRESS)
+                return folder, sorted(path.relative_to(library).as_posix() for path in library.rglob("*"))
+
+            def test_should_name_the_folder_of_the_reading_and_create_nothing_since_locating_touches_no_disk(
+                self, located_reading: tuple[Path, list[str]], library: Path
+            ) -> None:
+                assert located_reading == (library / READING_FOLDER, [".store"])
+
+        class TestWhenAnIdIsOutsideItsFormat:
+            @pytest.fixture
+            def locate_the_reading(self, store: FilesystemStore) -> Callable[[], Path]:
+                return lambda: store.locate_reading(ReadingAddress(DOCUMENT_ID, PAGE_ID, "../.."))
+
+            def test_should_refuse_to_build_a_path_from_it(self, locate_the_reading: Callable[[], Path]) -> None:
+                with pytest.raises(StorePathRefused, match="not the id of a reading"):
+                    locate_the_reading()

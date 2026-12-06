@@ -1,5 +1,5 @@
-"""The catalog of documents and pages in SQLite (adapters/sqlite/catalog.py): its transactions, the order of its lists,
-the changes of its documents and pages, and its queue of pages to read."""
+"""The catalog of documents, pages and readings in SQLite (adapters/sqlite/catalog.py): its transactions, the order of
+its lists, the changes of its documents and pages, its queue of pages to read, and the readings it records."""
 
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ import pytest
 
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
-from scanmylib.application.catalog import NewPage
+from scanmylib.application.catalog import NewPage, NewReading
 from scanmylib.application.scan_images import ScanInfo
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
+from scanmylib.domain.readings import EngineIdentity
 from scanmylib.domain.records import (
     DocumentChanges,
     DocumentRecord,
@@ -25,6 +26,8 @@ from scanmylib.domain.records import (
     PageChanges,
     PageClaim,
     PageRecord,
+    ReadingFile,
+    ReadingRecord,
     ScanRecord,
 )
 
@@ -98,6 +101,35 @@ OCR_SUMMARY: OcrSummary = {
     "images": 0,
     "chars": 42,
 }
+READING_ID = "4a000000-0000-4000-8000-000000000000"
+LATER_READING_ID = "4b000000-0000-4000-8000-000000000000"
+UNKNOWN_READING_ID = "4c000000-0000-4000-8000-000000000000"
+ENGINE_IDENTITY = EngineIdentity(name="example-ocr", model="Example-OCR 1.0", pipeline_version="3.2")
+READING_MOMENT_TEXT = "2026-10-13T08:49:00+02:00"
+READING_FILES = (
+    ReadingFile("images/20261013-084510_1d000000_1.jpg", "a" * 64, 2048),
+    ReadingFile("ocr/20261013-084510_1d000000.json", "b" * 64, 512),
+    ReadingFile("pages/20261013-084510_1d000000.md", "c" * 64, 42),
+)
+NEW_READING = NewReading(
+    id=READING_ID,
+    engine=ENGINE_IDENTITY,
+    rotation=QUARTER_TURN_DEGREES,
+    detected_numbers=DETECTED_NUMBERS,
+    summary=OCR_SUMMARY,
+    created_at=datetime.fromisoformat(READING_MOMENT_TEXT),
+    files=READING_FILES,
+)
+LATER_NUMBERS = ("13",)
+LATER_READING = NewReading(
+    id=LATER_READING_ID,
+    engine=EngineIdentity(name=None, model=None, pipeline_version=None),
+    rotation=0,
+    detected_numbers=LATER_NUMBERS,
+    summary={**OCR_SUMMARY, "chars": 43},
+    created_at=datetime.fromisoformat(LATEST_MOMENT_TEXT),
+    files=(),
+)
 FIRST_GENERATION = 0
 SECOND_GENERATION = 1
 
@@ -110,9 +142,7 @@ class ChangeUnderAClaim:
 
 CHANGES_UNDER_A_CLAIM = (
     ChangeUnderAClaim("ending-its-attempt", lambda catalog, claim: catalog.end_attempt(claim, FAILED_OUTCOME)),
-    ChangeUnderAClaim(
-        "completing-its-page", lambda catalog, claim: catalog.complete_page(claim, DETECTED_NUMBERS, OCR_SUMMARY)
-    ),
+    ChangeUnderAClaim("completing-its-page", lambda catalog, claim: catalog.complete_page(claim, NEW_READING)),
 )
 
 
@@ -212,6 +242,20 @@ class ClaimedPages:
 class ChangedPage:
     is_changed: bool
     pages: list[PageRecord]
+    reading: ReadingRecord | None
+
+
+@dataclass(frozen=True)
+class PageReadTwice:
+    pages: list[PageRecord]
+    first_reading: ReadingRecord | None
+    later_reading: ReadingRecord | None
+
+
+@dataclass(frozen=True)
+class RemovedPageWithAReading:
+    reading_before: ReadingRecord | None
+    reading_after: ReadingRecord | None
 
 
 class TestTheSqliteCatalog:
@@ -586,6 +630,21 @@ class TestTheSqliteCatalog:
             def test_should_remove_that_page_and_keep_the_other(self, page_ids: list[str]) -> None:
                 assert page_ids == [KEPT_PAGE_ID]
 
+        class TestWhenThePageHasAReading:
+            @pytest.fixture
+            def removed_page(self, tmp_path: Path) -> RemovedPageWithAReading:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    reading_before = catalog.get_reading(READING_ID)
+                    catalog.remove_page(NEW_PAGE_ID)
+                    return RemovedPageWithAReading(reading_before, catalog.get_reading(READING_ID))
+
+            def test_should_remove_its_reading_with_it(self, removed_page: RemovedPageWithAReading) -> None:
+                assert (removed_page.reading_before is not None, removed_page.reading_after) == (True, None)
+
     class TestTheClearPagePositionsMethod:
         class TestWhenSomeOfItsPagesHaveAPosition:
             @pytest.fixture
@@ -617,7 +676,7 @@ class TestTheSqliteCatalog:
                     catalog = SqliteCatalog(database)
                     add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
                     add_example_page(catalog, ALREADY_READ_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
-                    catalog.complete_page(claim_the_next_page(catalog), DETECTED_NUMBERS, OCR_SUMMARY)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
                     add_example_page(catalog, EARLIER_UPLOADED_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
                     add_example_page(catalog, SECOND_TIED_QUEUED_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
                     add_example_page(catalog, FIRST_TIED_QUEUED_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
@@ -653,6 +712,20 @@ class TestTheSqliteCatalog:
                     ("queued", None, 0, SECOND_GENERATION)
                 ]
 
+        class TestWhenThePageHasAReading:
+            @pytest.fixture
+            def pages(self, tmp_path: Path) -> list[PageRecord]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    return catalog.list_pages(DOCUMENT_ID)
+
+            def test_should_keep_its_current_reading_until_a_new_one_is_recorded(self, pages: list[PageRecord]) -> None:
+                assert [(page.status, page.reading_id) for page in pages] == [("queued", READING_ID)]
+
     class TestTheEndAttemptMethod:
         class TestWhenItsClaimIsCurrent:
             @pytest.fixture
@@ -662,7 +735,7 @@ class TestTheSqliteCatalog:
                     add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
                     add_example_page(catalog, NEW_PAGE_ID)
                     is_changed = catalog.end_attempt(claim_the_next_page(catalog), FAILED_OUTCOME)
-                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID))
+                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(READING_ID))
 
             def test_should_record_its_outcome(self, changed_page: ChangedPage) -> None:
                 assert [(page.status, page.attempts, page.error) for page in changed_page.pages] == [
@@ -681,8 +754,8 @@ class TestTheSqliteCatalog:
                     add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
                     add_example_page(catalog, NEW_PAGE_ID)
                     catalog.end_attempt(claim_the_next_page(catalog), RETRIED_OUTCOME)
-                    is_changed = catalog.complete_page(claim_the_next_page(catalog), DETECTED_NUMBERS, OCR_SUMMARY)
-                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID))
+                    is_changed = catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(READING_ID))
 
             def test_should_mark_the_page_read_with_its_numbers_and_ocr_summary_and_no_attempts(
                 self, changed_page: ChangedPage
@@ -693,6 +766,65 @@ class TestTheSqliteCatalog:
 
             def test_should_say_that_it_did(self, changed_page: ChangedPage) -> None:
                 assert changed_page.is_changed is True
+
+            def test_should_record_its_reading_with_its_engine_its_rotation_its_numbers_its_summary_and_its_files(
+                self, changed_page: ChangedPage
+            ) -> None:
+                assert changed_page.reading == ReadingRecord(
+                    id=READING_ID,
+                    page_id=NEW_PAGE_ID,
+                    engine=ENGINE_IDENTITY,
+                    rotation=QUARTER_TURN_DEGREES,
+                    detected_numbers=DETECTED_NUMBERS,
+                    summary=OCR_SUMMARY,
+                    created_at=READING_MOMENT_TEXT,
+                    files=READING_FILES,
+                )
+
+            def test_should_make_that_reading_the_current_one_of_the_page(self, changed_page: ChangedPage) -> None:
+                assert [page.reading_id for page in changed_page.pages] == [READING_ID]
+
+            class TestWhenThePageIsReadAgain:
+                @pytest.fixture
+                def page_read_twice(self, tmp_path: Path, changed_page: ChangedPage) -> PageReadTwice:
+                    with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                        catalog = SqliteCatalog(database)
+                        catalog.requeue_page(NEW_PAGE_ID)
+                        catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+                        return PageReadTwice(
+                            pages=catalog.list_pages(DOCUMENT_ID),
+                            first_reading=catalog.get_reading(READING_ID),
+                            later_reading=catalog.get_reading(LATER_READING_ID),
+                        )
+
+                def test_should_make_the_later_reading_the_current_one_with_its_numbers_and_summary(
+                    self, page_read_twice: PageReadTwice
+                ) -> None:
+                    assert [(page.reading_id, page.detected_numbers, page.ocr) for page in page_read_twice.pages] == [
+                        (LATER_READING_ID, LATER_NUMBERS, LATER_READING.summary)
+                    ]
+
+                def test_should_keep_the_record_of_the_first_reading_as_it_was(
+                    self, page_read_twice: PageReadTwice, changed_page: ChangedPage
+                ) -> None:
+                    assert page_read_twice.first_reading == changed_page.reading
+
+                def test_should_record_no_identity_for_a_reading_whose_result_declares_none(
+                    self, page_read_twice: PageReadTwice
+                ) -> None:
+                    later_reading = page_read_twice.later_reading
+                    assert later_reading is not None
+                    assert later_reading.engine == EngineIdentity(None, None, None)
+
+    class TestTheGetReadingMethod:
+        class TestWhenNoReadingHasTheId:
+            @pytest.fixture
+            def reading(self, tmp_path: Path) -> ReadingRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    return SqliteCatalog(database).get_reading(UNKNOWN_READING_ID)
+
+            def test_should_return_none(self, reading: ReadingRecord | None) -> None:
+                assert reading is None
 
     class TestWhenAClaimIsNoLongerCurrent:
         @pytest.fixture(params=CHANGES_UNDER_A_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_CLAIM])
@@ -711,10 +843,13 @@ class TestTheSqliteCatalog:
                     catalog.requeue_page(NEW_PAGE_ID)
                     claim_the_next_page(catalog)
                     is_changed = change_under_a_claim.apply(catalog, stale_claim)
-                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID))
+                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(READING_ID))
 
             def test_should_say_that_it_changed_nothing(self, changed_page: ChangedPage) -> None:
                 assert changed_page.is_changed is False
+
+            def test_should_record_no_reading(self, changed_page: ChangedPage) -> None:
+                assert changed_page.reading is None
 
             def test_should_leave_the_page_being_read_under_its_new_claim(self, changed_page: ChangedPage) -> None:
                 assert [
@@ -732,10 +867,13 @@ class TestTheSqliteCatalog:
                     claim = claim_the_next_page(catalog)
                     catalog.end_attempt(claim, RETRIED_OUTCOME)
                     is_changed = change_under_a_claim.apply(catalog, claim)
-                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID))
+                    return ChangedPage(is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(READING_ID))
 
             def test_should_say_that_it_changed_nothing(self, changed_page: ChangedPage) -> None:
                 assert changed_page.is_changed is False
+
+            def test_should_record_no_reading(self, changed_page: ChangedPage) -> None:
+                assert changed_page.reading is None
 
             def test_should_leave_the_page_queued_as_its_ended_attempt_left_it(self, changed_page: ChangedPage) -> None:
                 assert [

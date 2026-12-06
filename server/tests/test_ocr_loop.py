@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any
 
 import pytest
@@ -409,22 +410,17 @@ class TestTheOcrLoop:
         def rotated_page(cls, tmp_path_factory: pytest.TempPathFactory) -> PageChangedDuringItsOcr:
             writes: list[str] = []
             writes_released = threading.Event()
-            write_page_outputs = FilesystemLibrary.write_page_outputs
+            publish_reading = FilesystemLibrary.publish_reading
 
-            def held_write_page_outputs(
-                self: FilesystemLibrary,
-                slug: str,
-                key: str,
-                markdown: str,
-                images: Sequence[tuple[str, bytes]],
-                raw: Mapping[str, object],
+            def held_publish_reading(
+                self: FilesystemLibrary, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]
             ) -> None:
                 writes.append(key)
                 writes_released.wait()
-                write_page_outputs(self, slug, key, markdown, images, raw)
+                publish_reading(self, slug, key, stored_reading, paths)
 
             with pytest.MonkeyPatch.context() as patch, running_api(tmp_path_factory.mktemp("api")) as api:
-                patch.setattr(FilesystemLibrary, "write_page_outputs", held_write_page_outputs)
+                patch.setattr(FilesystemLibrary, "publish_reading", held_publish_reading)
                 document_id = create_document(api.client)
                 try:
                     page = upload(api.client, document_id, jpeg(*SIDEWAYS_SCAN_SIZE_PIXELS)).json()

@@ -1,4 +1,5 @@
-"""The store of the library (LIBRARY_DIR/.store): the scan of each page, in the folder of its document and its page.
+"""The store of the library (LIBRARY_DIR/.store): the scan and the readings of each page, in the folder of its document
+and its page.
 
 The store lies inside the library, so that the library's folders can publish its files as hard links, which never
 cross a filesystem.
@@ -8,24 +9,38 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import logging
 import os
 import re
 import stat
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
-from ...application.store import StoredScan, StoreHoldsAnotherScan, StorePathRefused
-from ...domain.records import ScanRecord
+from ...application.ocr_engine import OutputImage, RawOcrResult
+from ...application.store import (
+    ReadingAddress,
+    StoredReading,
+    StoredScan,
+    StoreHoldsAnotherScan,
+    StoreHoldsTheReading,
+    StorePathRefused,
+)
+from ...domain.records import ReadingFile, ScanRecord
 from .directory_sync import sync_directory
+from .library_files import PAGE_FILE_NAME
 
 log = logging.getLogger(__name__)
 
 STORE_DIR = ".store"
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_KEY = re.compile(PAGE_FILE_NAME)
+_ILLUSTRATION_NUMBER = re.compile(r"[0-9]+")
 _SCAN_EXTENSIONS = frozenset({"jpg", "png", "webp"})
 _SCAN_PREFIX = "scan."
+_READINGS_FOLDER = "readings"
 _READ_ONLY_MODE = 0o444
 #: What a filesystem that keeps no permissions answers, such as some network shares: its files stay writable, and
 #: failing instead would fail every write there.
@@ -83,6 +98,36 @@ class FilesystemStore:
             _write_read_only_file(scan, encoded_scan)
         return StoredScan(scan, ScanRecord(hashlib.sha256(encoded_scan).hexdigest(), len(encoded_scan)))
 
+    def write_reading(
+        self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
+    ) -> StoredReading:
+        folder = self.locate_reading(address)
+        if not _KEY.fullmatch(key):
+            raise StorePathRefused(f"not the key of a page: {key!r}")
+        contents = {f"images/{_check_illustration_name(key, image.filename)}": image.data for image in illustrations}
+        contents[f"ocr/{key}.json"] = (json.dumps(raw, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        contents[f"pages/{key}.md"] = markdown.encode("utf-8")
+        self._create_folder(folder.parent)
+        try:
+            folder.mkdir()
+        except FileExistsError as exc:
+            raise StoreHoldsTheReading(
+                errno.EEXIST, "the store already holds a reading of the page under this id", str(folder)
+            ) from exc
+        sync_directory(folder.parent)
+        files = []
+        for path, content in contents.items():
+            self._create_folder((folder / path).parent)
+            _write_read_only_file(folder / path, content)
+            files.append(ReadingFile(path, hashlib.sha256(content).hexdigest(), len(content)))
+        return StoredReading(folder, tuple(files))
+
+    def locate_reading(self, address: ReadingAddress) -> Path:
+        page_folder = self._locate_page_folder(address.document_id, address.page_id)
+        if not _UUID.fullmatch(address.reading_id):
+            raise StorePathRefused(f"not the id of a reading: {address.reading_id!r}")
+        return page_folder / _READINGS_FOLDER / address.reading_id
+
     def _locate_page_folder(self, document_id: str, page_id: str) -> Path:
         for name, checked_id in (("document", document_id), ("page", page_id)):
             if not _UUID.fullmatch(checked_id):
@@ -108,6 +153,13 @@ class FilesystemStore:
         if stored_names != [scan.name] or not _holds_content(scan, encoded_scan):
             raise StoreHoldsAnotherScan(errno.EEXIST, "the store holds another scan for the page", str(folder))
         return True
+
+
+def _check_illustration_name(key: str, name: str) -> str:
+    number = name.removeprefix(f"{key}_").removesuffix(".jpg")
+    if name != f"{key}_{number}.jpg" or not _ILLUSTRATION_NUMBER.fullmatch(number):
+        raise StorePathRefused(f"not the name of an illustration of the page {key}: {name!r}")
+    return name
 
 
 def _holds_content(path: Path, content: bytes) -> bool:

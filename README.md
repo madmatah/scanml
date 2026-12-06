@@ -2,7 +2,7 @@
 
 ScanMyLib turns an Android phone and a Linux PC with an NVIDIA GPU into a book and document scanner whose output AI
 agents can read. Pages are photographed on the phone, a few at a time, in any order and over as many sessions as
-needed. The PC runs them through **PaddleOCR-VL-1.6**, locked in a Docker sandbox without network access, and files
+needed. The PC runs them through **PaddleOCR-VL-1.8**, locked in a Docker sandbox without network access, and files
 each document on disk as Markdown, with its illustrations, in reading order. The phone app and the web UI are in
 English, and in French on a phone or browser set to French.
 
@@ -173,10 +173,10 @@ inactivity to free the VRAM for other workloads. Measured on an RTX 3090 (24 GB)
 
 | | |
 |---|---|
-| model start | ~40 s (~70 s the very first time) |
-| speed | ~1.8 s per page, ~30 pages per minute |
+| model start | ~40 s (~70 s the very first time, measured with PaddleOCR-VL-1.6) |
+| speed | ~1.5 s per page, ~37 pages per minute |
 | VRAM while processing | ~4.4 GB (none when idle) |
-| character error rate (19th-century French printed pages) | ~2 % on scans, 2 to 4 % on photos |
+| character error rate (19th-century French printed pages) | ~1.5 % on scans, 1 to 2 % on photos |
 
 Settings in `.env`, applied with `scripts/prod.sh compose up -d ocr` in the production checkout:
 
@@ -185,8 +185,9 @@ Settings in `.env`, applied with `scripts/prod.sh compose up -d ocr` in the prod
   card (about 3.6 GB); below that amount, vLLM does not start. On a smaller card, raise it to keep about 3.6 GB, for
   example 0.30 on 12 GB or 0.45 on 8 GB. Only the 24 GB setting has been measured.
 
-Flattening of curved pages (UVDoc) is on by default for books; on curved pages, it halves the errors. For a document
-photographed flat, turn it off in the document's details.
+Flattening of curved pages (UVDoc) is on by default for books. With PaddleOCR-VL-1.8, it lowers the errors on curved and
+flat pages alike, for about 0.1 s more per page. Other documents keep it off by default, which is a separate choice. It
+can be turned on or off in the document's details.
 
 ## Web UI
 

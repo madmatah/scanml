@@ -76,7 +76,7 @@ class PageOcrOutput:
     markdown: str  # image references: ../images/<key>_<n>.jpg
     images: tuple[OutputImage, ...]
     detected_numbers: tuple[str, ...]
-    engine: str  # e.g. "PaddleOCR-VL-1.6"
+    engine: str
     duration_s: float | None
     raw: RawOcrResult  # content of ocr/<key>.json
 

@@ -81,7 +81,7 @@ ScanMyLib/
 title: "Example Book"
 author: "Jane Doe"
 kind: book
-source: "ScanMyLib — OCR PaddleOCR-VL-1.6"
+source: "ScanMyLib — OCR PaddleOCR-VL-1.8"
 pages_scanned: 42
 coverage: "1–12, 45–60"
 missing: "13–44"
@@ -123,4 +123,4 @@ For each page:
 
 ## OCR engine
 
-PaddleOCR-VL-1.6 pipeline (`pipeline_version="v1.6"`: PP-DocLayoutV3 layout detection + reading order, VL recognition by the 0.9B model served by vLLM inside the sandbox; optional orientation classification and UVDoc unwarping). The sandbox protocol (`docs/OCR_SANDBOX.md`) is engine-agnostic: another model can be plugged in by implementing a new worker.
+PaddleOCR-VL-1.8 pipeline (`pipeline_version="v1.8"`: PP-DocLayoutV4 layout detection + reading order, VL recognition by the 0.9B model served by vLLM inside the sandbox; optional orientation classification and UVDoc unwarping). The sandbox protocol (`docs/OCR_SANDBOX.md`) is engine-agnostic: another model can be plugged in by implementing a new worker.

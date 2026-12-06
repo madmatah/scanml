@@ -39,7 +39,7 @@ from scanmylib_ocr.supervisor import MAX_BODY_BYTES, Supervisor, UnixHTTPServer,
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-MANIFEST = {"model": {"repo": "PaddlePaddle/PaddleOCR-VL-1.6", "revision": "test"}}
+MANIFEST = {"model": {"repo": "PaddlePaddle/PaddleOCR-VL-1.8", "revision": "test"}}
 TAG_BYTES = 8
 IDLE_UNLOAD_SECONDS = 60.0
 REQUEST_TIMEOUT_SECONDS = 10.0

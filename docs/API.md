@@ -151,7 +151,7 @@ Page object:
   "placement": "number",          // number | manual | session | unplaced; null when not in_document
   "rotation": 0,                  // 0 | 90 | 180 | 270, applied before OCR
   "width": 2480, "height": 3508,
-  "ocr": { "engine": "paddleocr-vl-1.6", "duration_s": 2.3, "at": "…", "images": 2, "chars": 2345 },  // null until done
+  "ocr": { "engine": "paddleocr-vl-1.8", "duration_s": 2.3, "at": "…", "images": 2, "chars": 2345 },  // null until done
   "thumb_url": "/api/pages/1a2b…/thumb",
   "image_url": "/api/pages/1a2b…/image"
 }

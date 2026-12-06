@@ -18,6 +18,7 @@ Everything runs in Docker; nothing is installed on the host.
 | `domain/ordering.py` | page numbers (arabic, roman, spreads), inference, duplicates, placement and reading order, positions for a manual order, coverage |
 | `domain/documents.py` | a document's rules: what a new one takes, the slug of its folder, the summary of its layout |
 | `domain/pages.py` | a page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects |
+| `domain/readings.py` | a reading's rules: the identity of the engine that made it, as its OCR result declares it, cleaned |
 | `domain/assemble.py`, `application/publisher.py` | `document.md`, `document.json`, `INDEX.md`, `library.json`; the sections and page Markdown of a document's preview |
 | `domain/text.py` | user-entered text, slugs, collation |
 | `domain/timestamps.py` | moments written as text, in the API and in the names of keys and folders |

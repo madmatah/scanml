@@ -18,6 +18,7 @@ from scanmylib.adapters.ocr_sandbox.results import (
 )
 from scanmylib.application.ocr_engine import OcrResultError, PageOcrOutput
 from scanmylib.devtools.fake_ocr import ParseResponse, canned_page, evil_page
+from scanmylib.domain.readings import EngineIdentity
 from support import CORRUPT_PNGS
 
 KEY = "20261012-201530_1a2b3c4d"
@@ -70,6 +71,13 @@ class TestTheOcrSandboxResults:
 
             def test_should_report_the_model_as_the_engine(self, page_output: PageOcrOutput) -> None:
                 assert page_output.engine == "FakeOCR"
+
+            def test_should_carry_the_name_the_model_and_the_pipeline_version_that_the_engine_declares(
+                self, page_output: PageOcrOutput
+            ) -> None:
+                assert page_output.engine_identity == EngineIdentity(
+                    name="fake-ocr", model="FakeOCR", pipeline_version="0"
+                )
 
             def test_should_report_the_inference_time_as_the_duration(self, page_output: PageOcrOutput) -> None:
                 assert page_output.duration_s == pytest.approx(0.01)
@@ -180,6 +188,11 @@ class TestTheOcrSandboxResults:
                 self, page_output: PageOcrOutput
             ) -> None:
                 assert page_output.engine == "img srchttpsevil.examplep.png"
+
+            def test_should_keep_no_markup_or_url_in_the_engine_s_identity(self, page_output: PageOcrOutput) -> None:
+                assert page_output.engine_identity == EngineIdentity(
+                    name="fake-ocr", model="img srchttpsevil.examplep.png", pipeline_version="0"
+                )
 
         class TestWhenTheModelNameIsAnIdentifier:
             @pytest.fixture
@@ -372,6 +385,11 @@ class TestTheOcrSandboxResults:
 
             def test_should_report_the_engine_name_when_no_model_name_is_left(self, page_output: PageOcrOutput) -> None:
                 assert page_output.engine == "x" * 64
+
+            def test_should_carry_an_identity_cleaned_as_the_raw_result_s_with_what_is_not_text_left_unknown(
+                self, page_output: PageOcrOutput
+            ) -> None:
+                assert page_output.engine_identity == EngineIdentity(name="x" * 64, model=None, pipeline_version=None)
 
             def test_should_drop_timings_that_are_not_finite_numbers(self, page_output: PageOcrOutput) -> None:
                 assert page_output.raw["timings"] == {"queue_s": None, "load_s": None, "infer_s": None}

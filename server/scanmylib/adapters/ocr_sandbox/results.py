@@ -16,6 +16,7 @@ import re
 
 from ...application.ocr_engine import Block, OcrResultError, OutputImage, PageOcrOutput, RawOcrResult, RejectedImage
 from ...application.scan_images import ImageRejected
+from ...domain.readings import clean_engine_identifier, read_engine_identity
 from ..pillow_images import MAX_OCR_IMAGE_BYTES, reencode_ocr_image
 from .sanitize import MarkdownTooLarge, is_safe_image_name, sanitize_markdown
 
@@ -30,7 +31,6 @@ MAX_BLOCKS_TEXT = 2 * 1024 * 1024
 MAX_NUMBER_STRINGS = 8
 _MAX_BASE64_LENGTH = (MAX_OCR_IMAGE_BYTES + 2) // 3 * 4 + 1024
 _SHORT_TEXT = re.compile(r"[^\x20-\x7e\u00a0-\u024f]")
-_NOT_IDENTIFIER = re.compile(r"[^A-Za-z0-9 ._+-]")
 _LEADING_NUMBER = re.compile(r"\s*([0-9]{1,4})\b")
 _TRAILING_NUMBER = re.compile(r"\b([0-9]{1,4})\s*$")
 
@@ -45,15 +45,6 @@ def _short_text(value: object, limit: int = 64) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = _SHORT_TEXT.sub("", value).strip()[:limit]
-    return cleaned or None
-
-
-def _identifier(value: object, limit: int = 64) -> str | None:
-    """An engine or model name, or None. It is written into document.md (front
-    matter ``source``), where markup or a URL must not get through."""
-    if not isinstance(value, str):
-        return None
-    cleaned = _NOT_IDENTIFIER.sub("", value).strip()[:limit]
     return cleaned or None
 
 
@@ -173,7 +164,13 @@ def build_page_output(response: object, key: str) -> PageOcrOutput:
     numbers = _page_number_strings(response, blocks)
     engine_value = response.get("engine")
     engine_info = engine_value if isinstance(engine_value, dict) else {}
-    engine = {k: _identifier(engine_info.get(k)) for k in ("name", "pipeline_version", "model", "backend")}
+    engine_identity = read_engine_identity(engine_value)
+    engine = {
+        "name": engine_identity.name,
+        "pipeline_version": engine_identity.pipeline_version,
+        "model": engine_identity.model,
+        "backend": clean_engine_identifier(engine_info.get("backend")),
+    }
     timings_value = response.get("timings")
     timings_info = timings_value if isinstance(timings_value, dict) else {}
     timings = {k: _finite_number(timings_info.get(k)) for k in ("queue_s", "load_s", "infer_s")}
@@ -207,7 +204,8 @@ def build_page_output(response: object, key: str) -> PageOcrOutput:
         markdown=sanitized,
         images=tuple(images),
         detected_numbers=tuple(numbers),
-        engine=engine["model"] or engine["name"] or "OCR",
+        engine=engine_identity.model or engine_identity.name or "OCR",
+        engine_identity=engine_identity,
         duration_s=timings["infer_s"],
         raw=raw,
     )

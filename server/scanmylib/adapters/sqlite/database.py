@@ -1,4 +1,4 @@
-"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, web sessions.
+"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, their readings, web sessions.
 
 The connection is only used from the event loop thread (sqlite3 enforces
 it), and no coroutine awaits inside a transaction, so every transaction is
@@ -19,7 +19,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE documents (
@@ -76,11 +76,44 @@ CREATE TABLE pages (
     in_document      INTEGER NOT NULL DEFAULT 0,
     placement        TEXT,
     rank             INTEGER NOT NULL DEFAULT 0,
+    -- null until the page's scan is in the store:
+    scan_sha256      TEXT,
+    scan_size_bytes  INTEGER,
+    -- the page's current reading, null until one is in the store:
+    reading_id       TEXT REFERENCES readings(id) ON DELETE SET NULL,
     UNIQUE (document_id, key)
 );
 
 CREATE INDEX pages_by_document ON pages (document_id, rank);
 CREATE INDEX pages_by_status ON pages (status, uploaded_ts);
+CREATE INDEX pages_by_reading ON pages (reading_id);
+
+-- One OCR result of a page, whose files the store keeps and which never changes once written.
+CREATE TABLE readings (
+    id                       TEXT PRIMARY KEY,
+    page_id                  TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    -- what the result declares of its engine, each null when it declares none:
+    engine_name              TEXT,
+    engine_model             TEXT,
+    engine_pipeline_version  TEXT,
+    -- the page's rotation when it was read, null when unknown:
+    rotation                 INTEGER CHECK (rotation IN (0, 90, 180, 270)),
+    detected_numbers         TEXT NOT NULL DEFAULT '[]',
+    summary                  TEXT,
+    created_at               TEXT NOT NULL,
+    created_ts               REAL NOT NULL
+);
+
+CREATE INDEX readings_by_page ON readings (page_id);
+
+CREATE TABLE reading_files (
+    reading_id  TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+    -- relative to the reading's folder in the store:
+    path        TEXT NOT NULL,
+    sha256      TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    PRIMARY KEY (reading_id, path)
+);
 
 CREATE TABLE sessions (
     id_hash            TEXT PRIMARY KEY,
@@ -99,6 +132,34 @@ _UPGRADES = {
 ALTER TABLE pages RENAME COLUMN position TO rank;
 ALTER TABLE pages ADD COLUMN position REAL;
 ALTER TABLE pages ADD COLUMN placement TEXT;
+""",
+    # The store: the record of each page's scan, and of its readings with their files. The columns stay null and the
+    # tables empty until the files are in the store, so the upgrade moves nothing.
+    2: """
+ALTER TABLE pages ADD COLUMN scan_sha256 TEXT;
+ALTER TABLE pages ADD COLUMN scan_size_bytes INTEGER;
+ALTER TABLE pages ADD COLUMN reading_id TEXT REFERENCES readings(id) ON DELETE SET NULL;
+CREATE INDEX pages_by_reading ON pages (reading_id);
+CREATE TABLE readings (
+    id                       TEXT PRIMARY KEY,
+    page_id                  TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    engine_name              TEXT,
+    engine_model             TEXT,
+    engine_pipeline_version  TEXT,
+    rotation                 INTEGER CHECK (rotation IN (0, 90, 180, 270)),
+    detected_numbers         TEXT NOT NULL DEFAULT '[]',
+    summary                  TEXT,
+    created_at               TEXT NOT NULL,
+    created_ts               REAL NOT NULL
+);
+CREATE INDEX readings_by_page ON readings (page_id);
+CREATE TABLE reading_files (
+    reading_id  TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,
+    sha256      TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    PRIMARY KEY (reading_id, path)
+);
 """,
 }
 

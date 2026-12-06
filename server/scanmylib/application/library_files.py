@@ -5,17 +5,28 @@ as a deleted page's does.
 
 A reading is published as second names of the files that the store keeps in the reading's folder, each under the path
 it has there: the page's Markdown at pages/<key>.md, its raw OCR result at ocr/<key>.json and its illustrations at
-images/<key>_<n>.jpg; any other path raises ReadingPathRefused, before any file is touched. Whatever stands at the
-page's Markdown, at its raw OCR result, at an illustration named after its key or at a path of the reading moves to one
-folder of the trash first. The Markdown is published last, so that its presence means that the page's OCR output is
-complete, and a publication that fails leaves the names it made. The names would survive a power loss once the reading
-is published. A page's Markdown reads as empty until it is published.
+images/<key>_<n>.jpg; any other path raises ReadingPathRefused, before any file is touched.
+
+A publication takes over the page's names: its Markdown, its raw OCR result, and every illustration named
+<key>_<n>.jpg, where n is a number, those that the reading lacks included, which it removes; no other name is one of
+the page's, whatever it starts with. A name that already is the reading's file is left as it
+is. A name that is another file of the store's folder of the page, given as stored_page, is replaced at once or removed,
+without the trash, since the store keeps that file. Whatever else stands at one of these names, a copy of the store's
+content and a symbolic link into the store included, moves to the trash first, to one folder for the whole publication.
+
+The raw OCR result and the illustrations are published first, then the names that the reading lacks are removed, and
+the Markdown is published last. On a page that has a reading, the Markdown's name goes from that reading's file to the
+new one's at once, so that the page shows a text at every moment, and a publication that fails leaves names that the
+page's current reading, published again, takes back. On a page that has none, the Markdown found at the name is taken
+away before anything else, so that the Markdown's presence means that the page's OCR output is one whole reading; a
+publication that fails there leaves the names it made, without a Markdown unless the failure came after its link. The
+names would survive a power loss once the reading is published. A page's Markdown reads as empty until it is published.
 
 A write of a document or of the index replaces a file at once, so that a reader sees the old content or the new.
-Nothing is deleted: a replaced OCR output, a deleted page and a deleted document move to the library's trash, and a
-trash method returns the folder it moved them to, or None when there was nothing to move. Only the files the api serves
-resolve, and only inside their document's folder. A failure of the disk raises OSError, and reading the Markdown of a
-document whose file is missing raises FileNotFoundError.
+Nothing is deleted: a file of someone else found at a published name, a deleted page and a deleted document move to the
+library's trash, and a trash method returns the folder it moved them to, or None when there was nothing to move. Only
+the files the api serves resolve, and only inside their document's folder. A failure of the disk raises OSError, and
+reading the Markdown of a document whose file is missing raises FileNotFoundError.
 """
 
 from __future__ import annotations
@@ -38,7 +49,16 @@ class LibraryFiles(Protocol):
     def locate_scan(self, slug: str, key: str, extension: str) -> PurePath: ...
     def publish_scan(self, slug: str, key: str, extension: str, stored_scan: PurePath) -> None: ...
     def read_page_markdown(self, slug: str, key: str) -> str: ...
-    def publish_reading(self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str]) -> None: ...
+    def publish_reading(
+        self,
+        slug: str,
+        key: str,
+        stored_reading: PurePath,
+        paths: Sequence[str],
+        *,
+        stored_page: PurePath,
+        page_has_reading: bool,
+    ) -> None: ...
     def trash_page(self, slug: str, key: str, extension: str) -> PurePath | None: ...
     def trash_document(self, slug: str) -> PurePath | None: ...
     def has_document_markdown(self, slug: str) -> bool: ...

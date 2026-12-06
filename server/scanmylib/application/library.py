@@ -448,6 +448,8 @@ class LibraryService:
                     claim.key,
                     stored_reading.folder,
                     [file.path for file in stored_reading.files],
+                    stored_page=self._store.locate_page(claim.document_id, claim.page_id),
+                    page_has_reading=page.reading_id is not None,
                 )
                 finished_at = self._clock.now()
                 reading = NewReading(
@@ -494,6 +496,8 @@ class LibraryService:
                 claim.key,
                 self._store.locate_reading(address),
                 [file.path for file in current_reading.files],
+                stored_page=self._store.locate_page(claim.document_id, claim.page_id),
+                page_has_reading=True,
             )
         # The failure that follows is the publication's, which the caller raises: this one must not replace it.
         except Exception:

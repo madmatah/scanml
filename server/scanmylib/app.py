@@ -26,6 +26,7 @@ from .application.access import Access
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
 from .application.publisher import Publisher
+from .application.reconciliation import StoreReconciliation
 from .config import Settings
 from .version import __version__
 
@@ -71,8 +72,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             library, ocr_engine, images, max_side=settings.ocr_max_side, retry_max_s=settings.ocr_retry_max_s
         )
         library.add_work_listener(ocr_loop.notify)
+        store_reconciliation = StoreReconciliation(catalog, files, store, library)
         requeued = library.start()
-        ocr_loop.start()
+        # The OCR loop starts once the store is reconciled, so that no page is read while its files are looked at.
+        store_reconciliation.start(ocr_loop.start)
         app.state.services = Services(
             settings=http_api_settings, library=library, access=access, ocr=ocr_engine, previews=HtmlPreviews()
         )
@@ -86,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            await store_reconciliation.aclose()
             await ocr_loop.aclose()
             await library.aclose()
             await ocr_client.aclose()

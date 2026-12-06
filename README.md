@@ -238,6 +238,13 @@ included, in a `store/` folder inside its trash folder, or in a trash folder of 
 and ending in `-store`, when a symbolic link or a file, not a folder, stood at the document's name, or when its
 folder already held a `store`.
 
+Each time the api starts, it checks every document's folder against `.store/`, in the background, while it already
+answers; pages wait for the end of that check to be read. A page's file that is missing from its document's folder
+comes back, as the same hard link. A file that you put at one of a page's names stays where it is, and nothing goes to
+the trash. One line of the api's log ends the check, with what it found: in the production checkout,
+`scripts/prod.sh compose logs api` shows it, as the line that starts with `store reconciled in`. A folder of
+`.store/` that the database does not name is counted in that line and left where it is.
+
 ## Backup
 
 - `LIBRARY_DIR`: the library itself, `.store/` included, with a tool that keeps hard links (`rsync -H`, for example):

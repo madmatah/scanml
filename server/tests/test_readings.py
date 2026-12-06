@@ -11,12 +11,17 @@ from scanmylib.domain.readings import (
     EngineIdentity,
     build_reading_id,
     clean_engine_identifier,
+    find_files_not_as_recorded,
     read_engine_identity,
 )
 
 MAX_IDENTIFIER_LENGTH = 64
 RANDOM_BYTES = bytes(range(0xF0, 0x100))
 TOO_FEW_RANDOM_BYTES = RANDOM_BYTES[:15]
+RAW_RESULT_PATH = "ocr/example-page.json"
+MARKDOWN_PATH = "pages/example-page.md"
+UNRECORDED_PATH = "images/example-page_1.jpg"
+RECORDED_SIZES_BYTES = {RAW_RESULT_PATH: 310, MARKDOWN_PATH: 42}
 
 
 class TestTheReadings:
@@ -127,6 +132,25 @@ class TestTheReadings:
 
             def test_should_give_an_unknown_identity(self, identity: EngineIdentity) -> None:
                 assert identity == EngineIdentity(name=None, model=None, pipeline_version=None)
+
+    class TestTheFindFilesNotAsRecordedFunction:
+        class TestWhenTheStoreKeepsEachRecordedFileUnderItsRecordedSize:
+            @pytest.fixture
+            def paths(self) -> list[str]:
+                return find_files_not_as_recorded(RECORDED_SIZES_BYTES, {**RECORDED_SIZES_BYTES, UNRECORDED_PATH: 1})
+
+            def test_should_find_none_whatever_else_the_store_keeps_beside_them(self, paths: list[str]) -> None:
+                assert paths == []
+
+        class TestWhenTheStoreLacksAFileAndKeepsAnotherUnderAnotherSize:
+            @pytest.fixture
+            def paths(self) -> list[str]:
+                return find_files_not_as_recorded(
+                    RECORDED_SIZES_BYTES, {MARKDOWN_PATH: RECORDED_SIZES_BYTES[MARKDOWN_PATH] + 1}
+                )
+
+            def test_should_find_both_since_neither_is_the_file_that_was_recorded(self, paths: list[str]) -> None:
+                assert paths == [RAW_RESULT_PATH, MARKDOWN_PATH]
 
     class TestTheBuildReadingIdFunction:
         class TestWhenGivenSixteenRandomBytes:

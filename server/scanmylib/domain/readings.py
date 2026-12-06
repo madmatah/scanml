@@ -1,8 +1,10 @@
-"""A reading's rules: its id, and the identity of the engine that made it, as its OCR result declares it."""
+"""A reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, and whether the
+store still keeps its files as they were recorded."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 _MAX_IDENTIFIER_LENGTH = 64
@@ -35,6 +37,18 @@ def read_engine_identity(declared_engine: object) -> EngineIdentity:
         model=clean_engine_identifier(declared.get("model")),
         pipeline_version=clean_engine_identifier(declared.get("pipeline_version")),
     )
+
+
+def find_files_not_as_recorded(
+    recorded_sizes_bytes: Mapping[str, int], stored_sizes_bytes: Mapping[str, int]
+) -> list[str]:
+    """A reading that the store lacks a file of, or keeps a file of under another size, is not the reading that was
+    recorded: nothing publishes it."""
+    return [
+        path
+        for path, recorded_size_bytes in recorded_sizes_bytes.items()
+        if stored_sizes_bytes.get(path) != recorded_size_bytes
+    ]
 
 
 def build_reading_id(random_bytes: bytes) -> str:

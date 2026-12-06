@@ -85,10 +85,8 @@ class FilesystemStore:
             Path(stored).unlink(missing_ok=True)
 
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan:
-        folder = self.locate_page(document_id, page_id)
-        if extension not in _SCAN_EXTENSIONS:
-            raise StorePathRefused(f"not the extension of a scan: {extension!r}")
-        scan = folder / f"{_SCAN_PREFIX}{extension}"
+        scan = self.locate_scan(document_id, page_id, extension)
+        folder = scan.parent
         self._create_folder(folder)
         if self._holds_scan(folder, scan, encoded_scan):
             # A stop may have come before the names that lead to the scan were synced.
@@ -121,6 +119,36 @@ class FilesystemStore:
             _write_read_only_file(folder / path, content)
             files.append(ReadingFile(path, hashlib.sha256(content).hexdigest(), len(content)))
         return StoredReading(folder, tuple(files))
+
+    def locate_scan(self, document_id: str, page_id: str, extension: str) -> Path:
+        folder = self.locate_page(document_id, page_id)
+        if extension not in _SCAN_EXTENSIONS:
+            raise StorePathRefused(f"not the extension of a scan: {extension!r}")
+        return folder / f"{_SCAN_PREFIX}{extension}"
+
+    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None:
+        return _measure_regular_file_bytes(self.locate_scan(document_id, page_id, extension))
+
+    def measure_reading_bytes(self, address: ReadingAddress) -> dict[str, int]:
+        folder = self.locate_reading(address)
+        sizes_bytes = {}
+        for directory, _, file_names in os.walk(folder):
+            for file_name in file_names:
+                file = Path(directory) / file_name
+                size_bytes = _measure_regular_file_bytes(file)
+                if size_bytes is not None:
+                    sizes_bytes[file.relative_to(folder).as_posix()] = size_bytes
+        return sizes_bytes
+
+    def list_document_folders(self) -> list[str]:
+        return _list_folder_names(self.root)
+
+    def list_page_folders(self, document_id: str) -> dict[str, list[str]]:
+        folder = self.locate_document(document_id)
+        return {
+            page_folder: _list_folder_names(folder / page_folder / _READINGS_FOLDER)
+            for page_folder in _list_folder_names(folder)
+        }
 
     def locate_reading(self, address: ReadingAddress) -> Path:
         page_folder = self.locate_page(address.document_id, address.page_id)
@@ -165,6 +193,22 @@ def _check_illustration_name(key: str, name: str) -> str:
     if name != f"{key}_{number}.jpg" or not _ILLUSTRATION_NUMBER.fullmatch(number):
         raise StorePathRefused(f"not the name of an illustration of the page {key}: {name!r}")
     return name
+
+
+def _measure_regular_file_bytes(path: Path) -> int | None:
+    try:
+        status = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return status.st_size if stat.S_ISREG(status.st_mode) else None
+
+
+def _list_folder_names(folder: Path) -> list[str]:
+    try:
+        with os.scandir(folder) as entries:
+            return sorted(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
 
 
 def _holds_content(path: Path, content: bytes) -> bool:

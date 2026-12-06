@@ -173,7 +173,9 @@ class Database:
         self._conn = sqlite3.connect(path, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA synchronous = NORMAL")
+        # FULL syncs the log at each commit: with NORMAL, a power loss could undo the row of a page whose receipt the
+        # phone already got, and the phone would never send that page again.
+        self._conn.execute("PRAGMA synchronous = FULL")
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA busy_timeout = 5000")
         try:

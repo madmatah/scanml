@@ -1,5 +1,6 @@
 """The PaddleOCR-VL engine (ocr/scanmylib_ocr/engines/paddleocr_vl.py): what its check of the engine's environment
-imports, against stand-ins for the engine's libraries.
+imports, against stand-ins for the engine's libraries, and the model directories it reads, against those that
+ocr/setup/install.sh downloads.
 
 Standard library only, in the sandbox's image: `scripts/check.sh ocr`.
 """
@@ -9,12 +10,21 @@ from __future__ import annotations
 import sys
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from scanmylib_ocr.config import Settings
-from scanmylib_ocr.engines.paddleocr_vl import PaddleOCRVLEngine
+from scanmylib_ocr.engines.paddleocr_vl import (
+    LAYOUT_MODEL,
+    ORIENTATION_MODEL,
+    SERVED_MODEL_NAME,
+    UNWARPING_MODEL,
+    PaddleOCRVLEngine,
+)
 
 OCR_EXTRA = "ocr"
+INSTALL_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "setup" / "install.sh"
+PADDLEX_MODELS = {"layout": LAYOUT_MODEL, "orientation": ORIENTATION_MODEL, "unwarping": UNWARPING_MODEL}
 
 
 class DependencyError(Exception):
@@ -76,6 +86,24 @@ class TheImportLibrariesMethodWhenPaddlexRefusesItsOcrExtra(unittest.TestCase):
 
     def test_should_fail_since_building_the_pipeline_would_fail_at_the_first_page(self) -> None:
         self.assertRaisesRegex(DependencyError, "`ocr` is not installed", self.import_libraries)
+
+
+class TheServedModelNameConstant(unittest.TestCase):
+    def setUp(self) -> None:
+        self.install_script = INSTALL_SCRIPT_PATH.read_text(encoding="utf-8")
+
+    def test_should_name_the_directory_that_the_installation_downloads_the_weights_to(self) -> None:
+        self.assertIn(f'local_dir="$SANDBOX/models/{SERVED_MODEL_NAME}"', self.install_script)
+
+
+class ThePaddlexModelConstants(unittest.TestCase):
+    def setUp(self) -> None:
+        self.install_script = INSTALL_SCRIPT_PATH.read_text(encoding="utf-8")
+
+    def test_should_each_name_a_model_that_the_installation_downloads_at_a_pinned_revision(self) -> None:
+        for role, model in PADDLEX_MODELS.items():
+            with self.subTest(role):
+                self.assertIn(f'"{model}": "', self.install_script)
 
 
 if __name__ == "__main__":

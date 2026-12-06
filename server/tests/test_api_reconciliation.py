@@ -8,8 +8,8 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
 
@@ -17,14 +17,26 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scanmylib.adapters.filesystem.library_files import FilesystemLibrary
-from scanmylib.adapters.sqlite.catalog import SqliteCatalog
-from scanmylib.adapters.sqlite.database import Database
 from scanmylib.application.library_files import Republication
 from scanmylib.config import Settings
 from scanmylib.domain.records import PageRecord
-from support import AUTH, create_document, page_image, running_api, upload, wait_for, wait_until_processed
+from support import (
+    AUTH,
+    FileIdentities,
+    capturing_the_reconciliation_s_log,
+    create_document,
+    identify,
+    identify_files_under,
+    page_image,
+    read_page_record,
+    running_api,
+    select_messages,
+    select_summaries,
+    upload,
+    wait_for,
+    wait_until_processed,
+)
 
-RECONCILIATION_LOGGER = "scanmylib.application.reconciliation"
 FAILING_DOCUMENT_ID = "0a000000-0000-4000-8000-000000000000"
 DOCUMENT_ID = "0b000000-0000-4000-8000-000000000000"
 UNNAMED_READING_ID = "4f000000-0000-4000-8000-000000000000"
@@ -39,58 +51,11 @@ EXPECTED_SUMMARY = (
     " 1 folder(s) of the store that no row names"
 )
 
-FileIdentities = dict[str, tuple[int, int]]
-
-
-@contextmanager
-def capturing_the_reconciliation_s_log() -> Iterator[list[logging.LogRecord]]:
-    records: list[logging.LogRecord] = []
-
-    class RecordsHandler(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            records.append(record)
-
-    logger = logging.getLogger(RECONCILIATION_LOGGER)
-    handler = RecordsHandler()
-    level = logger.level
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
-    try:
-        yield records
-    finally:
-        logger.setLevel(level)
-        logger.removeHandler(handler)
-
-
-def select_summaries(records: list[logging.LogRecord]) -> list[str]:
-    return [record.getMessage() for record in records if record.getMessage().startswith("store reconciled in ")]
-
-
-def select_messages(records: list[logging.LogRecord], level: int) -> list[str]:
-    return [record.getMessage() for record in records if record.levelno == level]
-
 
 def put_document(client: TestClient, document_id: str, title: str) -> str:
     client.put(f"/api/documents/{document_id}", json={"title": title}, headers=AUTH).raise_for_status()
     slug: str = client.get(f"/api/documents/{document_id}", headers=AUTH).json()["slug"]
     return slug
-
-
-def read_page_record(settings: Settings, page_id: str) -> PageRecord:
-    with closing(Database(settings.db_path)) as database:
-        page = SqliteCatalog(database).get_page(page_id)
-    if page is None:
-        raise LookupError(f"no page {page_id}")
-    return page
-
-
-def identify(name: Path) -> tuple[int, int]:
-    status = name.lstat()
-    return status.st_dev, status.st_ino
-
-
-def identify_files_under(folder: Path) -> FileIdentities:
-    return {path.relative_to(folder).as_posix(): identify(path) for path in folder.rglob("*") if not path.is_dir()}
 
 
 def identify_names_of_the_page(document_folder: Path, key: str) -> FileIdentities:

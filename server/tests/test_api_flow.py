@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import sqlite3
+import stat
 import threading
 import time
 import zipfile
@@ -288,6 +289,13 @@ class ExportedDocument:
     first_bad_file: str | None
     exported_scan: bytes
     exported_markdown: str
+
+
+@dataclass(frozen=True)
+class ExportOfAReadOnlyFile:
+    read_only_entry: str
+    mode_of_the_file_when_exported: int
+    modes_of_the_entries: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -810,6 +818,66 @@ class TestADocument:
 
         def test_should_hold_its_markdown(self, exported_document: ExportedDocument) -> None:
             assert "# Sample Café Guide" in exported_document.exported_markdown
+
+    class TestWhenItIsExportedWhileOneOfItsFilesIsReadOnly:
+        mode_of_the_files_the_api_writes = stat.S_IFREG | 0o644
+        read_only_mode = stat.S_IFREG | 0o444
+        files_of_a_document_of_one_read_page = (
+            "the document's Markdown",
+            "its metadata",
+            "the page's scan",
+            "its Markdown",
+            "its raw OCR result",
+            "its illustration",
+        )
+
+        @pytest.fixture(scope="class")
+        @classmethod
+        def export_of_a_read_only_file(cls, tmp_path_factory: pytest.TempPathFactory) -> ExportOfAReadOnlyFile:
+            with running_api(tmp_path_factory.mktemp("api")) as api:
+                client = api.client
+                document_id = create_document(client)
+                page = upload(client, document_id, page_image(9)).json()
+                wait_until_processed(client, document_id)
+                page_markdown = Path("pages") / f"{page['key']}.md"
+                read_only_file = api.settings.library_dir / SLUG / page_markdown
+                read_only_file.chmod(0o444)
+                export = client.get(f"/api/documents/{document_id}/export.zip?scans=1", headers=AUTH)
+                mode_of_the_file_when_exported = read_only_file.stat().st_mode
+            archive = zipfile.ZipFile(io.BytesIO(export.content))
+            return ExportOfAReadOnlyFile(
+                read_only_entry=f"{SLUG}/{page_markdown.as_posix()}",
+                mode_of_the_file_when_exported=mode_of_the_file_when_exported,
+                modes_of_the_entries={entry.filename: entry.external_attr >> 16 for entry in archive.infolist()},
+            )
+
+        def test_should_export_the_file_that_is_still_read_only_in_the_library(
+            self, export_of_a_read_only_file: ExportOfAReadOnlyFile
+        ) -> None:
+            assert (
+                export_of_a_read_only_file.read_only_entry in export_of_a_read_only_file.modes_of_the_entries,
+                export_of_a_read_only_file.mode_of_the_file_when_exported,
+            ) == (True, self.read_only_mode)
+
+        def test_should_export_every_file_of_the_document(
+            self, export_of_a_read_only_file: ExportOfAReadOnlyFile
+        ) -> None:
+            assert len(export_of_a_read_only_file.modes_of_the_entries) == len(
+                self.files_of_a_document_of_one_read_page
+            )
+
+        def test_should_give_every_entry_the_mode_of_the_files_the_api_writes_so_that_none_comes_out_read_only(
+            self, export_of_a_read_only_file: ExportOfAReadOnlyFile
+        ) -> None:
+            entries_of_another_mode = {
+                name: mode
+                for name, mode in export_of_a_read_only_file.modes_of_the_entries.items()
+                if mode != self.mode_of_the_files_the_api_writes
+            }
+            assert (len(export_of_a_read_only_file.modes_of_the_entries), entries_of_another_mode) == (
+                len(self.files_of_a_document_of_one_read_page),
+                {},
+            )
 
     class TestWhenItIsDeletedWithAPage:
         @pytest.fixture(scope="class")

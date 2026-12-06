@@ -36,6 +36,10 @@ SCAN = b"scan"
 OTHER_SCAN = b"another scan"
 SCAN_RECORD = ScanRecord(sha256=hashlib.sha256(SCAN).hexdigest(), size_bytes=len(SCAN))
 STORED_SCAN_PATH = f".store/{DOCUMENT_ID}/{PAGE_ID}/scan.jpg"
+PUBLISHED_SCAN_PATH = "example-book/scans/20261012-201530_1f000000.jpg"
+SOMEONE_S_FILE = b"a file that someone keeps"
+WRITABLE_MODE = 0o644
+WRITABLE_MODE_TEXT = "0o644"
 READING_ID = "4f000000-0000-4000-8000-000000000000"
 READING_ADDRESS = ReadingAddress(DOCUMENT_ID, PAGE_ID, READING_ID)
 READING_FOLDER = f".store/{DOCUMENT_ID}/{PAGE_ID}/readings/{READING_ID}"
@@ -197,6 +201,126 @@ def capture_written_scan(library: Path, stored_scan: StoredScan) -> WrittenScan:
         library_files=read_files_under(library),
         mode=oct(location.stat().st_mode & 0o777),
     )
+
+
+class NameState(NamedTuple):
+    file: tuple[int, int]
+    mode: str
+    link_count: int
+    content: bytes
+
+
+class AdoptedScan(NamedTuple):
+    stored_scan: StoredScan | None
+    published_file: tuple[int, int]
+    stored_file: tuple[int, int]
+    link_count: int
+    library_files: dict[str, bytes]
+    mode: str
+
+
+class ScanLeftAlone(NamedTuple):
+    stored_scan: StoredScan | None
+    stored_names: list[str]
+    target_before: NameState
+    target: NameState
+
+
+class RefusedAdoption(NamedTuple):
+    adopt_the_scan: Callable[[], StoredScan | None]
+    held_scan: Path
+    held_file: tuple[int, int]
+    published_scan: Path
+
+
+class InterruptedAdoption(NamedTuple):
+    adopt_the_scan: Callable[[], StoredScan | None]
+    message: str
+    store_root: Path
+    taker: Path
+    published_scan: Path
+
+
+def write_a_writable_file(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    path.chmod(WRITABLE_MODE)
+
+
+def capture_name(path: Path) -> NameState:
+    status = path.lstat()
+    return NameState((status.st_dev, status.st_ino), oct(status.st_mode & 0o777), status.st_nlink, path.read_bytes())
+
+
+def list_names_under(folder: Path) -> list[str]:
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*"))
+
+
+def capture_adopted_scan(library: Path, published_scan: Path, stored_scan: StoredScan | None) -> AdoptedScan:
+    stored = library / STORED_SCAN_PATH
+    return AdoptedScan(
+        stored_scan=stored_scan,
+        published_file=identify_file(published_scan),
+        stored_file=identify_file(stored),
+        link_count=stored.lstat().st_nlink,
+        library_files=read_files_under(library),
+        mode=oct(stored.lstat().st_mode & 0o777),
+    )
+
+
+def link_to_a_file_of_the_library(library: Path, published_scan: Path, bystander: Path) -> Path:
+    target = library / "example-book" / "notes.jpg"
+    write_a_writable_file(target, SOMEONE_S_FILE)
+    published_scan.symlink_to(target)
+    return target
+
+
+def link_to_a_file_outside_the_library(library: Path, published_scan: Path, bystander: Path) -> Path:
+    write_a_writable_file(bystander, SOMEONE_S_FILE)
+    published_scan.symlink_to(bystander)
+    return bystander
+
+
+def make_a_directory(library: Path, published_scan: Path, bystander: Path) -> Path:
+    write_a_writable_file(bystander, SOMEONE_S_FILE)
+    published_scan.mkdir()
+    return bystander
+
+
+def leave_free(library: Path, published_scan: Path, bystander: Path) -> Path:
+    write_a_writable_file(bystander, SOMEONE_S_FILE)
+    return bystander
+
+
+def replace_with_a_link_to(folder: Path, moved_folder: Path) -> None:
+    moved_folder.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(folder, moved_folder)
+    folder.symlink_to(moved_folder, target_is_directory=True)
+
+
+def link_the_folder_of_the_document_into_the_library(library: Path, published_scan: Path, outside: Path) -> Path:
+    replace_with_a_link_to(published_scan.parent.parent, library / "shelf" / "book")
+    return library / "shelf" / "book" / "scans" / published_scan.name
+
+
+def link_the_folder_of_the_document_out_of_the_library(library: Path, published_scan: Path, outside: Path) -> Path:
+    replace_with_a_link_to(published_scan.parent.parent, outside / "book")
+    return outside / "book" / "scans" / published_scan.name
+
+
+def link_the_folder_of_scans_out_of_the_library(library: Path, published_scan: Path, outside: Path) -> Path:
+    replace_with_a_link_to(published_scan.parent, outside / "scans")
+    return outside / "scans" / published_scan.name
+
+
+def replace_with_a_symbolic_link(name: Path, target: Path) -> None:
+    Path(name).unlink()
+    Path(name).symlink_to(target)
+
+
+def replace_with_another_file(name: Path, target: Path) -> None:
+    Path(name).unlink()
+    write_a_writable_file(Path(name), SOMEONE_S_FILE)
 
 
 def write_the_example_reading(store: FilesystemStore) -> StoredReading:
@@ -436,6 +560,292 @@ class TestTheStore:
                     self, library_files: dict[str, bytes]
                 ) -> None:
                     assert library_files == {}
+
+    class TestTheAdoptScanMethod:
+        @pytest.fixture
+        def published_scan(self, library: Path) -> Path:
+            path = library / PUBLISHED_SCAN_PATH
+            path.parent.mkdir(parents=True)
+            return path
+
+        @pytest.fixture
+        def bystander(self, tmp_path: Path) -> Path:
+            return tmp_path / "outside" / "notes.jpg"
+
+        class TestWhenTheFolderOfTheDocumentHoldsTheScanAsARegularFile:
+            @pytest.fixture
+            def adopted_scan(self, store: FilesystemStore, library: Path, published_scan: Path) -> AdoptedScan:
+                write_a_writable_file(published_scan, SCAN)
+                return capture_adopted_scan(
+                    library, published_scan, store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan)
+                )
+
+            def test_should_return_where_it_keeps_the_scan_and_the_record_of_its_content(
+                self, adopted_scan: AdoptedScan, library: Path
+            ) -> None:
+                assert adopted_scan.stored_scan == StoredScan(library / STORED_SCAN_PATH, SCAN_RECORD)
+
+            def test_should_keep_the_scan_as_the_same_file_under_a_second_name_so_that_nothing_is_copied(
+                self, adopted_scan: AdoptedScan
+            ) -> None:
+                assert (adopted_scan.stored_file, adopted_scan.link_count) == (adopted_scan.published_file, 2)
+
+            def test_should_leave_the_scan_at_its_name_in_the_folder_of_its_document(
+                self, adopted_scan: AdoptedScan
+            ) -> None:
+                assert adopted_scan.library_files == {PUBLISHED_SCAN_PATH: SCAN, STORED_SCAN_PATH: SCAN}
+
+            def test_should_make_the_scan_read_only(self, adopted_scan: AdoptedScan) -> None:
+                assert adopted_scan.mode == "0o444"
+
+            class TestWhenItIsAdoptedAgainAfterAStopThatLeftItWritable:
+                @pytest.fixture
+                def scan_adopted_again(
+                    self, store: FilesystemStore, library: Path, published_scan: Path, adopted_scan: AdoptedScan
+                ) -> AdoptedScan:
+                    published_scan.chmod(WRITABLE_MODE)
+                    return capture_adopted_scan(
+                        library, published_scan, store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan)
+                    )
+
+                def test_should_return_the_same_place_and_record(
+                    self, scan_adopted_again: AdoptedScan, adopted_scan: AdoptedScan
+                ) -> None:
+                    assert scan_adopted_again.stored_scan == adopted_scan.stored_scan
+
+                def test_should_keep_the_file_it_holds_and_make_no_other(
+                    self, scan_adopted_again: AdoptedScan, adopted_scan: AdoptedScan
+                ) -> None:
+                    assert (scan_adopted_again.stored_file, scan_adopted_again.library_files) == (
+                        adopted_scan.stored_file,
+                        adopted_scan.library_files,
+                    )
+
+                def test_should_make_the_scan_read_only_again(self, scan_adopted_again: AdoptedScan) -> None:
+                    assert scan_adopted_again.mode == "0o444"
+
+        class TestWhenTheNameOfTheScanHoldsNoRegularFile:
+            @pytest.fixture(
+                params=[
+                    link_to_a_file_of_the_library,
+                    link_to_a_file_outside_the_library,
+                    make_a_directory,
+                    leave_free,
+                ],
+                ids=[
+                    "but a symbolic link to a file of the library",
+                    "but a symbolic link to a file outside the library",
+                    "but a directory",
+                    "nor anything else",
+                ],
+            )
+            def scan_left_alone(
+                self,
+                request: pytest.FixtureRequest,
+                store: FilesystemStore,
+                library: Path,
+                published_scan: Path,
+                bystander: Path,
+            ) -> ScanLeftAlone:
+                target = request.param(library, published_scan, bystander)
+                target_before = capture_name(target)
+                stored_scan = store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan)
+                return ScanLeftAlone(stored_scan, list_names_under(store.root), target_before, capture_name(target))
+
+            def test_should_adopt_nothing(self, scan_left_alone: ScanLeftAlone) -> None:
+                assert scan_left_alone.stored_scan is None
+
+            def test_should_keep_nothing_in_the_store_for_the_page(self, scan_left_alone: ScanLeftAlone) -> None:
+                assert scan_left_alone.stored_names == []
+
+            def test_should_leave_the_file_that_a_link_leads_to_writable_and_under_its_one_name(
+                self, scan_left_alone: ScanLeftAlone
+            ) -> None:
+                assert (scan_left_alone.target_before.mode, scan_left_alone.target) == (
+                    WRITABLE_MODE_TEXT,
+                    scan_left_alone.target_before,
+                )
+
+        class TestWhenAFolderThatLeadsToTheScanIsASymbolicLink:
+            @pytest.fixture(
+                params=[
+                    link_the_folder_of_the_document_into_the_library,
+                    link_the_folder_of_the_document_out_of_the_library,
+                    link_the_folder_of_scans_out_of_the_library,
+                ],
+                ids=[
+                    "the folder of its document, to a directory of the library",
+                    "the folder of its document, to a directory outside the library",
+                    "the folder of the scans of its document",
+                ],
+            )
+            def scan_left_alone(
+                self,
+                request: pytest.FixtureRequest,
+                store: FilesystemStore,
+                library: Path,
+                published_scan: Path,
+                tmp_path: Path,
+            ) -> ScanLeftAlone:
+                write_a_writable_file(published_scan, SCAN)
+                target = request.param(library, published_scan, tmp_path / "outside")
+                target_before = capture_name(target)
+                stored_scan = store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan)
+                return ScanLeftAlone(stored_scan, list_names_under(store.root), target_before, capture_name(target))
+
+            def test_should_adopt_nothing(self, scan_left_alone: ScanLeftAlone) -> None:
+                assert scan_left_alone.stored_scan is None
+
+            def test_should_keep_nothing_in_the_store_for_the_page(self, scan_left_alone: ScanLeftAlone) -> None:
+                assert scan_left_alone.stored_names == []
+
+            def test_should_leave_the_scan_that_the_link_leads_to_writable_and_under_its_one_name(
+                self, scan_left_alone: ScanLeftAlone
+            ) -> None:
+                assert (
+                    scan_left_alone.target_before.mode,
+                    scan_left_alone.target_before.link_count,
+                    scan_left_alone.target,
+                ) == (WRITABLE_MODE_TEXT, 1, scan_left_alone.target_before)
+
+        class TestWhenTheStoreHoldsAnotherScanForThePage:
+            @pytest.fixture
+            def refused_adoption(self, store: FilesystemStore, library: Path, published_scan: Path) -> RefusedAdoption:
+                held_scan = Path(store.write_scan(DOCUMENT_ID, PAGE_ID, "jpg", OTHER_SCAN).location)
+                write_a_writable_file(published_scan, SCAN)
+                return RefusedAdoption(
+                    adopt_the_scan=lambda: store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan),
+                    held_scan=held_scan,
+                    held_file=identify_file(held_scan),
+                    published_scan=published_scan,
+                )
+
+            def test_should_refuse_the_scan(self, refused_adoption: RefusedAdoption) -> None:
+                with pytest.raises(StoreHoldsAnotherScan, match="the store holds another scan for the page"):
+                    refused_adoption.adopt_the_scan()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture(autouse=True)
+                def fail_to_adopt(self, refused_adoption: RefusedAdoption) -> None:
+                    with contextlib.suppress(StoreHoldsAnotherScan):
+                        refused_adoption.adopt_the_scan()
+
+                def test_should_keep_the_scan_it_held_since_the_store_never_overwrites_a_file(
+                    self, refused_adoption: RefusedAdoption
+                ) -> None:
+                    assert (identify_file(refused_adoption.held_scan), refused_adoption.held_scan.read_bytes()) == (
+                        refused_adoption.held_file,
+                        OTHER_SCAN,
+                    )
+
+                def test_should_leave_the_scan_that_it_did_not_adopt_writable(
+                    self, refused_adoption: RefusedAdoption
+                ) -> None:
+                    assert capture_name(refused_adoption.published_scan).mode == WRITABLE_MODE_TEXT
+
+        class TestWhenAnotherFileTakesTheNameOfTheScanWhileItIsAdopted:
+            @pytest.fixture(
+                params=[
+                    (replace_with_a_symbolic_link, os.strerror(errno.ELOOP)),
+                    (replace_with_another_file, "the scan changed while the store took it in"),
+                ],
+                ids=["a symbolic link", "another regular file"],
+            )
+            def interrupted_adoption(
+                self,
+                request: pytest.FixtureRequest,
+                store: FilesystemStore,
+                published_scan: Path,
+                bystander: Path,
+                monkeypatch: pytest.MonkeyPatch,
+            ) -> InterruptedAdoption:
+                replace_the_name, message = request.param
+                write_a_writable_file(published_scan, SCAN)
+                write_a_writable_file(bystander, SOMEONE_S_FILE)
+                link: Callable[..., None] = os.link
+
+                def replace_the_name_then_link(source: str, destination: Path, **options: object) -> None:
+                    replace_the_name(published_scan, bystander)
+                    link(source, destination, **options)
+
+                monkeypatch.setattr(os, "link", replace_the_name_then_link)
+                return InterruptedAdoption(
+                    adopt_the_scan=lambda: store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan),
+                    message=message,
+                    store_root=store.root,
+                    taker=bystander,
+                    published_scan=published_scan,
+                )
+
+            def test_should_refuse_the_file_that_it_did_not_look_at(
+                self, interrupted_adoption: InterruptedAdoption
+            ) -> None:
+                with pytest.raises(OSError, match=interrupted_adoption.message):
+                    interrupted_adoption.adopt_the_scan()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture(autouse=True)
+                def fail_to_adopt(self, interrupted_adoption: InterruptedAdoption) -> None:
+                    with contextlib.suppress(OSError):
+                        interrupted_adoption.adopt_the_scan()
+
+                def test_should_keep_no_scan_in_the_store_for_the_page(
+                    self, interrupted_adoption: InterruptedAdoption
+                ) -> None:
+                    assert [path.name for path in interrupted_adoption.store_root.rglob("*") if not path.is_dir()] == []
+
+                def test_should_leave_the_files_that_took_the_name_writable(
+                    self, interrupted_adoption: InterruptedAdoption
+                ) -> None:
+                    assert {
+                        capture_name(interrupted_adoption.taker).mode,
+                        capture_name(interrupted_adoption.published_scan.resolve()).mode,
+                    } == {WRITABLE_MODE_TEXT}
+
+    class TestTheFindLinkedFoldersMethod:
+        @pytest.fixture
+        def document_folder(self, library: Path) -> Path:
+            folder = library / "example-book"
+            (folder / "scans").mkdir(parents=True)
+            return folder
+
+        class TestWhenNoFolderOfTheDocumentIsASymbolicLink:
+            @pytest.fixture
+            def linked_folders(self, store: FilesystemStore, document_folder: Path) -> list[Path]:
+                return [Path(folder) for folder in store.find_linked_folders(document_folder)]
+
+            def test_should_find_none(self, linked_folders: list[Path]) -> None:
+                assert linked_folders == []
+
+        class TestWhenTheFolderOfTheScansIsASymbolicLink:
+            @pytest.fixture
+            def linked_folders(self, store: FilesystemStore, document_folder: Path, tmp_path: Path) -> list[Path]:
+                replace_with_a_link_to(document_folder / "scans", tmp_path / "outside" / "scans")
+                return [Path(folder) for folder in store.find_linked_folders(document_folder)]
+
+            def test_should_find_that_folder(self, linked_folders: list[Path], document_folder: Path) -> None:
+                assert linked_folders == [document_folder / "scans"]
+
+        class TestWhenTheFolderOfTheDocumentIsASymbolicLink:
+            @pytest.fixture
+            def linked_folders(self, store: FilesystemStore, document_folder: Path, tmp_path: Path) -> list[Path]:
+                replace_with_a_link_to(document_folder, tmp_path / "outside" / "book")
+                return [Path(folder) for folder in store.find_linked_folders(document_folder)]
+
+            def test_should_find_the_folder_of_the_document_alone_since_nothing_under_it_is_adopted(
+                self, linked_folders: list[Path], document_folder: Path
+            ) -> None:
+                assert linked_folders == [document_folder]
+
+    class TestTheCheckKeyMethod:
+        class TestWhenTheKeyNamesNoFileOfAPage:
+            @pytest.fixture
+            def check_the_key(self, store: FilesystemStore) -> Callable[[], None]:
+                return lambda: store.check_key("a key/of another folder")
+
+            def test_should_refuse_it(self, check_the_key: Callable[[], None]) -> None:
+                with pytest.raises(StorePathRefused, match="not the key of a page: 'a key/of another folder'"):
+                    check_the_key()
 
     class TestTheWriteReadingMethod:
         class TestWhenThePageHasNoReadingUnderTheId:

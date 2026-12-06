@@ -41,14 +41,16 @@ FAILING_DOCUMENT_ID = "0a000000-0000-4000-8000-000000000000"
 DOCUMENT_ID = "0b000000-0000-4000-8000-000000000000"
 UNNAMED_READING_ID = "4f000000-0000-4000-8000-000000000000"
 REFUSED_PAGE_ID = "page-of-an-older-library"
+REFUSED_KEY = "a key of an older library"
+REFUSED_SCAN_EXTENSION = "gif"
 REFUSED_DOCUMENT_ID = "document-of-an-older-library"
 REFUSAL_STATUS = 400
 SOMEONE_S_NOTES = b"notes that someone keeps beside the page"
 ILLUSTRATION_OF_A_FAILED_ATTEMPT = b"an illustration that a failed attempt left"
 SCAN_OF_ANOTHER_SIZE = b"a scan of another size"
 EXPECTED_SUMMARY = (
-    "1 document(s) reconciled, 1 failed, 1 page(s) without a reading, 3 file(s) of someone else left alone,"
-    " 1 folder(s) of the store that no row names"
+    "1 document(s) reconciled, 1 failed, 0 scan(s) adopted, 1 page(s) without a reading,"
+    " 3 file(s) of someone else left alone, 1 folder(s) of the store that no row names"
 )
 
 
@@ -262,10 +264,34 @@ def rename_document_in_the_database(settings: Settings, document_id: str, new_do
         connection.execute("UPDATE pages SET document_id = ? WHERE document_id = ?", (new_document_id, document_id))
 
 
+def give_the_page_a_refused_id(settings: Settings, page: PageRecord) -> str:
+    rename_page_in_the_database(settings, page.id, REFUSED_PAGE_ID)
+    return page.key
+
+
+def give_the_page_a_refused_key(settings: Settings, page: PageRecord) -> str:
+    with closing(sqlite3.connect(settings.db_path)) as connection, connection:
+        connection.execute("UPDATE pages SET key = ? WHERE id = ?", (REFUSED_KEY, page.id))
+    return REFUSED_KEY
+
+
+def give_the_page_a_refused_scan_extension(settings: Settings, page: PageRecord) -> str:
+    with closing(sqlite3.connect(settings.db_path)) as connection, connection:
+        connection.execute("UPDATE pages SET scan_ext = ? WHERE id = ?", (REFUSED_SCAN_EXTENSION, page.id))
+    return page.key
+
+
+REFUSED_NAMES = {
+    "its id": give_the_page_a_refused_id,
+    "its key": give_the_page_a_refused_key,
+    "the extension of its scan": give_the_page_a_refused_scan_extension,
+}
+
+
 @dataclass(frozen=True)
 class LibraryWithRefusedIds:
-    key_of_the_refused_page: str
-    names_of_the_refused_page: FileIdentities
+    logged_keys_of_the_refused_pages: dict[str, str]
+    names_of_the_refused_pages: dict[str, FileIdentities]
     other_page_of_its_document: ReconciledPage
     names_of_the_page_of_the_refused_document: FileIdentities
     warnings: list[str]
@@ -279,26 +305,35 @@ def library_with_refused_ids(tmp_path_factory: pytest.TempPathFactory) -> Librar
         settings = api.settings
         slug = put_document(api.client, DOCUMENT_ID, "Sample Café Guide")
         refused_slug = put_document(api.client, FAILING_DOCUMENT_ID, "Failing Atlas")
-        page_ids = [upload(api.client, DOCUMENT_ID, page_image(number)).json()["id"] for number in (1, 2)]
-        page_ids.append(upload(api.client, FAILING_DOCUMENT_ID, page_image(3)).json()["id"])
+        page_ids = [upload(api.client, DOCUMENT_ID, page_image(number)).json()["id"] for number in (1, 2, 3, 4)]
+        page_ids.append(upload(api.client, FAILING_DOCUMENT_ID, page_image(5)).json()["id"])
         wait_until_processed(api.client, DOCUMENT_ID)
         wait_until_processed(api.client, FAILING_DOCUMENT_ID)
-    refused_page, other_page, page_of_the_refused_document = (
+    *refused_pages, other_page, page_of_the_refused_document = (
         read_page_record(settings, page_id) for page_id in page_ids
     )
     document_folder = settings.library_dir / slug
     refused_document_folder = settings.library_dir / refused_slug
-    rename_page_in_the_database(settings, refused_page.id, REFUSED_PAGE_ID)
+    logged_keys_of_the_refused_pages = {
+        refused_name: give_the_page_the_refused_name(settings, refused_page)
+        for (refused_name, give_the_page_the_refused_name), refused_page in zip(
+            REFUSED_NAMES.items(), refused_pages, strict=True
+        )
+    }
     rename_document_in_the_database(settings, FAILING_DOCUMENT_ID, REFUSED_DOCUMENT_ID)
-    remove_the_names_of_the_page(document_folder, refused_page.key)
+    for refused_page in refused_pages:
+        remove_the_names_of_the_page(document_folder, refused_page.key)
     remove_the_names_of_the_page(document_folder, other_page.key)
     remove_the_names_of_the_page(refused_document_folder, page_of_the_refused_document.key)
 
     with capturing_the_reconciliation_s_log() as records, running_api(directory):
         wait_for(lambda: select_summaries(records))
     return LibraryWithRefusedIds(
-        key_of_the_refused_page=refused_page.key,
-        names_of_the_refused_page=identify_names_of_the_page(document_folder, refused_page.key),
+        logged_keys_of_the_refused_pages=logged_keys_of_the_refused_pages,
+        names_of_the_refused_pages={
+            refused_name: identify_names_of_the_page(document_folder, refused_page.key)
+            for refused_name, refused_page in zip(REFUSED_NAMES, refused_pages, strict=True)
+        },
         other_page_of_its_document=capture_reconciled_page(settings, document_folder, other_page),
         names_of_the_page_of_the_refused_document=identify_names_of_the_page(
             refused_document_folder, page_of_the_refused_document.key
@@ -445,16 +480,23 @@ class TestALibraryWhoseApiStartsAgain:
                 page = restarted_library.page_of_the_failing_document_once_restarted_again
                 assert (len(page.names), page.names) == (4, page.recorded_files)
 
-    class TestWhenARowHoldsAPageIdThatTheStoreBuildsNoPathFrom:
-        def test_should_log_the_page_with_the_id_of_its_document(
+    class TestWhenARowHoldsANameOfAPageThatTheStoreBuildsNoPathFrom:
+        def test_should_log_the_page_with_the_id_of_its_document_whichever_of_its_names_is_refused(
             self, library_with_refused_ids: LibraryWithRefusedIds
         ) -> None:
-            key = library_with_refused_ids.key_of_the_refused_page
-            warnings = [warning for warning in library_with_refused_ids.warnings if "under its id" in warning]
-            assert [warning.split(":")[0] for warning in warnings] == [f"page {key} of the document {DOCUMENT_ID}"]
+            keys = library_with_refused_ids.logged_keys_of_the_refused_pages
+            warnings = [warning for warning in library_with_refused_ids.warnings if "builds no path from" in warning]
+            assert (list(keys), sorted(warning.split(":")[0] for warning in warnings)) == (
+                list(REFUSED_NAMES),
+                sorted(f"page {key} of the document {DOCUMENT_ID}" for key in keys.values()),
+            )
 
         def test_should_leave_the_page_as_it_is(self, library_with_refused_ids: LibraryWithRefusedIds) -> None:
-            assert library_with_refused_ids.names_of_the_refused_page == {}
+            assert library_with_refused_ids.names_of_the_refused_pages == {
+                "its id": {},
+                "its key": {},
+                "the extension of its scan": {},
+            }
 
         def test_should_reconcile_the_other_pages_of_its_document(
             self, library_with_refused_ids: LibraryWithRefusedIds

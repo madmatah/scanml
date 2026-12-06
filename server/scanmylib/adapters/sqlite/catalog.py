@@ -20,6 +20,7 @@ from ...domain.records import (
     PageClaim,
     PageRecord,
     ReadingRecord,
+    ScanRecord,
 )
 from .database import Database
 from .rows import (
@@ -192,6 +193,12 @@ class SqliteCatalog:
                 page.scan_record.sha256,
                 page.scan_record.size_bytes,
             ),
+        )
+
+    def record_scan(self, page_id: str, scan_record: ScanRecord) -> None:
+        self._database.execute(
+            "UPDATE pages SET scan_sha256 = ?, scan_size_bytes = ? WHERE id = ?",
+            (scan_record.sha256, scan_record.size_bytes, page_id),
         )
 
     def update_page(self, page_id: str, changes: PageChanges) -> None:

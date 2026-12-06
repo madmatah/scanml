@@ -239,7 +239,10 @@ and ending in `-store`, when a symbolic link or a file, not a folder, stood at t
 folder already held a `store`.
 
 Each time the api starts, it checks every document's folder against `.store/`, in the background, while it already
-answers; pages wait for the end of that check to be read. A page's file that is missing from its document's folder
+answers; pages wait for the end of that check to be read. On a library written before `.store/` existed, that check
+first takes each scan into `.store/`: the file in `scans/` stays where it is, gains its second name there and becomes
+read-only, and nothing is copied. A scan that is a symbolic link, or anything but a regular file, is left as it is,
+with a line in the log, and so is every scan of a book whose folder, or whose `scans/`, is a symbolic link. A page's file that is missing from its document's folder
 comes back, as the same hard link. A file that you put at one of a page's names stays where it is, and nothing goes to
 the trash. One line of the api's log ends the check, with what it found: in the production checkout,
 `scripts/prod.sh compose logs api` shows it, as the line that starts with `store reconciled in`. A folder of

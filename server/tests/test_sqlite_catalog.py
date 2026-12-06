@@ -694,6 +694,30 @@ class TestTheSqliteCatalog:
             def test_should_claim_none_once_every_queued_page_is_claimed(self, claimed_pages: ClaimedPages) -> None:
                 assert claimed_pages.claim_once_none_is_queued is None
 
+    class TestTheRecordScanMethod:
+        class TestWhenAPageOfAnOlderLibraryHasNoRecordOfItsScan:
+            @pytest.fixture
+            def scan_records(self, tmp_path: Path) -> list[ScanRecord | None]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    insert_document(database, DOCUMENT_ID, updated_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS)
+                    for rank, page_id in enumerate((FIRST_TIED_PAGE_ID, SECOND_TIED_PAGE_ID)):
+                        insert_page(
+                            database,
+                            DOCUMENT_ID,
+                            page_id,
+                            status="done",
+                            rank=rank,
+                            captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
+                        )
+                    catalog = SqliteCatalog(database)
+                    catalog.record_scan(FIRST_TIED_PAGE_ID, SCAN_RECORD)
+                    return [page.scan_record for page in catalog.list_pages(DOCUMENT_ID)]
+
+            def test_should_give_the_page_the_record_and_leave_the_other_pages_without_one(
+                self, scan_records: list[ScanRecord | None]
+            ) -> None:
+                assert scan_records == [SCAN_RECORD, None]
+
     class TestTheRequeuePageMethod:
         class TestWhenItsReadingFailed:
             @pytest.fixture

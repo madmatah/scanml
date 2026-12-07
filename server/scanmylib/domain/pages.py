@@ -1,4 +1,5 @@
-"""A page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects."""
+"""A page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects, and the
+rotation and the moment of an OCR output that an older library holds."""
 
 from __future__ import annotations
 
@@ -46,6 +47,26 @@ def summarize_ocr(
         "images": image_count,
         "chars": len(markdown),
     }
+
+
+def recall_rotation_of_ocr_output(status: str, rotation_degrees: int) -> int | None:
+    """The rotation under which the OCR output that a page shows was read, for an output that nothing recorded it
+    for: the page's own once it is read, and unknown otherwise, since a page queued again after a rotation still
+    shows the output of its earlier one."""
+    return rotation_degrees if status == "done" else None
+
+
+def date_ocr_output(summary: OcrSummary | None, found_at: datetime) -> datetime:
+    """The moment an OCR output was made, for an output that nothing dated: the one its page's summary gives, and
+    the moment it was found when the page has no summary, or one whose moment does not read."""
+    written_moment = None if summary is None else summary.get("at")
+    if not isinstance(written_moment, str):
+        return found_at
+    try:
+        moment = datetime.fromisoformat(written_moment)
+    except ValueError:
+        return found_at
+    return found_at if moment.utcoffset() is None else moment
 
 
 def should_detect_orientation(rotation_degrees: int) -> bool:

@@ -9,9 +9,12 @@ import pytest
 
 from scanmylib.domain.readings import (
     EngineIdentity,
+    FileIdentity,
     build_reading_id,
+    choose_folder_to_adopt,
     clean_engine_identifier,
     find_files_not_as_recorded,
+    holds_whole_output,
     read_engine_identity,
 )
 
@@ -22,6 +25,17 @@ RAW_RESULT_PATH = "ocr/example-page.json"
 MARKDOWN_PATH = "pages/example-page.md"
 UNRECORDED_PATH = "images/example-page_1.jpg"
 RECORDED_SIZES_BYTES = {RAW_RESULT_PATH: 310, MARKDOWN_PATH: 42}
+RAW_RESULT = FileIdentity(device=1, inode=11)
+ILLUSTRATION = FileIdentity(device=1, inode=12)
+PUBLISHED_FILES = {
+    UNRECORDED_PATH: ILLUSTRATION,
+    RAW_RESULT_PATH: RAW_RESULT,
+    MARKDOWN_PATH: FileIdentity(device=1, inode=13),
+}
+WHOLE_FOLDER = "4a000000-0000-4000-8000-000000000000"
+PARTIAL_FOLDER = "4b000000-0000-4000-8000-000000000000"
+EMPTY_FOLDER = "4c000000-0000-4000-8000-000000000000"
+OTHER_FOLDER = "4d000000-0000-4000-8000-000000000000"
 
 
 class TestTheReadings:
@@ -151,6 +165,98 @@ class TestTheReadings:
 
             def test_should_find_both_since_neither_is_the_file_that_was_recorded(self, paths: list[str]) -> None:
                 assert paths == [RAW_RESULT_PATH, MARKDOWN_PATH]
+
+    class TestTheHoldsWholeOutputFunction:
+        class TestWhenTheMarkdownOfThePageIsPublished:
+            @pytest.fixture
+            def is_whole(self) -> bool:
+                return holds_whole_output(MARKDOWN_PATH, PUBLISHED_FILES)
+
+            def test_should_take_the_output_for_one_whole_result_since_the_markdown_is_written_last(
+                self, is_whole: bool
+            ) -> None:
+                assert is_whole is True
+
+        class TestWhenOnlyTheRawResultAndAnIllustrationArePublished:
+            @pytest.fixture
+            def is_whole(self) -> bool:
+                return holds_whole_output(MARKDOWN_PATH, {RAW_RESULT_PATH: RAW_RESULT, UNRECORDED_PATH: ILLUSTRATION})
+
+            def test_should_not_take_them_for_a_result_since_a_failed_attempt_leaves_them(self, is_whole: bool) -> None:
+                assert is_whole is False
+
+    class TestTheChooseFolderToAdoptFunction:
+        class TestWhenTheStoreHoldsNoUnnamedFolderForThePage:
+            @pytest.fixture
+            def folder(self) -> str | None:
+                return choose_folder_to_adopt(MARKDOWN_PATH, PUBLISHED_FILES, {})
+
+            def test_should_choose_none_so_that_a_new_folder_is_made(self, folder: str | None) -> None:
+                assert folder is None
+
+        class TestWhenAFolderHoldsEachPublishedFileUnderItsPath:
+            @pytest.fixture
+            def folder(self) -> str | None:
+                return choose_folder_to_adopt(MARKDOWN_PATH, PUBLISHED_FILES, {WHOLE_FOLDER: PUBLISHED_FILES})
+
+            def test_should_choose_it_so_that_the_output_is_not_kept_twice(self, folder: str | None) -> None:
+                assert folder == WHOLE_FOLDER
+
+        class TestWhenAFolderHoldsNoFile:
+            @pytest.fixture
+            def folder(self) -> str | None:
+                return choose_folder_to_adopt(MARKDOWN_PATH, PUBLISHED_FILES, {EMPTY_FOLDER: {}})
+
+            def test_should_not_choose_it_since_a_write_that_failed_at_its_first_file_leaves_one(
+                self, folder: str | None
+            ) -> None:
+                assert folder is None
+
+        class TestWhenAFolderHoldsAnotherFileAtAPublishedPath:
+            @pytest.fixture
+            def folder(self) -> str | None:
+                files_of_another_reading = {**PUBLISHED_FILES, RAW_RESULT_PATH: FileIdentity(1, 99)}
+                return choose_folder_to_adopt(MARKDOWN_PATH, PUBLISHED_FILES, {OTHER_FOLDER: files_of_another_reading})
+
+            def test_should_not_choose_it_since_it_is_another_reading(self, folder: str | None) -> None:
+                assert folder is None
+
+        class TestWhenAFolderHoldsAFileThatIsNotPublished:
+            @pytest.fixture
+            def folder(self) -> str | None:
+                files_with_another_illustration = {**PUBLISHED_FILES, "images/example-page_2.jpg": FileIdentity(1, 98)}
+                return choose_folder_to_adopt(
+                    MARKDOWN_PATH, PUBLISHED_FILES, {OTHER_FOLDER: files_with_another_illustration}
+                )
+
+            def test_should_not_choose_it_since_it_is_another_reading(self, folder: str | None) -> None:
+                assert folder is None
+
+        class TestWhenAPartialFolderStandsBesideAWholeOne:
+            @pytest.fixture(
+                params=[(PARTIAL_FOLDER, WHOLE_FOLDER), (WHOLE_FOLDER, PARTIAL_FOLDER)],
+                ids=["the partial one first", "the whole one first"],
+            )
+            def folder(self, request: pytest.FixtureRequest) -> str | None:
+                files_of_each_folder = {PARTIAL_FOLDER: {RAW_RESULT_PATH: RAW_RESULT}, WHOLE_FOLDER: PUBLISHED_FILES}
+                return choose_folder_to_adopt(
+                    MARKDOWN_PATH, PUBLISHED_FILES, {name: files_of_each_folder[name] for name in request.param}
+                )
+
+            def test_should_choose_the_one_that_holds_the_markdown(self, folder: str | None) -> None:
+                assert folder == WHOLE_FOLDER
+
+        class TestWhenOnlyAPartialFolderMatches:
+            @pytest.fixture
+            def folder(self) -> str | None:
+                return choose_folder_to_adopt(
+                    MARKDOWN_PATH, PUBLISHED_FILES, {PARTIAL_FOLDER: {RAW_RESULT_PATH: RAW_RESULT}}
+                )
+
+            def test_should_choose_it_so_that_an_adoption_that_stopped_midway_is_completed(
+                self, folder: str | None
+            ) -> None:
+                assert folder == PARTIAL_FOLDER
 
     class TestTheBuildReadingIdFunction:
         class TestWhenGivenSixteenRandomBytes:

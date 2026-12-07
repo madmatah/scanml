@@ -16,6 +16,7 @@ from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
     DocumentRecord,
+    OcrSummary,
     PageChanges,
     PageClaim,
     PageRecord,
@@ -42,6 +43,10 @@ _LAYOUT_COLUMNS = (
     "placement",
     "rank",
 )
+
+
+def _encode_summary(summary: OcrSummary | None) -> str | None:
+    return None if summary is None else json.dumps(summary)
 
 
 class SqliteCatalog:
@@ -259,35 +264,46 @@ class SqliteCatalog:
             )
             if is_current is None:
                 return False
-            detected_numbers = json.dumps(list(reading.detected_numbers))
-            summary = json.dumps(reading.summary)
-            self._database.execute(
-                "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
-                " detected_numbers, summary, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    reading.id,
-                    claim.page_id,
-                    reading.engine.name,
-                    reading.engine.model,
-                    reading.engine.pipeline_version,
-                    reading.rotation,
-                    detected_numbers,
-                    summary,
-                    timestamps.iso(reading.created_at),
-                    reading.created_at.timestamp(),
-                ),
-            )
-            for file in reading.files:
-                self._database.execute(
-                    "INSERT INTO reading_files (reading_id, path, sha256, size_bytes) VALUES (?, ?, ?, ?)",
-                    (reading.id, file.path, file.sha256, file.size_bytes),
-                )
+            self._insert_reading(claim.page_id, reading)
             self._database.execute(
                 "UPDATE pages SET status = 'done', error = NULL, attempts = 0,"
                 " detected_numbers = ?, ocr = ?, reading_id = ? WHERE id = ?",
-                (detected_numbers, summary, reading.id, claim.page_id),
+                (
+                    json.dumps(list(reading.detected_numbers)),
+                    _encode_summary(reading.summary),
+                    reading.id,
+                    claim.page_id,
+                ),
             )
             return True
+
+    def adopt_reading(self, page_id: str, reading: NewReading) -> None:
+        with self._database.transaction():
+            self._insert_reading(page_id, reading)
+            self._database.execute("UPDATE pages SET reading_id = ? WHERE id = ?", (reading.id, page_id))
+
+    def _insert_reading(self, page_id: str, reading: NewReading) -> None:
+        self._database.execute(
+            "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
+            " detected_numbers, summary, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                reading.id,
+                page_id,
+                reading.engine.name,
+                reading.engine.model,
+                reading.engine.pipeline_version,
+                reading.rotation,
+                json.dumps(list(reading.detected_numbers)),
+                _encode_summary(reading.summary),
+                timestamps.iso(reading.created_at),
+                reading.created_at.timestamp(),
+            ),
+        )
+        for file in reading.files:
+            self._database.execute(
+                "INSERT INTO reading_files (reading_id, path, sha256, size_bytes) VALUES (?, ?, ?, ?)",
+                (reading.id, file.path, file.sha256, file.size_bytes),
+            )
 
     def get_reading(self, reading_id: str) -> ReadingRecord | None:
         row = self._database.one("SELECT * FROM readings WHERE id = ?", (reading_id,))

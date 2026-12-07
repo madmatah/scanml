@@ -7,6 +7,17 @@ the store. Only a regular file is adopted, read without following a link: whatev
 nothing, is logged and left as it is. A document whose folder is a symbolic link, or whose folder of scans is one, is
 logged with its id, and nothing is adopted from that folder, whose names stay as they are.
 
+It adopts in the same way, as its first reading, the OCR output of each page that has no reading and whose Markdown
+its document's folder holds: the Markdown, the raw OCR result and the illustrations gain a second name in a reading
+folder of the store, the Markdown last, and become read-only. The Markdown's presence tells a whole output, so a page
+without it gets no reading, whatever else stands at its names. The reading folder is the one that those files
+already are, when the store holds one that no row names, as a stop before the rows, or a reading written before the
+database was put back, leaves it; otherwise a new one, under a new id. The reading records the identity that its own
+raw OCR result declares of its engine, unknown when it declares none, and, read from the page's row in the
+transaction that records it, the page's detected numbers and summary, its rotation when the page is read, and the
+moment of its summary, or of the adoption without one. The same rule holds for the folders: nothing is adopted from
+a folder of the document, of its Markdown, raw results or illustrations, that is a symbolic link.
+
 In the same pass it publishes again the scan and the current reading that the catalog
 records for each page, so that a folder that lost a page's files, or was left on another reading of the page, shows
 the recorded one again. It sends nothing to the trash, and leaves a file of someone else where it is. A page whose
@@ -29,13 +40,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Mapping, Sequence
+import secrets
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
 
-from ..domain.readings import find_files_not_as_recorded
-from ..domain.records import DocumentRecord, PageRecord, ReadingRecord, ScanRecord
-from .catalog import Catalog
+from ..domain.pages import date_ocr_output, recall_rotation_of_ocr_output
+from ..domain.readings import (
+    EngineIdentity,
+    build_reading_id,
+    choose_folder_to_adopt,
+    find_files_not_as_recorded,
+    holds_whole_output,
+    read_engine_identity,
+)
+from ..domain.records import DocumentRecord, PageRecord, ReadingFile, ReadingRecord, ScanRecord
+from .catalog import Catalog, NewReading
+from .clock import Clock
 from .library import LibraryService
 from .library_files import LibraryFiles, Republication
 from .store import ReadingAddress, Store, StorePathRefused
@@ -46,23 +67,41 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class _DocumentOutcome:
     adopted_scan_count: int = 0
+    adopted_reading_count: int = 0
     unread_page_count: int = 0
     changed_path_count: int = 0
     path_left_alone_count: int = 0
 
 
 @dataclass(frozen=True)
+class _AdoptedReading:
+    id: str
+    engine: EngineIdentity
+    files: tuple[ReadingFile, ...]
+
+
+@dataclass(frozen=True)
+class _PublishedDocument:
+    folder: PurePath
+    linked_folders: Sequence[PurePath]
+
+
+@dataclass(frozen=True)
 class _PageOutcome:
     adopted_scan_record: ScanRecord | None = None
+    adopted_reading: _AdoptedReading | None = None
     republications: tuple[Republication, ...] = ()
 
 
 class StoreReconciliation:
-    def __init__(self, catalog: Catalog, files: LibraryFiles, store: Store, library: LibraryService) -> None:
+    def __init__(
+        self, catalog: Catalog, files: LibraryFiles, store: Store, library: LibraryService, clock: Clock
+    ) -> None:
         self._catalog = catalog
         self._files = files
         self._store = store
         self._library = library
+        self._clock = clock
         self._task: asyncio.Task[None] | None = None
 
     def start(self, run_once_ended: Callable[[], None]) -> None:
@@ -87,26 +126,33 @@ class StoreReconciliation:
         try:
             for document_id in sorted(self._catalog.list_document_ids()):
                 try:
-                    outcomes.append(await self._reconcile_document(document_id))
+                    outcome = await self._reconcile_document(document_id)
                 # Whatever fails in one document, a disk error or a file the api may not link, the others are
                 # reconciled, and the next start tries this one again.
                 except Exception:
                     log.exception("document %s: cannot reconcile its folder with the store", document_id)
                     failed_document_ids.append(document_id)
-                # The start asked for the document's assembly before its pages had their files back.
-                self._library.schedule_assembly(document_id)
+                    # The failure may have come after some of the document's names were made again.
+                    self._library.schedule_assembly(document_id)
+                    continue
+                outcomes.append(outcome)
+                if outcome.changed_path_count:
+                    # The start asked for the document's assembly before its pages had their files back. Nothing
+                    # else calls for one: an adoption changes no name and no content of the document's folder.
+                    self._library.schedule_assembly(document_id)
             unnamed_folder_count = await self._count_unnamed_folders()
         # The pages that wait must be read all the same: the reconciliation ends, and says what stopped it.
         except Exception:
             log.exception("the reconciliation of the store stopped before its end")
         log.info(
-            "store reconciled in %.1f s: %d document(s) reconciled, %d failed, %d scan(s) adopted,"
+            "store reconciled in %.1f s: %d document(s) reconciled, %d failed, %d scan(s) and %d reading(s) adopted,"
             " %d page(s) without a reading, %d file(s) of someone else left alone,"
             " %d folder(s) of the store that no row names",
             read_time() - started_at,
             len(outcomes),
             len(failed_document_ids),
             sum(outcome.adopted_scan_count for outcome in outcomes),
+            sum(outcome.adopted_reading_count for outcome in outcomes),
             sum(outcome.unread_page_count for outcome in outcomes),
             sum(outcome.path_left_alone_count for outcome in outcomes),
             unnamed_folder_count,
@@ -119,9 +165,8 @@ class StoreReconciliation:
                 return _DocumentOutcome()
             self._store.locate_document(document_id)
             pages = self._catalog.list_pages(document_id)
-            linked_folders = await asyncio.to_thread(
-                self._store.find_linked_folders, self._files.locate_document(document.slug)
-            )
+            published_folder = self._files.locate_document(document.slug)
+            linked_folders = await asyncio.to_thread(self._store.find_linked_folders, published_folder)
             for linked_folder in linked_folders:
                 log.warning(
                     "document %s: %s is a symbolic link: nothing is adopted from it, and the names it holds stay as"
@@ -129,28 +174,43 @@ class StoreReconciliation:
                     document.id,
                     linked_folder,
                 )
+            published_document = _PublishedDocument(published_folder, linked_folders)
             republications: list[Republication] = []
             adopted_scan_records: dict[str, ScanRecord] = {}
+            adopted_readings: dict[str, _AdoptedReading] = {}
             for page in pages:
                 reading = None if page.reading_id is None else self._catalog.get_reading(page.reading_id)
+                named_reading_ids = [] if page.reading_id is not None else self._catalog.list_reading_ids(page.id)
                 # One page for each call into a thread: a shutdown, which cannot stop a thread, waits for one page.
-                page_outcome = await asyncio.to_thread(self._reconcile_page, document, page, reading, linked_folders)
+                page_outcome = await asyncio.to_thread(
+                    self._reconcile_page, document, page, reading, named_reading_ids, published_document
+                )
                 republications += page_outcome.republications
                 if page_outcome.adopted_scan_record is not None:
                     adopted_scan_records[page.id] = page_outcome.adopted_scan_record
+                if page_outcome.adopted_reading is not None:
+                    adopted_readings[page.id] = page_outcome.adopted_reading
             # One transaction for the document, once its files are in the store: a stop before it leaves no row
             # ahead of a file, and the next start finds the same files in the store and records them.
             with self._catalog.open_transaction():
                 for page_id, scan_record in adopted_scan_records.items():
                     self._catalog.record_scan(page_id, scan_record)
+                for page_id, adopted_reading in adopted_readings.items():
+                    self._record_adopted_reading(page_id, adopted_reading)
         outcome = _DocumentOutcome(
             adopted_scan_count=len(adopted_scan_records),
-            unread_page_count=sum(page.reading_id is None for page in pages),
+            adopted_reading_count=len(adopted_readings),
+            unread_page_count=sum(page.reading_id is None for page in pages) - len(adopted_readings),
             changed_path_count=sum(len(republication.changed_paths) for republication in republications),
             path_left_alone_count=sum(len(republication.paths_left_alone) for republication in republications),
         )
-        if adopted_scan_records:
-            log.info("document %s: %d scan(s) adopted into the store", document.slug, len(adopted_scan_records))
+        if adopted_scan_records or adopted_readings:
+            log.info(
+                "document %s: %d scan(s) and %d reading(s) adopted into the store",
+                document.slug,
+                len(adopted_scan_records),
+                len(adopted_readings),
+            )
         if outcome.changed_path_count or outcome.path_left_alone_count:
             log.info(
                 "document %s: %d name(s) made again or removed, %d file(s) of someone else left alone",
@@ -160,12 +220,32 @@ class StoreReconciliation:
             )
         return outcome
 
+    def _record_adopted_reading(self, page_id: str, adopted_reading: _AdoptedReading) -> None:
+        # Read here, in the transaction, and not when the page's files were looked at: the page may have been
+        # queued again since, without the document's lock, and the rotation recorded must be that of its OCR output.
+        page = self._catalog.get_page(page_id)
+        if page is None:
+            raise LookupError(f"the page {page_id} left the catalog while its document was held")
+        self._catalog.adopt_reading(
+            page_id,
+            NewReading(
+                id=adopted_reading.id,
+                engine=adopted_reading.engine,
+                rotation=recall_rotation_of_ocr_output(page.status, page.rotation),
+                detected_numbers=page.detected_numbers,
+                summary=page.ocr,
+                created_at=date_ocr_output(page.ocr, self._clock.now()),
+                files=adopted_reading.files,
+            ),
+        )
+
     def _reconcile_page(
         self,
         document: DocumentRecord,
         page: PageRecord,
         reading: ReadingRecord | None,
-        linked_folders: Sequence[PurePath],
+        named_reading_ids: Collection[str],
+        published_document: _PublishedDocument,
     ) -> _PageOutcome:
         try:
             stored_page = self._store.locate_page(document.id, page.id)
@@ -180,9 +260,45 @@ class StoreReconciliation:
                 exc,
             )
             return _PageOutcome()
-        adopted_scan_record = self._adopt_scan(document, page, linked_folders) if page.scan_record is None else None
+        adopted_scan_record = (
+            self._adopt_scan(document, page, published_document.linked_folders) if page.scan_record is None else None
+        )
+        adopted_reading = (
+            self._adopt_reading(document, page, named_reading_ids, published_document.folder)
+            if page.reading_id is None
+            else None
+        )
         republications = self._publish_page_again(document, page, reading, stored_page)
-        return _PageOutcome(adopted_scan_record, tuple(republications))
+        return _PageOutcome(adopted_scan_record, adopted_reading, tuple(republications))
+
+    def _adopt_reading(
+        self,
+        document: DocumentRecord,
+        page: PageRecord,
+        named_reading_ids: Collection[str],
+        published_folder: PurePath,
+    ) -> _AdoptedReading | None:
+        ocr_output = self._store.identify_published_ocr_output(page.key, published_folder)
+        for path in ocr_output.paths_left_alone:
+            log.warning(
+                "page %s of %s: its folder holds no regular file at %s: what stands at that name is not adopted, and"
+                " is left as it is",
+                page.key,
+                document.slug,
+                path,
+            )
+        if not holds_whole_output(ocr_output.markdown_path, ocr_output.files):
+            return None
+        unnamed_folders = {
+            reading_id: stored_files
+            for reading_id, stored_files in self._store.identify_reading_folders(document.id, page.id).items()
+            if reading_id not in named_reading_ids
+        }
+        reading_id = choose_folder_to_adopt(ocr_output.markdown_path, ocr_output.files, unnamed_folders)
+        address = ReadingAddress(document.id, page.id, reading_id or build_reading_id(secrets.token_bytes(16)))
+        stored_reading = self._store.adopt_reading(address, page.key, published_folder, ocr_output.files)
+        engine = read_engine_identity(self._store.read_declared_engine(address, page.key))
+        return _AdoptedReading(address.reading_id, engine, stored_reading.files)
 
     def _adopt_scan(
         self, document: DocumentRecord, page: PageRecord, linked_folders: Sequence[PurePath]

@@ -15,10 +15,13 @@ it as being read, and returns its claim, or None when no page is queued. A claim
 under the claim's generation: only then does ending its attempt record the outcome, or completing its page record its
 reading, and each says whether it did. Completing a page records the reading with its files, makes it the page's
 current reading, and marks the page read, with its attempts cleared and, as its own, the reading's detected numbers and
-summary: all of it together, or nothing when the claim is no longer current. A reading that does not exist reads as
-None, a reading goes with its page, and the readings of a page are all those recorded for it, its current one and the
-earlier ones. Requeueing a page queues it for reading again, with its error and its attempts
-cleared, under a new generation, so that no claim taken before is current; it keeps its current reading. A
+summary: all of it together, or nothing when the claim is no longer current. Adopting a reading records, with its
+files, the reading that the OCR output of a page of an older library already is, and makes it the page's current
+reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its summary
+included, and a reading whose rotation or summary is unknown is recorded without one. A reading that does not exist
+reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current one
+and the earlier ones. Requeueing a page queues it for reading again, with its error and its attempts cleared, under a
+new generation, so that no claim taken before is current; it keeps its current reading. A
 transaction's changes take effect together when its block ends, or none of them when it raises, and a transaction
 opened inside another joins it. The catalog is called from the event loop's thread only, and nothing is awaited inside
 a transaction, so that a transaction is atomic for the other coroutines.
@@ -76,9 +79,9 @@ class NewPage:
 class NewReading:
     id: str
     engine: EngineIdentity
-    rotation: int
+    rotation: int | None
     detected_numbers: tuple[str, ...]
-    summary: OcrSummary
+    summary: OcrSummary | None
     created_at: datetime
     files: tuple[ReadingFile, ...]
 
@@ -109,6 +112,7 @@ class Catalog(Protocol):
     def claim_next_page(self) -> PageClaim | None: ...
     def end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> bool: ...
     def complete_page(self, claim: PageClaim, reading: NewReading) -> bool: ...
+    def adopt_reading(self, page_id: str, reading: NewReading) -> None: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_reading_ids(self, page_id: str) -> list[str]: ...
     def requeue_page(self, page_id: str) -> None: ...

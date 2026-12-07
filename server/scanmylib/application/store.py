@@ -32,6 +32,24 @@ StorePathRefused for one that names no file of a page. A scan that the store alr
 for the page as that same file, as an adoption that stopped midway leaves it, is completed and recorded; one that it
 keeps as another file raises StoreHoldsAnotherScan, and changes nothing.
 
+Adopting a reading takes in the OCR output that a library written before the store holds for a page, as its first
+reading. Identifying the published OCR output of a page, in the document's folder given by its location, gives the
+regular files that stand at the page's names there, its Markdown, its raw OCR result and its illustrations named
+<key>_<n>.jpg, each under its path in that folder with the identity of the file, read without following a link,
+neither at the name nor at a folder that leads to it; the path of the Markdown, whether a file stands there or not;
+and the paths where something else than a regular file stands, which is left alone. Identifying the reading folders
+of a page gives, for each folder of its readings that an id names, the identity of everything it holds that is no
+directory, under its path there; none when the store holds nothing of the page. Neither changes anything. Adopting a
+reading under an address gives each file given, by its path and its identity, a second name in the folder of that
+reading, its own path there, makes it read-only, and returns the folder and the record of each file, read from the
+store's name, in the order they were taken in, the Markdown last, once the names would survive a power loss. The
+folder may exist, as an adoption that stopped midway leaves it: a file that already has its name there is not linked
+again, and is made read-only and recorded as the others. A file that is no longer the one identified, or that is
+reached through a symbolic link, raises OSError, and so does a name of the folder that another file holds, which is
+never replaced; the files taken in before stay in the folder. Reading the declared engine of a reading gives what its
+raw OCR result declares of its engine, as it is, untrusted, and None when the reading has no raw result, or one
+that is no regular file, that is larger than a result may be, or that does not read as a JSON object.
+
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
 already holds raises StoreHoldsTheReading; each changes nothing. A file of the store is read-only, so that no write
@@ -46,6 +64,7 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Protocol
 
+from ..domain.readings import FileIdentity
 from ..domain.records import ReadingFile, ScanRecord
 from .ocr_engine import OutputImage, RawOcrResult
 
@@ -81,6 +100,13 @@ class StoredReading:
     files: tuple[ReadingFile, ...]
 
 
+@dataclass(frozen=True)
+class PublishedOcrOutput:
+    markdown_path: str
+    files: Mapping[str, FileIdentity]
+    paths_left_alone: tuple[str, ...]
+
+
 class Store(Protocol):
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan: ...
     def adopt_scan(
@@ -88,6 +114,16 @@ class Store(Protocol):
     ) -> StoredScan | None: ...
     def find_linked_folders(self, published_document: PurePath) -> Sequence[PurePath]: ...
     def check_key(self, key: str) -> None: ...
+    def identify_published_ocr_output(self, key: str, published_document: PurePath) -> PublishedOcrOutput: ...
+    def identify_reading_folders(self, document_id: str, page_id: str) -> Mapping[str, Mapping[str, FileIdentity]]: ...
+    def adopt_reading(
+        self,
+        address: ReadingAddress,
+        key: str,
+        published_document: PurePath,
+        published_files: Mapping[str, FileIdentity],
+    ) -> StoredReading: ...
+    def read_declared_engine(self, address: ReadingAddress, key: str) -> object: ...
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
     ) -> StoredReading: ...

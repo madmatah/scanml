@@ -1,6 +1,7 @@
 """The scans of a library that the api wrote before the store (version_2_library.py), adopted into the store when
 the api starts: through the library on disk, the database and the log, with the real app, the OCR loop and the fake
-sandbox on a Unix socket."""
+sandbox on a Unix socket. The names that the store keeps for a page are read beside its readings, which
+test_api_first_readings.py covers."""
 
 from __future__ import annotations
 
@@ -88,7 +89,7 @@ NOTES_OF_THE_READER = b"notes that the reader keeps"
 WRITABLE_MODE = "0o644"
 READ_ONLY_MODE = "0o444"
 SUMMARY_ONCE_EVERY_BOOK_IS_ADOPTED = (
-    "3 document(s) reconciled, 0 failed, 2 scan(s) adopted, 8 page(s) without a reading,"
+    "3 document(s) reconciled, 0 failed, 2 scan(s) and 2 reading(s) adopted, 0 page(s) without a reading,"
     " 0 file(s) of someone else left alone,"
     " 0 folder(s) of the store that no row names"
 )
@@ -202,7 +203,9 @@ def capture_scan(settings: Settings, document: Version2Document, page: Version2P
     return AdoptedScan(
         record=read_page_record(settings, page.id).scan_record,
         published_name=describe_name(published_scan) if os.path.lexists(published_scan) else ("nothing",),
-        stored_names=describe_names_under(stored_page, list_paths_under(stored_page)),
+        stored_names=describe_names_under(
+            stored_page, [path for path in list_paths_under(stored_page) if PurePath(path).parts[0] != "readings"]
+        ),
         mode=read_mode(stored_page / "scan.jpg") if os.path.lexists(stored_page / "scan.jpg") else None,
     )
 
@@ -302,6 +305,8 @@ TWO_BOOKS = (FIRST_BOOK, SECOND_BOOK)
 class LibraryStoppedBetweenTwoBooks:
     scans_once_stopped: list[AdoptedScan]
     scans_once_restarted: list[AdoptedScan]
+    reading_ids_once_stopped: list[str | None]
+    reading_ids_once_restarted: list[str | None]
     stored_paths_once_restarted: list[str]
 
 
@@ -340,11 +345,14 @@ def library_stopped_between_two_books(tmp_path_factory: pytest.TempPathFactory) 
         finally:
             released.set()
     scans_once_stopped = [capture_scan(settings, document, page) for document, page in pages]
+    reading_ids_once_stopped = [read_page_record(settings, page.id).reading_id for _, page in pages]
     with capturing_the_reconciliation_s_log() as records, running_api(directory):
         wait_for(lambda: select_summaries(records))
     return LibraryStoppedBetweenTwoBooks(
         scans_once_stopped=scans_once_stopped,
         scans_once_restarted=[capture_scan(settings, document, page) for document, page in pages],
+        reading_ids_once_stopped=reading_ids_once_stopped,
+        reading_ids_once_restarted=[read_page_record(settings, page.id).reading_id for _, page in pages],
         stored_paths_once_restarted=[
             path
             for path in list_paths_under(settings.library_dir / ".store")
@@ -374,10 +382,28 @@ BOOK_WHOSE_FOLDER_OF_SCANS_IS_A_LINK = Version2Document(
     author="Jane Doe",
     pages=(make_read_page("5c000000-0000-4000-8000-000000000000", 12),),
 )
+BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK = Version2Document(
+    id="1a000000-0000-4000-8000-00000000000b",
+    slug="sample-gazetteer",
+    title="Sample Gazetteer",
+    author="John Roe",
+    pages=(make_read_page("5d000000-0000-4000-8000-000000000000", 13),),
+)
+BOOKS_WITH_NO_SCAN_TO_ADOPT = (
+    BOOK_WHOSE_FOLDER_LINKS_INTO_THE_LIBRARY,
+    BOOK_WHOSE_FOLDER_LINKS_OUT_OF_THE_LIBRARY,
+    BOOK_WHOSE_FOLDER_OF_SCANS_IS_A_LINK,
+)
+BOOKS_WITH_NO_OCR_OUTPUT_TO_ADOPT = (
+    BOOK_WHOSE_FOLDER_LINKS_INTO_THE_LIBRARY,
+    BOOK_WHOSE_FOLDER_LINKS_OUT_OF_THE_LIBRARY,
+    BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK,
+)
 BOOKS_WITH_A_LINKED_FOLDER = (
     BOOK_WHOSE_FOLDER_LINKS_INTO_THE_LIBRARY,
     BOOK_WHOSE_FOLDER_LINKS_OUT_OF_THE_LIBRARY,
     BOOK_WHOSE_FOLDER_OF_SCANS_IS_A_LINK,
+    BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK,
 )
 
 
@@ -400,6 +426,8 @@ class BookWithALinkedFolder:
     linked_folder: str
     scan_record: ScanRecord | None
     stored_scan_names: list[str]
+    reading_id: str | None
+    stored_reading_names: list[str]
     page_files_where_the_link_leads_before: dict[str, tuple[str, int, bytes]]
     page_files_where_the_link_leads: dict[str, tuple[str, int, bytes]]
 
@@ -429,6 +457,10 @@ def library_with_linked_folders(tmp_path_factory: pytest.TempPathFactory) -> Lib
             library / BOOK_WHOSE_FOLDER_OF_SCANS_IS_A_LINK.slug / "scans",
             directory / "outside" / "scans-of-the-lexicon",
         ),
+        BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK.id: (
+            library / BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK.slug / "pages",
+            directory / "outside" / "pages-of-the-gazetteer",
+        ),
     }
     for linked_folder, moved_folder in moved_folders.values():
         replace_with_a_link_to(linked_folder, moved_folder)
@@ -445,6 +477,10 @@ def library_with_linked_folders(tmp_path_factory: pytest.TempPathFactory) -> Lib
                 stored_scan_names=[
                     path.name for path in locate_stored_page(settings, book, book.pages[0]).glob("scan.*")
                 ],
+                reading_id=read_page_record(settings, book.pages[0].id).reading_id,
+                stored_reading_names=[
+                    path.name for path in locate_stored_page(settings, book, book.pages[0]).glob("readings/*")
+                ],
                 page_files_where_the_link_leads_before=page_files_before[book.id],
                 page_files_where_the_link_leads=describe_page_files_under(moved_folders[book.id][1]),
             )
@@ -455,18 +491,36 @@ def library_with_linked_folders(tmp_path_factory: pytest.TempPathFactory) -> Lib
 
 
 class TestALibraryThatTheApiWroteBeforeTheStore:
-    class TestWhenTheFolderOfABookOrItsFolderOfScansIsASymbolicLink:
-        def test_should_record_no_scan_for_the_pages_of_the_book(
+    class TestWhenTheFolderOfABookOrAFolderOfItsPagesFilesIsASymbolicLink:
+        def test_should_record_no_scan_for_the_pages_of_a_book_whose_scans_a_link_leads_to(
             self, library_with_linked_folders: LibraryWithLinkedFolders
         ) -> None:
-            records = [book.scan_record for book in library_with_linked_folders.books.values()]
+            records = [library_with_linked_folders.books[book.id].scan_record for book in BOOKS_WITH_NO_SCAN_TO_ADOPT]
             assert records == [None, None, None]
 
-        def test_should_keep_no_scan_of_the_book_in_the_store_so_that_no_file_is_taken_in_through_a_link(
+        def test_should_keep_no_scan_of_such_a_book_in_the_store_so_that_no_file_is_taken_in_through_a_link(
             self, library_with_linked_folders: LibraryWithLinkedFolders
         ) -> None:
-            stored_scan_names = [book.stored_scan_names for book in library_with_linked_folders.books.values()]
+            stored_scan_names = [
+                library_with_linked_folders.books[book.id].stored_scan_names for book in BOOKS_WITH_NO_SCAN_TO_ADOPT
+            ]
             assert stored_scan_names == [[], [], []]
+
+        def test_should_record_no_reading_for_the_pages_of_a_book_whose_markdown_a_link_leads_to(
+            self, library_with_linked_folders: LibraryWithLinkedFolders
+        ) -> None:
+            books = [library_with_linked_folders.books[book.id] for book in BOOKS_WITH_NO_OCR_OUTPUT_TO_ADOPT]
+            assert [(book.reading_id, book.stored_reading_names) for book in books] == [(None, [])] * 3
+
+        def test_should_adopt_from_the_other_folders_of_the_book_as_from_any_other(
+            self, library_with_linked_folders: LibraryWithLinkedFolders
+        ) -> None:
+            book_without_its_scans = library_with_linked_folders.books[BOOK_WHOSE_FOLDER_OF_SCANS_IS_A_LINK.id]
+            book_without_its_markdown = library_with_linked_folders.books[BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK.id]
+            assert (
+                [book_without_its_scans.reading_id],
+                compute_scan_record(BOOK_WHOSE_FOLDER_OF_MARKDOWN_IS_A_LINK.pages[0]),
+            ) == (book_without_its_scans.stored_reading_names, book_without_its_markdown.scan_record)
 
         def test_should_leave_each_file_where_the_link_leads_writable_under_its_one_name_with_its_content(
             self, library_with_linked_folders: LibraryWithLinkedFolders
@@ -476,7 +530,7 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
                 [file[:2] for file in book.page_files_where_the_link_leads_before.values()] for book in books
             ]
             assert (modes_and_link_counts_before, [book.page_files_where_the_link_leads for book in books]) == (
-                [[(WRITABLE_MODE, 1)] * 4, [(WRITABLE_MODE, 1)] * 4, [(WRITABLE_MODE, 1)]],
+                [[(WRITABLE_MODE, 1)] * 4, [(WRITABLE_MODE, 1)] * 4, [(WRITABLE_MODE, 1)], [(WRITABLE_MODE, 1)]],
                 [book.page_files_where_the_link_leads_before for book in books],
             )
 
@@ -506,10 +560,12 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
             scans = [adopted_library.scans[page.id] for page in ADOPTED_PAGES]
             assert [scan.stored_names for scan in scans] == [{"scan.jpg": scan.published_name} for scan in scans]
 
-        def test_should_make_these_scans_read_only_and_change_the_mode_of_no_other_file_of_the_book(
+        def test_should_make_what_it_adopts_read_only_and_change_the_mode_of_no_other_file_of_the_book(
             self, adopted_library: AdoptedLibrary
         ) -> None:
-            adopted_paths = {f"{BOOK.slug}/{page.scan_path}" for page in ADOPTED_PAGES}
+            adopted_paths = {f"{BOOK.slug}/{page.scan_path}" for page in ADOPTED_PAGES} | {
+                f"{BOOK.slug}/{path}" for page in BOOK.pages for path in page.files if path != page.scan_path
+            }
             read_only_paths = {
                 path for path, mode in adopted_library.modes_of_the_book.items() if mode == READ_ONLY_MODE
             }
@@ -645,12 +701,29 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
                     compute_scan_record(PAGE_OF_THE_SECOND_BOOK),
                 ]
 
-            def test_should_keep_one_scan_for_each_page_in_the_store_and_nothing_else(
+            def test_should_keep_one_scan_and_one_reading_for_each_page_in_the_store_and_nothing_else(
                 self, library_stopped_between_two_books: LibraryStoppedBetweenTwoBooks
             ) -> None:
-                assert library_stopped_between_two_books.stored_paths_once_restarted == [
-                    f"{document.id}/{page.id}/scan.jpg" for document in TWO_BOOKS for page in document.pages
-                ]
+                pages = [(document, page) for document in TWO_BOOKS for page in document.pages]
+                reading_ids = library_stopped_between_two_books.reading_ids_once_restarted
+                assert library_stopped_between_two_books.stored_paths_once_restarted == sorted(
+                    f"{document.id}/{page.id}/{stored_path}"
+                    for (document, page), reading_id in zip(pages, reading_ids, strict=True)
+                    for stored_path in (
+                        "scan.jpg",
+                        *(f"readings/{reading_id}/{path}" for path in page.files if path != page.scan_path),
+                    )
+                )
+
+            def test_should_keep_the_reading_of_the_first_book_as_recorded_before_the_stop(
+                self, library_stopped_between_two_books: LibraryStoppedBetweenTwoBooks
+            ) -> None:
+                reading_ids_once_stopped = library_stopped_between_two_books.reading_ids_once_stopped
+                assert (
+                    reading_ids_once_stopped[0] is not None,
+                    reading_ids_once_stopped[1],
+                    library_stopped_between_two_books.reading_ids_once_restarted[0],
+                ) == (True, None, reading_ids_once_stopped[0])
 
             def test_should_keep_the_scan_of_the_first_book_as_the_file_adopted_before_the_stop(
                 self, library_stopped_between_two_books: LibraryStoppedBetweenTwoBooks

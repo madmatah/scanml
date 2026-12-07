@@ -49,7 +49,7 @@ SOMEONE_S_NOTES = b"notes that someone keeps beside the page"
 ILLUSTRATION_OF_A_FAILED_ATTEMPT = b"an illustration that a failed attempt left"
 SCAN_OF_ANOTHER_SIZE = b"a scan of another size"
 EXPECTED_SUMMARY = (
-    "1 document(s) reconciled, 1 failed, 0 scan(s) adopted, 1 page(s) without a reading,"
+    "1 document(s) reconciled, 1 failed, 0 scan(s) and 0 reading(s) adopted, 1 page(s) without a reading,"
     " 3 file(s) of someone else left alone, 1 folder(s) of the store that no row names"
 )
 
@@ -349,6 +349,7 @@ class HeldReconciliation:
     upload_status: int
     page_status_while_held: str
     parse_request_count_while_held: int
+    engine_load_count_while_held: int
     page_status_once_released: str
 
 
@@ -381,6 +382,7 @@ def held_reconciliation(tmp_path_factory: pytest.TempPathFactory) -> HeldReconci
                 page_id = uploaded_page.json()["id"]
                 page_status_while_held = api.client.get(f"/api/pages/{page_id}", headers=AUTH).json()["status"]
                 parse_request_count_while_held = len(api.fake_ocr.requests)
+                engine_load_count_while_held = api.fake_ocr.load_requests
             finally:
                 released.set()
             document = wait_until_processed(api.client, other_document_id)
@@ -389,6 +391,7 @@ def held_reconciliation(tmp_path_factory: pytest.TempPathFactory) -> HeldReconci
         upload_status=uploaded_page.status_code,
         page_status_while_held=page_status_while_held,
         parse_request_count_while_held=parse_request_count_while_held,
+        engine_load_count_while_held=engine_load_count_while_held,
         page_status_once_released=document["pages"][0]["status"],
     )
 
@@ -535,6 +538,11 @@ class TestALibraryWhoseApiStartsAgain:
                 held_reconciliation.page_status_while_held,
                 held_reconciliation.parse_request_count_while_held,
             ) == ("queued", 0)
+
+        def test_should_not_ask_the_sandbox_to_load_its_engine_for_a_page_that_cannot_be_read_yet(
+            self, held_reconciliation: HeldReconciliation
+        ) -> None:
+            assert held_reconciliation.engine_load_count_while_held == 0
 
         class TestWhenItHasEnded:
             def test_should_read_the_pages_that_waited(self, held_reconciliation: HeldReconciliation) -> None:

@@ -1,10 +1,11 @@
-"""A reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, and whether the
-store still keeps its files as they were recorded."""
+"""A reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, whether the
+store still keeps its files as they were recorded, and, for the OCR output of a page that has no reading, whether it
+is whole and which folder of the store already holds it."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 _MAX_IDENTIFIER_LENGTH = 64
@@ -49,6 +50,37 @@ def find_files_not_as_recorded(
         for path, recorded_size_bytes in recorded_sizes_bytes.items()
         if stored_sizes_bytes.get(path) != recorded_size_bytes
     ]
+
+
+@dataclass(frozen=True)
+class FileIdentity:
+    """What tells one file from every other, whatever names it has: two names of one identity are one file."""
+
+    device: int
+    inode: int
+
+
+def holds_whole_output(markdown_path: str, published_paths: Collection[str]) -> bool:
+    """On a page that has no reading, the Markdown is written last and taken away first: its presence means that the
+    page's OCR output is one whole result, and its absence that it may be the rest of a failed attempt."""
+    return markdown_path in published_paths
+
+
+def choose_folder_to_adopt(
+    markdown_path: str,
+    published_files: Mapping[str, FileIdentity],
+    unnamed_folders: Mapping[str, Mapping[str, FileIdentity]],
+) -> str | None:
+    """The folder of the store that already is the page's OCR output, so that adopting that output makes no second
+    one: it holds at least one file, and each file it holds is the file that the page's document publishes under the
+    same path. One that holds the Markdown comes before one that does not, which a stop left partial."""
+    matching_folders = [
+        folder
+        for folder, stored_files in unnamed_folders.items()
+        if stored_files and all(published_files.get(path) == stored_file for path, stored_file in stored_files.items())
+    ]
+    whole_folders = [folder for folder in matching_folders if markdown_path in unnamed_folders[folder]]
+    return next(iter(whole_folders or matching_folders), None)
 
 
 def build_reading_id(random_bytes: bytes) -> str:

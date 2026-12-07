@@ -2,17 +2,22 @@
 does with it: each document's folder with the scan, the illustrations, the raw OCR result and the Markdown of each
 page, files of their own, written in that order and with that mode, and the rows as an upload then a reading left
 them. The layout columns of a row keep their defaults, and a document's assembled files and the index hold a
-stand-in: the api computes the first and writes the others again at each start."""
+stand-in: the api computes the first and writes the others again at each start.
+
+It also does to such a library what that api did to it, for the tests of a library that went back to it after a later
+api took it over: the database put back as a rollback puts it, a page read again, a page deleted, a document deleted
+and a page uploaded, each with the renames, the new files and the row of that api, and none of its assembled files."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -225,6 +230,74 @@ def build_version_2_library(settings: Settings, documents: Sequence[Version2Docu
     _write_as_the_previous_api(settings.library_dir / "library.json", _encode_json({"documents": titles}))
     _write_as_the_previous_api(settings.library_dir / "INDEX.md", "".join(f"- {title}\n" for title in titles).encode())
     _make_database(settings.db_path, documents)
+
+
+def put_version_2_database_back(settings: Settings) -> None:
+    """The database as a rollback leaves it: the copy that the upgrade saved, with no file of the upgraded one."""
+    saved_copy = settings.db_path.with_name(f"{settings.db_path.name}.v2.bak")
+    for suffix in ("", "-wal", "-shm"):
+        settings.db_path.with_name(f"{settings.db_path.name}{suffix}").unlink(missing_ok=True)
+    shutil.copyfile(saved_copy, settings.db_path)
+
+
+def read_page_again_as_the_previous_api(
+    settings: Settings, document: Version2Document, page: Version2Page, ocr_output: Version2OcrOutput, moment: datetime
+) -> None:
+    """The page's earlier OCR output renamed to the trash, then the new one written as new files, the Markdown last,
+    and its row."""
+    folder = settings.library_dir / document.slug
+    trash_folder = settings.library_dir / ".trash" / f"{document.slug}-{timestamps.compact(moment)}-ocr-{page.key}"
+    _rename_under(trash_folder, folder, _list_ocr_output_as_the_previous_api(folder, page.key))
+    page_read_again = replace(page, scan=None, ocr_output=ocr_output)
+    for path, content in page_read_again.files.items():
+        _write_as_the_previous_api(folder / path, content)
+    with closing(sqlite3.connect(settings.db_path, isolation_level=None)) as connection:
+        connection.execute(
+            "UPDATE pages SET status = 'done', error = NULL, attempts = 0, detected_numbers = ?, ocr = ? WHERE id = ?",
+            (json.dumps(list(ocr_output.detected_numbers)), json.dumps(ocr_output.summary), page.id),
+        )
+
+
+def delete_page_as_the_previous_api(
+    settings: Settings, document: Version2Document, page: Version2Page, moment: datetime
+) -> None:
+    """The page's OCR output and its scan renamed to the trash, then its row removed."""
+    folder = settings.library_dir / document.slug
+    trash_folder = settings.library_dir / ".trash" / f"{document.slug}-{timestamps.compact(moment)}-page-{page.key}"
+    scans = [scan for scan in [folder / page.scan_path] if scan.is_file()]
+    _rename_under(trash_folder, folder, [*_list_ocr_output_as_the_previous_api(folder, page.key), *scans])
+    with closing(sqlite3.connect(settings.db_path, isolation_level=None)) as connection:
+        connection.execute("DELETE FROM pages WHERE id = ?", (page.id,))
+
+
+def delete_document_as_the_previous_api(settings: Settings, document: Version2Document, moment: datetime) -> None:
+    """The document's folder renamed to the trash, then its rows removed."""
+    trash_folder = settings.library_dir / ".trash" / f"{document.slug}-{timestamps.compact(moment)}"
+    os.rename(settings.library_dir / document.slug, trash_folder)
+    with closing(sqlite3.connect(settings.db_path, isolation_level=None)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("DELETE FROM documents WHERE id = ?", (document.id,))
+
+
+def upload_page_as_the_previous_api(settings: Settings, document: Version2Document, page: Version2Page) -> None:
+    """The page's scan written as a new file, then its row, which waits to be read."""
+    for path, content in page.files.items():
+        _write_as_the_previous_api(settings.library_dir / document.slug / path, content)
+    with closing(sqlite3.connect(settings.db_path, isolation_level=None)) as connection:
+        _insert_page(connection, document.id, page)
+
+
+def _list_ocr_output_as_the_previous_api(folder: Path, key: str) -> list[Path]:
+    candidates = [folder / "pages" / f"{key}.md", folder / "ocr" / f"{key}.json"]
+    candidates += sorted((folder / "images").glob(f"{key}_*.jpg"))
+    return [path for path in candidates if path.is_file()]
+
+
+def _rename_under(trash_folder: Path, folder: Path, files: Sequence[Path]) -> None:
+    for path in files:
+        destination = trash_folder / path.relative_to(folder)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(path, destination)
 
 
 def read_version_2_page_rows(database_path: Path) -> list[tuple[object, ...]]:

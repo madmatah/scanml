@@ -48,8 +48,12 @@ for a document. Where what stands at a deleted document's name is a symbolic lin
 name store, the store's folder moves to a trash folder of its own beside it, under the same store/<document id>/, never
 through a link. A trash method returns the folder it moved them to, or None when there was nothing to move, neither in
 the document's folder nor in the store; one that fails midway leaves the rest where it was, and moves it when it is
-called again. Only the files the api serves resolve, and only inside their document's folder. A failure of the disk
-raises OSError, and reading the Markdown of a document whose file is missing raises FileNotFoundError.
+called again. Trashing a stored page moves only the folder that the store keeps for a page, with everything it holds,
+to a trash folder of the same name and form as a deleted page's, under store/<document id>/<page id>/, and returns
+that trash folder: it makes room for the scan of a page whose id the store already keeps another scan under, and
+touches no name of the document's folder. Only the files the api serves resolve, and only inside their document's
+folder. A failure of the disk raises OSError, and reading the Markdown of a document whose file is missing raises
+FileNotFoundError.
 """
 
 from __future__ import annotations
@@ -97,6 +101,7 @@ class LibraryFiles(Protocol):
         self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
     ) -> Republication: ...
     def trash_page(self, slug: str, key: str, extension: str, stored_page: PurePath) -> PurePath | None: ...
+    def trash_stored_page(self, slug: str, key: str, stored_page: PurePath) -> PurePath: ...
     def trash_document(self, slug: str, stored_document: PurePath) -> PurePath | None: ...
     def has_document_markdown(self, slug: str) -> bool: ...
     def read_document_markdown(self, slug: str) -> str: ...

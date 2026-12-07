@@ -32,7 +32,14 @@ from ...application.store import (
 from ...domain.readings import FileIdentity
 from ...domain.records import ReadingFile, ScanRecord
 from .directory_sync import sync_directory
-from .library_files import PAGE_FILE_NAME, opening_library_folder
+from .library_files import (
+    PAGE_FILE_NAME,
+    build_illustration_name_pattern,
+    create_synced_folder,
+    hash_file_that_stays_unchanged,
+    measure_regular_file_bytes,
+    opening_library_folder,
+)
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +47,6 @@ STORE_DIR = ".store"
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KEY = re.compile(PAGE_FILE_NAME)
-_ILLUSTRATION_NUMBER = re.compile(r"[0-9]+")
 _SCAN_EXTENSIONS = frozenset({"jpg", "png", "webp"})
 _SCAN_PREFIX = "scan."
 _READINGS_FOLDER = "readings"
@@ -102,7 +108,7 @@ class FilesystemStore:
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan:
         scan = self.locate_scan(document_id, page_id, extension)
         folder = scan.parent
-        self._create_folder(folder)
+        create_synced_folder(folder)
         if self._holds_scan(folder, scan, encoded_scan):
             # A stop may have come before the names that lead to the scan were synced.
             for directory in (folder, folder.parent, self.root):
@@ -127,16 +133,23 @@ class FilesystemStore:
             if file_looked_at is None:
                 return None
             folder = scan.parent
-            self._create_folder(folder)
+            create_synced_folder(folder)
             stored_names = _list_scan_names(folder)
+            file_to_seal: FileIdentity | None = file_looked_at
             if stored_names and (stored_names != [scan.name] or _identify_regular_file(scan) != file_looked_at):
-                raise StoreHoldsAnotherScan(errno.EEXIST, "the store holds another scan for the page", str(folder))
+                # The scan that the store keeps stays when it holds the content of the one adopted, as a library
+                # restored without its hard links leaves the two: the store never overwrites a file.
+                if stored_names != [scan.name] or not _is_copy_of(scan, published.name, published_folder):
+                    raise StoreHoldsAnotherScan(errno.EEXIST, "the store holds another scan for the page", str(folder))
+                file_to_seal = _identify_regular_file(scan)
             if not stored_names:
                 # Without following a link: what replaced the file since it was looked at is never taken in through
                 # one.
                 os.link(published.name, scan, src_dir_fd=published_folder, follow_symlinks=False)
+        if file_to_seal is None:
+            raise OSError(errno.ESTALE, _CHANGED_MEANWHILE, str(scan))
         try:
-            record = _seal_adopted_file(scan, file_looked_at)
+            record = _seal_adopted_file(scan, file_to_seal)
         except BaseException:
             if not stored_names:
                 scan.unlink(missing_ok=True)
@@ -147,6 +160,7 @@ class FilesystemStore:
 
     def identify_published_ocr_output(self, key: str, published_document: PurePath) -> PublishedOcrOutput:
         self.check_key(key)
+        illustration_name = re.compile(build_illustration_name_pattern(key))
         files: dict[str, FileIdentity] = {}
         paths_left_alone = []
         for folder_name, expected_names in (
@@ -157,9 +171,9 @@ class FilesystemStore:
             with self._opening_published_folder(Path(published_document) / folder_name) as published_folder:
                 if published_folder is None:
                     continue
-                names = expected_names or [
-                    name for name in _list_names_in(published_folder) if _is_illustration_name(key, name)
-                ]
+                names = expected_names or sorted(
+                    name for name in _list_names_in(published_folder) if illustration_name.fullmatch(name)
+                )
                 for name in names:
                     if not _stands_in(published_folder, name):
                         continue
@@ -188,13 +202,13 @@ class FilesystemStore:
         folder = self.locate_reading(address)
         self.check_key(key)
         paths = _order_reading_paths(key, published_files)
-        self._create_folder(folder)
+        create_synced_folder(folder)
         files = []
         for path in paths:
             stored = folder / path
             published = Path(published_document) / path
             file_looked_at = published_files[path]
-            self._create_folder(stored.parent)
+            create_synced_folder(stored.parent)
             is_linked_by_this_call = False
             with self._opening_published_folder(published.parent) as published_folder:
                 if (
@@ -258,7 +272,7 @@ class FilesystemStore:
         contents = {f"images/{_check_illustration_name(key, image.filename)}": image.data for image in illustrations}
         contents[f"ocr/{key}.json"] = (json.dumps(raw, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         contents[f"pages/{key}.md"] = markdown.encode("utf-8")
-        self._create_folder(folder.parent)
+        create_synced_folder(folder.parent)
         try:
             folder.mkdir()
         except FileExistsError as exc:
@@ -268,7 +282,7 @@ class FilesystemStore:
         sync_directory(folder.parent)
         files = []
         for path, content in contents.items():
-            self._create_folder((folder / path).parent)
+            create_synced_folder((folder / path).parent)
             _write_read_only_file(folder / path, content)
             files.append(ReadingFile(path, hashlib.sha256(content).hexdigest(), len(content)))
         return StoredReading(folder, tuple(files))
@@ -280,7 +294,7 @@ class FilesystemStore:
         return folder / f"{_SCAN_PREFIX}{extension}"
 
     def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None:
-        return _measure_regular_file_bytes(self.locate_scan(document_id, page_id, extension))
+        return measure_regular_file_bytes(self.locate_scan(document_id, page_id, extension), None)
 
     def measure_reading_bytes(self, address: ReadingAddress) -> dict[str, int]:
         folder = self.locate_reading(address)
@@ -288,7 +302,7 @@ class FilesystemStore:
         for directory, _, file_names in os.walk(folder):
             for file_name in file_names:
                 file = Path(directory) / file_name
-                size_bytes = _measure_regular_file_bytes(file)
+                size_bytes = measure_regular_file_bytes(file, None)
                 if size_bytes is not None:
                     sizes_bytes[file.relative_to(folder).as_posix()] = size_bytes
         return sizes_bytes
@@ -327,16 +341,6 @@ class FilesystemStore:
     def _opening_published_folder(self, folder: Path) -> AbstractContextManager[int | None]:
         return opening_library_folder(self._library_root, folder)
 
-    def _create_folder(self, folder: Path) -> None:
-        missing = []
-        directory = folder
-        while not directory.exists():
-            missing.append(directory)
-            directory = directory.parent
-        for directory in reversed(missing):
-            directory.mkdir(exist_ok=True)
-            sync_directory(directory.parent)
-
     @staticmethod
     def _holds_scan(folder: Path, scan: Path, encoded_scan: bytes) -> bool:
         stored_names = _list_scan_names(folder)
@@ -348,8 +352,7 @@ class FilesystemStore:
 
 
 def _is_illustration_name(key: str, name: str) -> bool:
-    number = name.removeprefix(f"{key}_").removesuffix(".jpg")
-    return name == f"{key}_{number}.jpg" and _ILLUSTRATION_NUMBER.fullmatch(number) is not None
+    return re.fullmatch(build_illustration_name_pattern(key), name) is not None
 
 
 def _check_illustration_name(key: str, name: str) -> str:
@@ -380,7 +383,7 @@ def _stands_in(folder: int, name: str) -> bool:
 
 def _list_names_in(folder: int) -> list[str]:
     with os.scandir(folder) as entries:
-        return sorted(entry.name for entry in entries)
+        return [entry.name for entry in entries]
 
 
 def _identify_names_under(folder: Path) -> dict[str, FileIdentity]:
@@ -410,6 +413,15 @@ def _identify_regular_file(path: Path | str, *, folder: int | None = None) -> Fi
     return FileIdentity(status.st_dev, status.st_ino) if stat.S_ISREG(status.st_mode) else None
 
 
+def _is_copy_of(stored: Path, published_name: str, published_folder: int) -> bool:
+    """By size, then by SHA-256, so that two files of different sizes are never read."""
+    published_size_bytes = measure_regular_file_bytes(published_name, published_folder)
+    if published_size_bytes is None or published_size_bytes != measure_regular_file_bytes(stored, None):
+        return False
+    published_hash = hash_file_that_stays_unchanged(published_name, published_folder)
+    return published_hash is not None and published_hash == hash_file_that_stays_unchanged(stored, None)
+
+
 def _seal_adopted_file(stored: Path, file_looked_at: FileIdentity) -> ScanRecord:
     """One descriptor for the check, the mode and the hash: what is made read-only and recorded is the file that was
     looked at, whatever takes its name meanwhile."""
@@ -423,14 +435,6 @@ def _seal_adopted_file(stored: Path, file_looked_at: FileIdentity) -> ScanRecord
         os.fsync(stream.fileno())
         sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
         return ScanRecord(sha256, os.fstat(stream.fileno()).st_size)
-
-
-def _measure_regular_file_bytes(path: Path) -> int | None:
-    try:
-        status = os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    return status.st_size if stat.S_ISREG(status.st_mode) else None
 
 
 def _list_folder_names(folder: Path) -> list[str]:

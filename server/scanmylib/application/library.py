@@ -52,7 +52,7 @@ from .library_files import LibraryFiles
 from .ocr_engine import PageOcrOutput
 from .publisher import DocumentSections, Publisher
 from .scan_images import ImageRejected, ScanImages
-from .store import ReadingAddress, Store
+from .store import ReadingAddress, Store, StoreHoldsAnotherScan
 from .thumbnails import Thumbnails
 
 log = logging.getLogger(__name__)
@@ -305,7 +305,21 @@ class LibraryService:
     def _store_scan(
         self, document: DocumentRecord, key: str, extension: str, upload: PageUpload, thumbnail: bytes
     ) -> ScanRecord:
-        stored_scan = self._store.write_scan(document.id, upload.page_id, extension, upload.data)
+        try:
+            stored_scan = self._store.write_scan(document.id, upload.page_id, extension, upload.data)
+        except StoreHoldsAnotherScan:
+            # No row names the page, so nothing names that folder either: a page deleted while an earlier release
+            # ran on the library, then sent again under its id.
+            trash_folder = self._files.trash_stored_page(
+                document.slug, key, self._store.locate_page(document.id, upload.page_id)
+            )
+            log.info(
+                "page %s of %s: the store kept another scan under its id, and its folder there moved to %s",
+                key,
+                document.slug,
+                trash_folder,
+            )
+            stored_scan = self._store.write_scan(document.id, upload.page_id, extension, upload.data)
         self._files.publish_scan(document.slug, key, extension, stored_scan.location)
         self._thumbnails.store(upload.page_id, thumbnail)
         return stored_scan.record

@@ -29,8 +29,12 @@ link returns None too, so that no file is taken in from where such a link leads.
 document's folder, given by its location, returns that folder alone when it is a symbolic link itself, and otherwise
 those of its folders an adoption takes files from that are one: nothing is adopted from them. Checking a key raises
 StorePathRefused for one that names no file of a page. A scan that the store already keeps
-for the page as that same file, as an adoption that stopped midway leaves it, is completed and recorded; one that it
-keeps as another file raises StoreHoldsAnotherScan, and changes nothing.
+for the page as that same file, as an adoption that stopped midway leaves it, is completed and recorded. One that it
+keeps as another file of the same content, by size then SHA-256, both computed from the two files at that moment, is
+kept, made read-only and recorded in its place, and the file at the location stays as it is, a copy that publishing
+the scan again turns into the store's file; one of another content, or under another extension, raises
+StoreHoldsAnotherScan, and changes nothing: the store never overwrites a file, and whoever adopts or writes the scan
+moves the page's folder of the store to the trash first.
 
 Adopting a reading takes in the OCR output that a library written before the store holds for a page, as its first
 reading. Identifying the published OCR output of a page, in the document's folder given by its location, gives the

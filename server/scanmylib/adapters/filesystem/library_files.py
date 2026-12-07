@@ -79,7 +79,7 @@ def atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
-def _create_synced_folder(folder: Path) -> None:
+def create_synced_folder(folder: Path) -> None:
     missing = []
     directory = folder
     while not directory.exists():
@@ -193,7 +193,7 @@ class _RestoredNames:
             else:
                 self.left_alone.append(name)
             return
-        _create_synced_folder(name.parent)
+        create_synced_folder(name.parent)
         _replace_with_link(name, stored_file)
         self.changed.append(name)
 
@@ -245,11 +245,11 @@ def _replace_unchanged_copy_with_link(library_root: Path, name: Path, stored_fil
     with opening_library_folder(library_root, name.parent) as folder:
         if folder is None:
             return False
-        copy_size_bytes = _measure_regular_file_bytes(name.name, folder)
-        if copy_size_bytes is None or copy_size_bytes != _measure_regular_file_bytes(stored_file, None):
+        copy_size_bytes = measure_regular_file_bytes(name.name, folder)
+        if copy_size_bytes is None or copy_size_bytes != measure_regular_file_bytes(stored_file, None):
             return False
-        copy_hash = _hash_file_that_stays_unchanged(name.name, folder)
-        if copy_hash is None or copy_hash != _hash_file_that_stays_unchanged(stored_file, None):
+        stored_hash = hash_file_that_stays_unchanged(stored_file, None)
+        if stored_hash is None or stored_hash != hash_file_that_stays_unchanged(name.name, folder):
             return False
         temporary_name = f".{name.name}.{secrets.token_hex(8)}.tmp"
         os.link(stored_file, temporary_name, dst_dir_fd=folder, follow_symlinks=False)
@@ -264,7 +264,7 @@ def _replace_unchanged_copy_with_link(library_root: Path, name: Path, stored_fil
     return True
 
 
-def _measure_regular_file_bytes(path: Path | str, folder: int | None) -> int | None:
+def measure_regular_file_bytes(path: Path | str, folder: int | None) -> int | None:
     try:
         status = os.lstat(path, dir_fd=folder)
     except (FileNotFoundError, NotADirectoryError):
@@ -272,7 +272,7 @@ def _measure_regular_file_bytes(path: Path | str, folder: int | None) -> int | N
     return status.st_size if stat.S_ISREG(status.st_mode) else None
 
 
-def _hash_file_that_stays_unchanged(path: Path | str, folder: int | None) -> tuple[int, str] | None:
+def hash_file_that_stays_unchanged(path: Path | str, folder: int | None) -> tuple[int, str] | None:
     """The size and the SHA-256 of a regular file, read without following a link, or None for anything else, and for a
     file that is not the same before and after its hash, by its inode, its size, its modification time or its change
     time."""
@@ -310,7 +310,7 @@ def _replace_with_link(name: Path, stored_file: Path) -> None:
         raise
 
 
-def _illustration_name_pattern(key: str) -> str:
+def build_illustration_name_pattern(key: str) -> str:
     """What names an illustration of the page: its key, then a number, so that no page takes for its own the
     illustration of a page whose key starts with its key, nor a file that someone named after it."""
     return rf"{re.escape(key)}_[0-9]+\.jpg"
@@ -321,7 +321,7 @@ def _check_reading_paths(key: str, paths: Sequence[str]) -> None:
         raise ReadingPathRefused(f"not the key of a page: {key!r}")
     escaped_key = re.escape(key)
     reading_path = re.compile(
-        rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{_illustration_name_pattern(key)}"
+        rf"pages/{escaped_key}\.md|ocr/{escaped_key}\.json|images/{build_illustration_name_pattern(key)}"
     )
     for path in paths:
         if not reading_path.fullmatch(path):
@@ -329,7 +329,7 @@ def _check_reading_paths(key: str, paths: Sequence[str]) -> None:
 
 
 def _list_illustration_names(images_folder: Path, key: str) -> list[Path]:
-    illustration_name = re.compile(_illustration_name_pattern(key))
+    illustration_name = re.compile(build_illustration_name_pattern(key))
     if not images_folder.is_dir():
         return []
     return sorted(name for name in images_folder.iterdir() if illustration_name.fullmatch(name.name))
@@ -381,7 +381,7 @@ class FilesystemLibrary:
         return self.document_dir(slug).exists()
 
     def create_folder(self, slug: str) -> None:
-        _create_synced_folder(self.document_dir(slug))
+        create_synced_folder(self.document_dir(slug))
 
     # -- pages -------------------------------------------------------------
 
@@ -390,7 +390,7 @@ class FilesystemLibrary:
 
     def publish_scan(self, slug: str, key: str, extension: str, stored_scan: PurePath) -> None:
         scan = self.locate_scan(slug, key, extension)
-        _create_synced_folder(scan.parent)
+        create_synced_folder(scan.parent)
         if not _is_same_file(scan, Path(stored_scan)):
             if os.path.lexists(scan):
                 self._move_to_trash(slug, [scan], f"{slug}-{timestamps.compact(self._clock.now())}-page-{key}")
@@ -439,7 +439,7 @@ class FilesystemLibrary:
             sync_directory(markdown_name.parent)
         other_names = [folder / path for path in paths if path != markdown_path]
         for name in other_names:
-            _create_synced_folder(name.parent)
+            create_synced_folder(name.parent)
             replaced_names.link(name, Path(stored_reading) / name.relative_to(folder))
         lacking_names = [
             name
@@ -450,7 +450,7 @@ class FilesystemLibrary:
             replaced_names.remove(name)
         _sync_parents([*other_names, *lacking_names])
         if markdown_path in paths:
-            _create_synced_folder(markdown_name.parent)
+            create_synced_folder(markdown_name.parent)
             replaced_names.link(markdown_name, Path(stored_reading) / markdown_path)
             sync_directory(markdown_name.parent)
 
@@ -499,6 +499,12 @@ class FilesystemLibrary:
         trash_folder = self._move_to_trash(slug, files, f"{slug}-{timestamps.compact(self._clock.now())}-page-{key}")
         if os.path.lexists(stored_folder):
             _move_under(trash_folder / _TRASHED_STORE_DIR / stored_folder.parent.name, stored_folder)
+        return trash_folder
+
+    def trash_stored_page(self, slug: str, key: str, stored_page: PurePath) -> Path:
+        stored_folder = Path(stored_page)
+        trash_folder = self._unique_trash_dir(f"{slug}-{timestamps.compact(self._clock.now())}-page-{key}")
+        _move_under(trash_folder / _TRASHED_STORE_DIR / stored_folder.parent.name, stored_folder)
         return trash_folder
 
     # -- documents ---------------------------------------------------------

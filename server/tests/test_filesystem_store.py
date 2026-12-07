@@ -238,6 +238,15 @@ class ScanLeftAlone(NamedTuple):
     target: NameState
 
 
+class ScanKept(NamedTuple):
+    stored_scan: StoredScan | None
+    held_scan: Path
+    held_file: tuple[int, int]
+    kept_file: tuple[int, int]
+    published_before: NameState
+    published_after: NameState
+
+
 class RefusedAdoption(NamedTuple):
     adopt_the_scan: Callable[[], StoredScan | None]
     held_scan: Path
@@ -840,6 +849,39 @@ class TestTheStore:
                     scan_left_alone.target_before.link_count,
                     scan_left_alone.target,
                 ) == (WRITABLE_MODE_TEXT, 1, scan_left_alone.target_before)
+
+        class TestWhenTheStoreHoldsTheContentOfTheScanAsAnotherFile:
+            @pytest.fixture
+            def scan_kept(self, store: FilesystemStore, library: Path, published_scan: Path) -> ScanKept:
+                held_scan = Path(store.write_scan(DOCUMENT_ID, PAGE_ID, "jpg", SCAN).location)
+                held_file = identify_file(held_scan)
+                write_a_writable_file(published_scan, SCAN)
+                published_before = capture_name(published_scan)
+                stored_scan = store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", published_scan)
+                return ScanKept(
+                    stored_scan=stored_scan,
+                    held_scan=held_scan,
+                    held_file=held_file,
+                    kept_file=identify_file(held_scan),
+                    published_before=published_before,
+                    published_after=capture_name(published_scan),
+                )
+
+            def test_should_keep_the_file_it_held_and_return_its_record_since_the_store_never_overwrites_a_file(
+                self, scan_kept: ScanKept
+            ) -> None:
+                assert (scan_kept.kept_file, scan_kept.stored_scan) == (
+                    scan_kept.held_file,
+                    StoredScan(scan_kept.held_scan, SCAN_RECORD),
+                )
+
+            def test_should_leave_the_copy_in_the_document_s_folder_as_it_is_a_file_of_its_own_still_writable(
+                self, scan_kept: ScanKept
+            ) -> None:
+                assert (scan_kept.published_after, scan_kept.published_after.file != scan_kept.held_file) == (
+                    scan_kept.published_before,
+                    True,
+                )
 
         class TestWhenTheStoreHoldsAnotherScanForThePage:
             @pytest.fixture

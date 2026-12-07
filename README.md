@@ -326,6 +326,24 @@ If a step fails, it says what state production is in and prints the commands to 
 the backup of the state. A closed terminal does not interrupt it, and each run is logged in
 `DATA_DIR/logs/deploy-<date>.log`.
 
+A rollback to a release from before `.store/` keeps working on the library as the newer release left it: to that
+release a hard link is a regular file, so it finds every page, assembles every document and writes a document's folder
+as it always did. It never looks into `.store/`, which stays as it is, and its exports carry the read-only permission
+of the pages' files. What then holds:
+
+- **After a new deployment of a release that keeps `.store/`,** each page starts again from the result of its OCR that
+  its document's folder shows, whether the older release left that page alone, received it or read it again: that
+  result is the page's current one, and the first the database names for it. A result that no page shows any longer,
+  made under the newer release before the rollback, is still whole in `.store/`, and the database does not name it:
+  its folder counts among those of the line `store reconciled in` ([Output](#output)). A page read again under the
+  newer release before the rollback keeps that newer text, with the page numbers and the rotation of the restored
+  database, until it is read again.
+- **A page or a document deleted under the older release** keeps its scan and every result of its OCR in `.store/`,
+  which the database does not name either: emptying the trash does not free their place on the disk.
+- **To stay on the older release for good,** the files of `scans/`, `pages/`, `images/` and `ocr/` stay read-only
+  until their owner changes their permission. `.store/` can be removed without touching a document's folder, since
+  each file there keeps its content under its own name: what goes with `.store/` is the earlier results of the pages.
+
 A release whose notes say so needs a new OCR sandbox, which `--new-sandbox` installs:
 
 ```bash

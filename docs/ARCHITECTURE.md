@@ -173,6 +173,22 @@ and the readings adopted, the pages without a reading, the files of someone else
 outside a document is logged as an error and the OCR loop starts all the same; only a shutdown that interrupts the
 reconciliation leaves the loop unstarted.
 
+An api of before the store, started on that library with the database it had then, as the rollback of a deployment
+does, reads and writes the library as it always did: a hard link is a regular file to it, so it finds every page's
+files and assembles every document, and it never looks into the store, where nothing changes. It reads a page again
+by moving the page's files to the trash and writing new ones, and deletes a page or a document by moving its files to
+the trash. When the api of the store then starts on that database, it adopts the library again from the documents'
+folders, by the rules above: a page whose files the older api left alone still publishes the files of a reading
+folder, and is recorded under that folder, with no second one; a page that the older api received or read again is
+adopted as its document's folder shows it, in a new reading folder, even when its files hold the bytes of an earlier
+reading; a reading that the older api replaced, and the store folder of a page or a document that it deleted, stay in
+the store, where no row names them. So after a rollback the database says which documents, pages and current readings
+there are, the store keeps every file, and a folder of the store that no row names stays there: each page has one
+current reading, the one its document's folder shows, and the readings that no page shows any longer stay whole,
+unnamed, in a place on the disk that emptying the trash does not free. An adopted reading takes the detected numbers,
+the summary and the rotation of the restored row, which may describe an earlier reading than the one adopted: a page
+read again between the backup of the database and the rollback keeps its newer text with them, until it is read again.
+
 `<key>` = `<captured_at as YYYYMMDD-HHMMSS>_<first 8 hex chars of page_id>` — stable, sorts by capture time.
 
 `document.md` format:

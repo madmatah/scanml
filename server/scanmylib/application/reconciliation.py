@@ -61,11 +61,11 @@ from ..domain.readings import (
     read_engine_identity,
 )
 from ..domain.records import DocumentRecord, PageRecord, ReadingFile, ReadingRecord, ScanRecord
-from .catalog import Catalog, NewReading
+from .catalog import NewReading, ReconciledCatalog
 from .clock import Clock
 from .library import LibraryService
-from .library_files import LibraryFiles, Republication
-from .store import ReadingAddress, Store, StoreHoldsAnotherScan, StorePathRefused
+from .library_files import ReconciledLibraryFiles, Republication
+from .store import ReadingAddress, ReconciledStore, StoreHoldsAnotherScan, StorePathRefused
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +101,12 @@ class _PageOutcome:
 
 class StoreReconciliation:
     def __init__(
-        self, catalog: Catalog, files: LibraryFiles, store: Store, library: LibraryService, clock: Clock
+        self,
+        catalog: ReconciledCatalog,
+        files: ReconciledLibraryFiles,
+        store: ReconciledStore,
+        library: LibraryService,
+        clock: Clock,
     ) -> None:
         self._catalog = catalog
         self._files = files

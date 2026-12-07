@@ -718,6 +718,49 @@ class TestTheSqliteCatalog:
             ) -> None:
                 assert scan_records == [SCAN_RECORD, None]
 
+    class TestTheAdoptReadingMethod:
+        class TestWhenAPageOfAnOlderLibraryIsQueuedAgainWithTheOutputOfAnEarlierReading:
+            @pytest.fixture
+            def adopted_page(self, tmp_path: Path) -> tuple[PageRecord | None, ReadingRecord | None]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    insert_document(database, DOCUMENT_ID, updated_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS)
+                    insert_page(
+                        database,
+                        DOCUMENT_ID,
+                        NEW_PAGE_ID,
+                        status="queued",
+                        rank=0,
+                        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
+                    )
+                    catalog = SqliteCatalog(database)
+                    catalog.adopt_reading(NEW_PAGE_ID, replace(NEW_READING, rotation=None, summary=None))
+                    return catalog.get_page(NEW_PAGE_ID), catalog.get_reading(NEW_READING.id)
+
+            def test_should_make_the_reading_the_current_one_of_the_page_and_leave_the_page_queued_without_a_summary(
+                self, adopted_page: tuple[PageRecord | None, ReadingRecord | None]
+            ) -> None:
+                page, _ = adopted_page
+                assert page is not None
+                assert (page.reading_id, page.status, page.ocr, page.detected_numbers) == (
+                    NEW_READING.id,
+                    "queued",
+                    None,
+                    (),
+                )
+
+            def test_should_record_the_reading_with_its_files_and_without_the_rotation_and_the_summary_it_lacks(
+                self, adopted_page: tuple[PageRecord | None, ReadingRecord | None]
+            ) -> None:
+                _, reading = adopted_page
+                assert reading is not None
+                assert (reading.page_id, reading.engine, reading.rotation, reading.summary, set(reading.files)) == (
+                    NEW_PAGE_ID,
+                    NEW_READING.engine,
+                    None,
+                    None,
+                    set(NEW_READING.files),
+                )
+
     class TestTheRequeuePageMethod:
         class TestWhenItsReadingFailed:
             @pytest.fixture

@@ -9,6 +9,7 @@ import errno
 import hashlib
 import json
 import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -18,6 +19,7 @@ import pytest
 from scanmylib.adapters.filesystem.store import FilesystemStore, HardLinksUnavailable
 from scanmylib.application.ocr_engine import OutputImage, RawOcrResult
 from scanmylib.application.store import (
+    PublishedOcrOutput,
     ReadingAddress,
     StoredReading,
     StoredScan,
@@ -25,6 +27,7 @@ from scanmylib.application.store import (
     StoreHoldsTheReading,
     StorePathRefused,
 )
+from scanmylib.domain.readings import FileIdentity
 from scanmylib.domain.records import ReadingFile, ScanRecord
 from support import fail_directory_syncs
 
@@ -70,6 +73,15 @@ READING_CONTENTS = {
     f"ocr/{KEY}.json": (json.dumps(RAW_RESULT, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
     f"pages/{KEY}.md": ENCODED_MARKDOWN,
 }
+
+
+FIRST_ILLUSTRATION_PATH = f"images/{KEY}_1.jpg"
+SECOND_ILLUSTRATION_PATH = f"images/{KEY}_2.jpg"
+RAW_RESULT_PATH = f"ocr/{KEY}.json"
+MARKDOWN_PATH = f"pages/{KEY}.md"
+OTHER_NAMES_OF_THE_IMAGES_FOLDER = (f"{KEY}_cover.jpg", f"{KEY}0_1.jpg", f"{KEY}_1.png")
+RAW_RESULT_BYTES_LIMIT = 16 * 1024 * 1024
+NESTING_DEPTH_BEYOND_WHAT_THE_JSON_PARSER_READS = 200_000
 
 
 class WrittenReading(NamedTuple):
@@ -318,9 +330,105 @@ def replace_with_a_symbolic_link(name: Path, target: Path) -> None:
     Path(name).symlink_to(target)
 
 
+def replace_its_folder_with_a_link(name: Path, target: Path) -> None:
+    replace_with_a_link_to(name.parent, target.parent / "moved-folder")
+
+
+def identify(path: Path) -> FileIdentity:
+    status = path.lstat()
+    return FileIdentity(status.st_dev, status.st_ino)
+
+
+class IdentifiedOutput(NamedTuple):
+    ocr_output: PublishedOcrOutput
+    published_files: dict[str, FileIdentity]
+
+
+class IdentifiedFolders(NamedTuple):
+    folders: dict[str, dict[str, FileIdentity]]
+    stored_files: dict[str, FileIdentity]
+
+
+class AdoptedReading(NamedTuple):
+    stored_reading: StoredReading
+    published_files: dict[str, FileIdentity]
+    stored_files: dict[str, FileIdentity]
+    link_counts: set[int]
+    modes: set[str]
+
+
+class RefusedReadingAdoption(NamedTuple):
+    adopt_the_reading: Callable[[], StoredReading]
+    reading_folder: Path
+    taker: Path
+
+
+def publish_the_example_output(library: Path) -> Path:
+    document_folder = library / "example-book"
+    for path, content in READING_CONTENTS.items():
+        write_a_writable_file(document_folder / path, content)
+    return document_folder
+
+
+FOLDERS_THAT_LEAD_TO_THE_READING = (
+    ".store",
+    f".store/{DOCUMENT_ID}",
+    f".store/{DOCUMENT_ID}/{PAGE_ID}",
+    f".store/{DOCUMENT_ID}/{PAGE_ID}/readings",
+    READING_FOLDER,
+)
+
+
+def record_directory_syncs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
+    """The directories synced from now on, each by its device and its inode, the syncs going on as they are."""
+    sync = os.fsync
+    synced_directories = []
+
+    def sync_and_record(descriptor: int) -> None:
+        status = os.fstat(descriptor)
+        if stat.S_ISDIR(status.st_mode):
+            synced_directories.append((status.st_dev, status.st_ino))
+        sync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", sync_and_record)
+    return synced_directories
+
+
+def capture_adopted_reading(library: Path, document_folder: Path, stored_reading: StoredReading) -> AdoptedReading:
+    stored_names = [path for path in (library / READING_FOLDER).rglob("*") if not path.is_dir()]
+    return AdoptedReading(
+        stored_reading=stored_reading,
+        published_files={path: identify(document_folder / path) for path in READING_CONTENTS},
+        stored_files={path.relative_to(library / READING_FOLDER).as_posix(): identify(path) for path in stored_names},
+        link_counts={path.lstat().st_nlink for path in stored_names},
+        modes={oct(path.lstat().st_mode & 0o777) for path in stored_names},
+    )
+
+
 def replace_with_another_file(name: Path, target: Path) -> None:
     Path(name).unlink()
     write_a_writable_file(Path(name), SOMEONE_S_FILE)
+
+
+def put_a_link_to_a_raw_result_that_declares_an_engine(raw_result: Path) -> None:
+    declaring_result = raw_result.parent.parent / "result-kept-elsewhere.json"
+    write_a_writable_file(declaring_result, READING_CONTENTS[RAW_RESULT_PATH])
+    raw_result.symlink_to(declaring_result)
+
+
+def put_a_folder(raw_result: Path) -> None:
+    raw_result.mkdir()
+
+
+def put_a_pipe(raw_result: Path) -> None:
+    os.mkfifo(raw_result)
+
+
+NAMES_THAT_ARE_NO_REGULAR_FILE = (
+    ("a symbolic link to a raw result that declares an engine", put_a_link_to_a_raw_result_that_declares_an_engine),
+    ("a folder", put_a_folder),
+    ("a pipe", put_a_pipe),
+)
 
 
 def write_the_example_reading(store: FilesystemStore) -> StoredReading:
@@ -747,7 +855,7 @@ class TestTheStore:
             @pytest.fixture(
                 params=[
                     (replace_with_a_symbolic_link, os.strerror(errno.ELOOP)),
-                    (replace_with_another_file, "the scan changed while the store took it in"),
+                    (replace_with_another_file, "the file changed while the store took it in"),
                 ],
                 ids=["a symbolic link", "another regular file"],
             )
@@ -846,6 +954,331 @@ class TestTheStore:
             def test_should_refuse_it(self, check_the_key: Callable[[], None]) -> None:
                 with pytest.raises(StorePathRefused, match="not the key of a page: 'a key/of another folder'"):
                     check_the_key()
+
+    class TestTheIdentifyPublishedOcrOutputMethod:
+        class TestWhenTheFolderOfTheDocumentHoldsTheOutputOfThePageBesideOtherFiles:
+            @pytest.fixture
+            def identified_output(self, store: FilesystemStore, library: Path) -> IdentifiedOutput:
+                document_folder = publish_the_example_output(library)
+                for other_name in OTHER_NAMES_OF_THE_IMAGES_FOLDER:
+                    write_a_writable_file(document_folder / "images" / other_name, SOMEONE_S_FILE)
+                return IdentifiedOutput(
+                    store.identify_published_ocr_output(KEY, document_folder),
+                    {path: identify(document_folder / path) for path in READING_CONTENTS},
+                )
+
+            def test_should_identify_its_markdown_its_raw_result_and_its_numbered_illustrations_and_nothing_else(
+                self, identified_output: IdentifiedOutput
+            ) -> None:
+                assert identified_output.ocr_output == PublishedOcrOutput(
+                    MARKDOWN_PATH, identified_output.published_files, ()
+                )
+
+        class TestWhenSomethingElseThanARegularFileStandsAtANameOfThePage:
+            @pytest.fixture
+            def ocr_output(self, store: FilesystemStore, library: Path, tmp_path: Path) -> PublishedOcrOutput:
+                document_folder = publish_the_example_output(library)
+                write_a_writable_file(tmp_path / "outside" / "notes.json", SOMEONE_S_FILE)
+                replace_with_a_symbolic_link(document_folder / RAW_RESULT_PATH, tmp_path / "outside" / "notes.json")
+                (document_folder / FIRST_ILLUSTRATION_PATH).unlink()
+                (document_folder / FIRST_ILLUSTRATION_PATH).mkdir()
+                return store.identify_published_ocr_output(KEY, document_folder)
+
+            def test_should_leave_it_out_of_the_files_and_name_it_among_the_paths_left_alone(
+                self, ocr_output: PublishedOcrOutput
+            ) -> None:
+                assert (sorted(ocr_output.files), ocr_output.paths_left_alone) == (
+                    [SECOND_ILLUSTRATION_PATH, MARKDOWN_PATH],
+                    (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH),
+                )
+
+        class TestWhenTheFolderOfTheMarkdownIsASymbolicLink:
+            @pytest.fixture
+            def ocr_output(self, store: FilesystemStore, library: Path, tmp_path: Path) -> PublishedOcrOutput:
+                document_folder = publish_the_example_output(library)
+                replace_with_a_link_to(document_folder / "pages", tmp_path / "outside" / "pages")
+                return store.identify_published_ocr_output(KEY, document_folder)
+
+            def test_should_identify_no_markdown_so_that_no_file_is_taken_in_through_the_link(
+                self, ocr_output: PublishedOcrOutput
+            ) -> None:
+                assert sorted(ocr_output.files) == [FIRST_ILLUSTRATION_PATH, SECOND_ILLUSTRATION_PATH, RAW_RESULT_PATH]
+
+    class TestTheIdentifyReadingFoldersMethod:
+        class TestWhenTheStoreKeepsAReadingOfThePageAndAFolderThatNoIdNames:
+            @pytest.fixture
+            def identified_folders(self, store: FilesystemStore, library: Path) -> IdentifiedFolders:
+                folder = Path(write_the_example_reading(store).folder)
+                (folder.parent / FOLDER_THAT_NO_ID_NAMES).mkdir()
+                return IdentifiedFolders(
+                    {
+                        reading_id: dict(files)
+                        for reading_id, files in store.identify_reading_folders(DOCUMENT_ID, PAGE_ID).items()
+                    },
+                    {path: identify(folder / path) for path in READING_CONTENTS},
+                )
+
+            def test_should_give_each_file_of_the_reading_with_its_identity_under_the_id_of_the_reading(
+                self, identified_folders: IdentifiedFolders
+            ) -> None:
+                assert identified_folders.folders == {READING_ID: identified_folders.stored_files}
+
+        class TestWhenTheStoreKeepsNothingOfThePage:
+            @pytest.fixture
+            def folders(self, store: FilesystemStore) -> dict[str, dict[str, FileIdentity]]:
+                return {
+                    reading_id: dict(files)
+                    for reading_id, files in store.identify_reading_folders(DOCUMENT_ID, PAGE_ID).items()
+                }
+
+            def test_should_give_none(self, folders: dict[str, dict[str, FileIdentity]]) -> None:
+                assert folders == {}
+
+    class TestTheAdoptReadingMethod:
+        class TestWhenTheFolderOfTheDocumentHoldsTheOutputAsRegularFiles:
+            @pytest.fixture
+            def adopted_reading(self, store: FilesystemStore, library: Path) -> AdoptedReading:
+                document_folder = publish_the_example_output(library)
+                published_files = store.identify_published_ocr_output(KEY, document_folder).files
+                stored_reading = store.adopt_reading(READING_ADDRESS, KEY, document_folder, published_files)
+                return capture_adopted_reading(library, document_folder, stored_reading)
+
+            def test_should_return_its_folder_and_the_record_of_each_file_the_markdown_last(
+                self, adopted_reading: AdoptedReading, library: Path
+            ) -> None:
+                assert adopted_reading.stored_reading == StoredReading(
+                    library / READING_FOLDER,
+                    tuple(
+                        ReadingFile(path, hashlib.sha256(content).hexdigest(), len(content))
+                        for path, content in READING_CONTENTS.items()
+                    ),
+                )
+
+            def test_should_keep_each_file_as_the_published_file_itself_under_a_second_name(
+                self, adopted_reading: AdoptedReading
+            ) -> None:
+                assert (adopted_reading.stored_files, adopted_reading.link_counts) == (
+                    adopted_reading.published_files,
+                    {2},
+                )
+
+            def test_should_make_each_file_read_only(self, adopted_reading: AdoptedReading) -> None:
+                assert adopted_reading.modes == {"0o444"}
+
+        class TestWhenAStopLeftTheFolderWithSomeOfTheFilesOneStillWritable:
+            @pytest.fixture
+            def adopted_reading(self, store: FilesystemStore, library: Path) -> AdoptedReading:
+                document_folder = publish_the_example_output(library)
+                published_files = store.identify_published_ocr_output(KEY, document_folder).files
+                for path in (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH):
+                    (library / READING_FOLDER / path).parent.mkdir(parents=True, exist_ok=True)
+                    os.link(document_folder / path, library / READING_FOLDER / path)
+                (document_folder / FIRST_ILLUSTRATION_PATH).chmod(0o444)
+                stored_reading = store.adopt_reading(READING_ADDRESS, KEY, document_folder, published_files)
+                return capture_adopted_reading(library, document_folder, stored_reading)
+
+            def test_should_complete_the_folder_with_the_files_it_lacks_and_make_no_other_file(
+                self, adopted_reading: AdoptedReading
+            ) -> None:
+                assert (adopted_reading.stored_files, adopted_reading.link_counts) == (
+                    adopted_reading.published_files,
+                    {2},
+                )
+
+            def test_should_record_every_file_of_the_folder(self, adopted_reading: AdoptedReading) -> None:
+                assert [file.path for file in adopted_reading.stored_reading.files] == list(READING_CONTENTS)
+
+            def test_should_end_with_every_file_read_only(self, adopted_reading: AdoptedReading) -> None:
+                assert adopted_reading.modes == {"0o444"}
+
+        class TestWhenAStopLeftTheWholeFolderBeforeTheNamesThatLeadToItWereSynced:
+            @pytest.fixture
+            def folders_never_synced(
+                self, store: FilesystemStore, library: Path, monkeypatch: pytest.MonkeyPatch
+            ) -> list[str]:
+                document_folder = publish_the_example_output(library)
+                published_files = store.identify_published_ocr_output(KEY, document_folder).files
+                for path in READING_CONTENTS:
+                    (library / READING_FOLDER / path).parent.mkdir(parents=True, exist_ok=True)
+                    os.link(document_folder / path, library / READING_FOLDER / path)
+                synced_directories = record_directory_syncs(monkeypatch)
+                store.adopt_reading(READING_ADDRESS, KEY, document_folder, published_files)
+                return [
+                    folder
+                    for folder in FOLDERS_THAT_LEAD_TO_THE_READING
+                    if ((library / folder).stat().st_dev, (library / folder).stat().st_ino) not in synced_directories
+                ]
+
+            def test_should_sync_every_folder_that_leads_to_the_reading_so_that_its_row_never_outlives_its_files(
+                self, folders_never_synced: list[str]
+            ) -> None:
+                assert folders_never_synced == []
+
+        class TestWhenAFileIsNoLongerTheOneThatWasIdentified:
+            @pytest.fixture(
+                params=[replace_with_another_file, replace_with_a_symbolic_link, replace_its_folder_with_a_link],
+                ids=["but another regular file", "but a symbolic link", "but reached through a linked folder"],
+            )
+            def refused_adoption(
+                self, request: pytest.FixtureRequest, store: FilesystemStore, library: Path, tmp_path: Path
+            ) -> RefusedReadingAdoption:
+                document_folder = publish_the_example_output(library)
+                published_files = store.identify_published_ocr_output(KEY, document_folder).files
+                taker = tmp_path / "outside" / "notes.md"
+                write_a_writable_file(taker, SOMEONE_S_FILE)
+                request.param(document_folder / MARKDOWN_PATH, taker)
+                return RefusedReadingAdoption(
+                    adopt_the_reading=lambda: store.adopt_reading(
+                        READING_ADDRESS, KEY, document_folder, published_files
+                    ),
+                    reading_folder=library / READING_FOLDER,
+                    taker=taker,
+                )
+
+            def test_should_refuse_the_file_that_it_did_not_identify(
+                self, refused_adoption: RefusedReadingAdoption
+            ) -> None:
+                with pytest.raises(OSError, match="the file changed while the store took it in"):
+                    refused_adoption.adopt_the_reading()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture(autouse=True)
+                def fail_to_adopt(self, refused_adoption: RefusedReadingAdoption) -> None:
+                    with contextlib.suppress(OSError):
+                        refused_adoption.adopt_the_reading()
+
+                def test_should_keep_in_the_folder_the_files_taken_in_before_it_and_no_markdown(
+                    self, refused_adoption: RefusedReadingAdoption
+                ) -> None:
+                    assert sorted(read_files_under(refused_adoption.reading_folder)) == [
+                        FIRST_ILLUSTRATION_PATH,
+                        SECOND_ILLUSTRATION_PATH,
+                        RAW_RESULT_PATH,
+                    ]
+
+                def test_should_leave_the_file_that_took_the_name_writable_and_under_its_one_name(
+                    self, refused_adoption: RefusedReadingAdoption
+                ) -> None:
+                    taker = capture_name(refused_adoption.taker)
+                    assert (taker.mode, taker.link_count) == (WRITABLE_MODE_TEXT, 1)
+
+        class TestWhenTheFolderHoldsAnotherFileAtThePathOfOne:
+            @pytest.fixture
+            def refused_adoption(self, store: FilesystemStore, library: Path) -> RefusedReadingAdoption:
+                document_folder = publish_the_example_output(library)
+                published_files = store.identify_published_ocr_output(KEY, document_folder).files
+                held_file = library / READING_FOLDER / FIRST_ILLUSTRATION_PATH
+                write_a_writable_file(held_file, SOMEONE_S_FILE)
+                return RefusedReadingAdoption(
+                    adopt_the_reading=lambda: store.adopt_reading(
+                        READING_ADDRESS, KEY, document_folder, published_files
+                    ),
+                    reading_folder=library / READING_FOLDER,
+                    taker=held_file,
+                )
+
+            def test_should_refuse_to_replace_it(self, refused_adoption: RefusedReadingAdoption) -> None:
+                with pytest.raises(FileExistsError, match=os.strerror(errno.EEXIST)):
+                    refused_adoption.adopt_the_reading()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture(autouse=True)
+                def fail_to_adopt(self, refused_adoption: RefusedReadingAdoption) -> None:
+                    with contextlib.suppress(FileExistsError):
+                        refused_adoption.adopt_the_reading()
+
+                def test_should_keep_the_file_it_held_as_it_was_since_the_store_never_overwrites_a_file(
+                    self, refused_adoption: RefusedReadingAdoption
+                ) -> None:
+                    assert (
+                        read_files_under(refused_adoption.reading_folder),
+                        capture_name(refused_adoption.taker).mode,
+                    ) == ({FIRST_ILLUSTRATION_PATH: SOMEONE_S_FILE}, WRITABLE_MODE_TEXT)
+
+        class TestWhenAPathIsNotOneOfAReadingOfThePage:
+            @pytest.fixture
+            def refused_adoption(self, store: FilesystemStore, library: Path) -> RefusedReadingAdoption:
+                document_folder = publish_the_example_output(library)
+                published_files = dict(store.identify_published_ocr_output(KEY, document_folder).files)
+                write_a_writable_file(document_folder / "notes.md", SOMEONE_S_FILE)
+                published_files["notes.md"] = identify(document_folder / "notes.md")
+                return RefusedReadingAdoption(
+                    adopt_the_reading=lambda: store.adopt_reading(
+                        READING_ADDRESS, KEY, document_folder, published_files
+                    ),
+                    reading_folder=library / READING_FOLDER,
+                    taker=document_folder / "notes.md",
+                )
+
+            def test_should_refuse_the_path(self, refused_adoption: RefusedReadingAdoption) -> None:
+                with pytest.raises(StorePathRefused, match="not a file of a reading of the page"):
+                    refused_adoption.adopt_the_reading()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture(autouse=True)
+                def fail_to_adopt(self, refused_adoption: RefusedReadingAdoption) -> None:
+                    with contextlib.suppress(StorePathRefused):
+                        refused_adoption.adopt_the_reading()
+
+                def test_should_have_made_no_folder_for_the_reading(
+                    self, refused_adoption: RefusedReadingAdoption
+                ) -> None:
+                    assert refused_adoption.reading_folder.exists() is False
+
+    class TestTheReadDeclaredEngineMethod:
+        class TestWhenTheRawResultOfTheReadingDeclaresItsEngine:
+            @pytest.fixture
+            def declared_engine(self, store: FilesystemStore) -> object:
+                write_the_example_reading(store)
+                return store.read_declared_engine(READING_ADDRESS, KEY)
+
+            def test_should_give_what_it_declares_as_it_is(self, declared_engine: object) -> None:
+                assert declared_engine == RAW_RESULT["engine"]
+
+        class TestWhenTheReadingHasNoRawResult:
+            @pytest.fixture
+            def declared_engine(self, store: FilesystemStore) -> object:
+                return store.read_declared_engine(READING_ADDRESS, KEY)
+
+            def test_should_give_nothing(self, declared_engine: object) -> None:
+                assert declared_engine is None
+
+        class TestWhenSomethingElseThanARegularFileStandsAtTheNameOfItsRawResult:
+            @pytest.fixture(
+                params=[put_the_name for _, put_the_name in NAMES_THAT_ARE_NO_REGULAR_FILE],
+                ids=[name for name, _ in NAMES_THAT_ARE_NO_REGULAR_FILE],
+            )
+            def declared_engine(self, request: pytest.FixtureRequest, store: FilesystemStore, library: Path) -> object:
+                put_the_name: Callable[[Path], None] = request.param
+                raw_result = library / READING_FOLDER / RAW_RESULT_PATH
+                raw_result.parent.mkdir(parents=True)
+                put_the_name(raw_result)
+                return store.read_declared_engine(READING_ADDRESS, KEY)
+
+            def test_should_give_nothing_since_it_reads_no_link_and_nothing_that_is_no_file(
+                self, declared_engine: object
+            ) -> None:
+                assert declared_engine is None
+
+        class TestWhenTheRawResultOfTheReadingDoesNotRead:
+            @pytest.fixture(
+                params=[
+                    b'{"engine": {"name": "example-ocr"',
+                    b'[{"engine": {"name": "example-ocr"}}]',
+                    b"\xff\xfe not text",
+                    b"[" * NESTING_DEPTH_BEYOND_WHAT_THE_JSON_PARSER_READS,
+                    b'{"engine": {"name": "example-ocr"}}' + b" " * RAW_RESULT_BYTES_LIMIT,
+                ],
+                ids=["cut short", "no object", "no text", "nested too deep", "larger than a result may be"],
+            )
+            def declared_engine(self, request: pytest.FixtureRequest, store: FilesystemStore, library: Path) -> object:
+                write_a_writable_file(library / READING_FOLDER / RAW_RESULT_PATH, request.param)
+                return store.read_declared_engine(READING_ADDRESS, KEY)
+
+            def test_should_give_nothing_so_that_the_identity_of_its_engine_stays_unknown(
+                self, declared_engine: object
+            ) -> None:
+                assert declared_engine is None
 
     class TestTheWriteReadingMethod:
         class TestWhenThePageHasNoReadingUnderTheId:

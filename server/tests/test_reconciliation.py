@@ -8,7 +8,7 @@ import errno
 import logging
 import os
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -23,16 +23,26 @@ from scanmylib.adapters.pillow_images import PillowImages
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
 from scanmylib.application.library import LibraryService
+from scanmylib.application.library_files import Republication
 from scanmylib.application.publisher import Publisher
 from scanmylib.application.reconciliation import StoreReconciliation
-from support import RECONCILIATION_LOGGER, FixedClock
+from scanmylib.domain.records import DocumentChanges, PageUpload
+from support import RECONCILIATION_LOGGER, FixedClock, page_image
 
 MOMENT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=2)))
 READING_OF_THE_PAGES = "the pages are read"
+DOCUMENT_ID = "0b000000-0000-4000-8000-000000000000"
+PAGE_ID = "1b000000-0000-4000-8000-000000000000"
 
 
 @contextmanager
 def preparing_reconciliation(directory: Path) -> Iterator[StoreReconciliation]:
+    with preparing_library_and_reconciliation(directory) as (_, reconciliation):
+        yield reconciliation
+
+
+@contextmanager
+def preparing_library_and_reconciliation(directory: Path) -> Iterator[tuple[LibraryService, StoreReconciliation]]:
     clock = FixedClock(MOMENT)
     files = FilesystemLibrary(directory / "library", clock)
     store = FilesystemStore(directory / "library")
@@ -49,7 +59,43 @@ def preparing_reconciliation(directory: Path) -> Iterator[StoreReconciliation]:
             PillowImages(),
             assembly_delay_seconds=0.05,
         )
-        yield StoreReconciliation(catalog, files, store, library)
+        yield library, StoreReconciliation(catalog, files, store, library, clock)
+
+
+def leave_the_folder_as_it_is(scan: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pass
+
+
+def remove_the_name_of_the_scan(scan: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    scan.unlink()
+
+
+def refuse_to_publish_the_scan_again(scan: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: FilesystemLibrary, *arguments: object, **options: object) -> Republication:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(FilesystemLibrary, "republish_scan", refuse)
+
+
+def reconcile_a_document_of_one_page(
+    directory: Path, monkeypatch: pytest.MonkeyPatch, change_the_folder: Callable[[Path, pytest.MonkeyPatch], None]
+) -> list[str]:
+    """The ids of the documents whose assembly the reconciliation asked for."""
+    document_ids_to_assemble: list[str] = []
+
+    def record_the_document(self: LibraryService, document_id: str) -> None:
+        document_ids_to_assemble.append(document_id)
+
+    async def receive_a_page_then_reconcile(library: LibraryService, reconciliation: StoreReconciliation) -> None:
+        document, _ = await library.put_document(DOCUMENT_ID, DocumentChanges(title="Example Book"))
+        page, _ = await library.add_page(DOCUMENT_ID, PageUpload(PAGE_ID, page_image(1)))
+        change_the_folder(Path(library.scan_path(page, document)), monkeypatch)
+        monkeypatch.setattr(LibraryService, "schedule_assembly", record_the_document)
+        await reconciliation.run()
+
+    with preparing_library_and_reconciliation(directory) as (library, reconciliation):
+        asyncio.run(receive_a_page_then_reconcile(library, reconciliation))
+    return document_ids_to_assemble
 
 
 def refuse_to_list_the_store(self: FilesystemStore) -> list[str]:
@@ -150,6 +196,37 @@ class TestTheStoreReconciliation:
 
             def test_should_still_end_with_its_summary_line(self, ended_reconciliation: EndedReconciliation) -> None:
                 assert ended_reconciliation.summary_count == 1
+
+    class TestTheRunMethod:
+        class TestWhenTheFolderOfADocumentAlreadyShowsWhatTheStoreKeeps:
+            @pytest.fixture
+            def document_ids_to_assemble(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+                return reconcile_a_document_of_one_page(tmp_path, monkeypatch, leave_the_folder_as_it_is)
+
+            def test_should_ask_for_no_assembly_since_the_start_already_assembles_what_did_not_change(
+                self, document_ids_to_assemble: list[str]
+            ) -> None:
+                assert document_ids_to_assemble == []
+
+        class TestWhenANameOfADocumentIsMadeAgain:
+            @pytest.fixture
+            def document_ids_to_assemble(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+                return reconcile_a_document_of_one_page(tmp_path, monkeypatch, remove_the_name_of_the_scan)
+
+            def test_should_ask_for_the_assembly_of_the_document_whose_files_are_back(
+                self, document_ids_to_assemble: list[str]
+            ) -> None:
+                assert document_ids_to_assemble == [DOCUMENT_ID]
+
+        class TestWhenTheReconciliationOfADocumentFails:
+            @pytest.fixture
+            def document_ids_to_assemble(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+                return reconcile_a_document_of_one_page(tmp_path, monkeypatch, refuse_to_publish_the_scan_again)
+
+            def test_should_ask_for_the_assembly_of_the_document_since_some_of_its_names_may_be_made_again(
+                self, document_ids_to_assemble: list[str]
+            ) -> None:
+                assert document_ids_to_assemble == [DOCUMENT_ID]
 
     class TestTheAcloseMethod:
         class TestWhenTheReconciliationIsStillRunning:

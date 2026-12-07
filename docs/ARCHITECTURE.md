@@ -119,7 +119,23 @@ read without following a link: a symbolic link, wherever it leads, a directory o
 logged and left as it is, and what a link leads to keeps its mode and gains no name. The folders that lead to the
 scan are held to the same rule: a document whose folder, or whose `scans/`, is a symbolic link is logged with its id,
 and nothing is adopted from that folder, whose names stay as they are. A stop before the rows leaves
-files in the store that the next start finds there, by their inode, and records. It then publishes again the scan and the current reading that the database records for each page: a name that is missing,
+files in the store that the next start finds there, by their inode, and records. The OCR output of such a library is
+adopted the same way, as the first reading of its page: a page that has no reading and whose folder holds its Markdown
+at `pages/<key>.md` gets a reading folder in which its illustrations `<key>_<n>.jpg`, its raw OCR result and, last,
+its Markdown are linked, each made read-only, hashed and recorded, and that reading becomes the page's current one.
+The Markdown is what makes an output whole: a page without one, such as a page never read or the raw result and the
+illustrations that a failed attempt left, gets no reading, and its files stay as they are. A raw OCR result is not
+required: the identity of the engine is read from the one the reading holds, cleaned as that of any reading, and stays
+unknown when the result is missing, larger than 16 MiB, malformed or silent about it. The page's row is not changed
+beyond its current reading: the reading takes the row's detected numbers and summary, the moment of that summary, or
+that of the adoption when the page has none, and the page's rotation only when the page is read, since the output of a
+page that waits or failed may come from an earlier rotation. Each of these files is held to the rules of a scan: a
+regular file, read and linked without following a link, under folders of which none is a symbolic link, so a linked
+`pages/`, `ocr/` or `images/` gives nothing. A folder of readings that no row names and whose every file is the file
+that the document publishes at the same path is the page's output already, as a stop between the links and the rows
+leaves it: the adoption completes and records that folder instead of making a second one, never takes an empty one,
+and takes one that holds the Markdown before one that does not. It then publishes again the scan and the current
+reading that the database records for each page: a name that is missing,
 as after a file was removed by hand or a publication was interrupted, becomes a hard link to the store's file again;
 a name left on another file of the page's store folder, such as another reading's, goes back to the recorded one; and
 a name that the current reading lacks, such as an illustration that a failed attempt left, is removed when it is a
@@ -133,8 +149,8 @@ reconciled and adopted. A document that fails, on a disk error, a file the api m
 link or an id of its own that the store refuses, is logged with its id, the others go on, and the next start tries it
 again. The api then counts and logs the folders of the store that no row names, such as the folder of a failed
 attempt, and never moves one: a database that is empty or older by mistake would otherwise send the whole store to the
-trash. One line of the api's log ends the reconciliation, with the documents reconciled, those that failed, the pages
-without a reading, the files of someone else left alone, the folders that no row names and the time taken. A failure
+trash. One line of the api's log ends the reconciliation, with the documents reconciled, those that failed, the scans
+and the readings adopted, the pages without a reading, the files of someone else left alone, the folders that no row names and the time taken. A failure
 outside a document is logged as an error and the OCR loop starts all the same; only a shutdown that interrupts the
 reconciliation leaves the loop unstarted.
 

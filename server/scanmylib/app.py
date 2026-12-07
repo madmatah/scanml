@@ -71,11 +71,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ocr_loop = OcrLoop(
             library, ocr_engine, images, max_side=settings.ocr_max_side, retry_max_s=settings.ocr_retry_max_s
         )
-        library.add_work_listener(ocr_loop.notify)
-        store_reconciliation = StoreReconciliation(catalog, files, store, library)
+        store_reconciliation = StoreReconciliation(catalog, files, store, library, clock)
         requeued = library.start()
+
+        def start_reading_pages() -> None:
+            ocr_loop.start()
+            # Only from now on: a page queued earlier would have the engine loaded on the GPU before the loop can
+            # read it, and the loop finds that page when it starts.
+            library.add_work_listener(ocr_loop.notify)
+
         # The OCR loop starts once the store is reconciled, so that no page is read while its files are looked at.
-        store_reconciliation.start(ocr_loop.start)
+        store_reconciliation.start(start_reading_pages)
         app.state.services = Services(
             settings=http_api_settings, library=library, access=access, ocr=ocr_engine, previews=HtmlPreviews()
         )

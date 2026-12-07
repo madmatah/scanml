@@ -11,7 +11,9 @@ from scanmylib.domain.pages import (
     AttemptOutcome,
     conclude_failed_attempt,
     conclude_released_attempt,
+    date_ocr_output,
     propose_page_keys,
+    recall_rotation_of_ocr_output,
     should_detect_orientation,
     summarize_ocr,
 )
@@ -19,6 +21,7 @@ from scanmylib.domain.records import OcrSummary
 
 OFFSET = timezone(timedelta(hours=2))
 CAPTURED_AT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=OFFSET)
+FOUND_AT = datetime(2026, 12, 1, 9, 0, 0, tzinfo=OFFSET)
 PAGE_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 FAILURE_MESSAGE = "OCR failed: HTTP 500 (processing_failed: simulated failure)"
 ENGINE = "PaddleOCR-VL-1.6"
@@ -139,3 +142,52 @@ class TestThePages:
                 self, is_detected: bool
             ) -> None:
                 assert is_detected is False
+
+    class TestTheRecallRotationOfOcrOutputFunction:
+        class TestWhenThePageIsRead:
+            @pytest.fixture
+            def rotation(self) -> int | None:
+                return recall_rotation_of_ocr_output("done", 90)
+
+            def test_should_recall_the_rotation_of_the_page(self, rotation: int | None) -> None:
+                assert rotation == 90
+
+        class TestWhenThePageWaitsToBeReadAgainOrFailed:
+            @pytest.fixture(
+                params=["queued", "error", "processing"],
+                ids=["a page queued to be read again", "a page whose reading failed", "a page that is being read"],
+            )
+            def rotation(self, request: pytest.FixtureRequest) -> int | None:
+                return recall_rotation_of_ocr_output(request.param, 90)
+
+            def test_should_recall_none_since_its_output_may_be_that_of_an_earlier_rotation(
+                self, rotation: int | None
+            ) -> None:
+                assert rotation is None
+
+    class TestTheDateOcrOutputFunction:
+        class TestWhenTheSummaryOfThePageGivesAMoment:
+            @pytest.fixture
+            def moment(self) -> datetime:
+                summary = summarize_ocr(
+                    engine=ENGINE,
+                    markdown=MARKDOWN,
+                    image_count=IMAGE_COUNT,
+                    duration_seconds=1.0,
+                    finished_at=CAPTURED_AT,
+                )
+                return date_ocr_output(summary, FOUND_AT)
+
+            def test_should_date_the_output_at_that_moment(self, moment: datetime) -> None:
+                assert moment == CAPTURED_AT
+
+        class TestWhenThePageHasNoSummaryOrOneWhoseMomentDoesNotRead:
+            @pytest.fixture(
+                params=[None, {}, {"at": 20261012}, {"at": "last autumn"}, {"at": "2026-10-12T20:15:30"}],
+                ids=["no summary", "no moment", "a number", "words", "a moment without its offset"],
+            )
+            def moment(self, request: pytest.FixtureRequest) -> datetime:
+                return date_ocr_output(request.param, FOUND_AT)
+
+            def test_should_date_the_output_at_the_moment_it_was_found(self, moment: datetime) -> None:
+                assert moment == FOUND_AT

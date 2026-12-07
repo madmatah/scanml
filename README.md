@@ -326,6 +326,22 @@ If a step fails, it says what state production is in and prints the commands to 
 the backup of the state. A closed terminal does not interrupt it, and each run is logged in
 `DATA_DIR/logs/deploy-<date>.log`.
 
+Before updating from a release from before `.store/`, check:
+
+- **the library's filesystem:** `LIBRARY_DIR` makes hard links ([Requirements](#requirements)), and no document's
+  folder sits on another filesystem, as a mount point or a link to another disk would put it: a hard link never
+  crosses from one filesystem to another;
+- **each backup or sync tool that reads the library:** whether it keeps hard links and permissions, since one that
+  does not holds each scan and each file of a page twice ([Backup](#backup)), and what it does when a file's change
+  time moves, since the first start gives every file of a page a second name and makes it read-only, which moves
+  that time once: a tool that watches it reads the whole library again;
+- **what writes into a document's folder:** a person, an agent or a tool that writes into the files of `scans/`,
+  `pages/`, `images/` or `ocr/` is refused once they are read-only, and replaces the file instead
+  ([Output](#output)).
+
+The deployment reports its success before the first start has taken the library into `.store/`: that check goes on in
+the background, and the line `store reconciled in` of the api's log ends it ([Output](#output)).
+
 A rollback to a release from before `.store/` keeps working on the library as the newer release left it: to that
 release a hard link is a regular file, so it finds every page, assembles every document and writes a document's folder
 as it always did. It never looks into `.store/`, which stays as it is, and its exports carry the read-only permission

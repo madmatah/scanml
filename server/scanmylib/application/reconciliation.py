@@ -5,7 +5,11 @@ every page of a library written before the store: the file that the document's f
 second name in the store, becomes read-only, and is recorded, the rows of a document together once its files are in
 the store. Only a regular file is adopted, read without following a link: whatever else stands at the scan's name, or
 nothing, is logged and left as it is. A document whose folder is a symbolic link, or whose folder of scans is one, is
-logged with its id, and nothing is adopted from that folder, whose names stay as they are.
+logged with its id, and nothing is adopted from that folder, whose names stay as they are. Where the store already
+keeps a scan for the page as another file, as after a database put back from before the store, it keeps that file
+when it holds the content of the document's scan, which then becomes its second name again; when it holds another
+content, the page's whole folder of the store moves to the trash first, as a deleted page's does, and the document's
+scan is adopted: the store never overwrites a file.
 
 It adopts in the same way, as its first reading, the OCR output of each page that has no reading and whose Markdown
 its document's folder holds: the Markdown, the raw OCR result and the illustrations gain a second name in a reading
@@ -61,7 +65,7 @@ from .catalog import Catalog, NewReading
 from .clock import Clock
 from .library import LibraryService
 from .library_files import LibraryFiles, Republication
-from .store import ReadingAddress, Store, StorePathRefused
+from .store import ReadingAddress, Store, StoreHoldsAnotherScan, StorePathRefused
 
 log = logging.getLogger(__name__)
 
@@ -270,7 +274,10 @@ class StoreReconciliation:
             if page.reading_id is None
             else None
         )
-        republications = self._publish_page_again(document, page, reading, stored_page)
+        # The scan just adopted too: where the store kept its content already, the document's folder holds a copy.
+        republications = self._publish_page_again(
+            document, page, adopted_scan_record or page.scan_record, reading, stored_page
+        )
         return _PageOutcome(adopted_scan_record, adopted_reading, tuple(republications))
 
     def _adopt_reading(
@@ -308,7 +315,20 @@ class StoreReconciliation:
         published_scan = self._files.locate_scan(document.slug, page.key, page.scan_ext)
         if any(linked_folder in published_scan.parents for linked_folder in linked_folders):
             return None
-        stored_scan = self._store.adopt_scan(document.id, page.id, page.scan_ext, published_scan)
+        try:
+            stored_scan = self._store.adopt_scan(document.id, page.id, page.scan_ext, published_scan)
+        except StoreHoldsAnotherScan:
+            trash_folder = self._files.trash_stored_page(
+                document.slug, page.key, self._store.locate_page(document.id, page.id)
+            )
+            log.warning(
+                "page %s of %s: the store kept another scan for the page than the one its document's folder holds:"
+                " its folder of the store moved to %s, and the scan of the document's folder is adopted",
+                page.key,
+                document.slug,
+                trash_folder,
+            )
+            stored_scan = self._store.adopt_scan(document.id, page.id, page.scan_ext, published_scan)
         if stored_scan is None:
             log.warning(
                 "page %s of %s: its folder holds no regular file at the name of its scan: no scan is adopted, and"
@@ -320,12 +340,17 @@ class StoreReconciliation:
         return stored_scan.record
 
     def _publish_page_again(
-        self, document: DocumentRecord, page: PageRecord, reading: ReadingRecord | None, stored_page: PurePath
+        self,
+        document: DocumentRecord,
+        page: PageRecord,
+        scan_record: ScanRecord | None,
+        reading: ReadingRecord | None,
+        stored_page: PurePath,
     ) -> list[Republication]:
         republications = []
-        if page.scan_record is not None:
+        if scan_record is not None:
             stored_size_bytes = self._store.measure_scan_bytes(document.id, page.id, page.scan_ext)
-            if stored_size_bytes == page.scan_record.size_bytes:
+            if stored_size_bytes == scan_record.size_bytes:
                 stored_scan = self._store.locate_scan(document.id, page.id, page.scan_ext)
                 republications.append(
                     self._files.republish_scan(
@@ -338,7 +363,7 @@ class StoreReconciliation:
                     page.key,
                     document.slug,
                     "lacks its scan" if stored_size_bytes is None else f"keeps a scan of {stored_size_bytes} bytes",
-                    page.scan_record.size_bytes,
+                    scan_record.size_bytes,
                 )
         if reading is not None:
             address = ReadingAddress(document.id, page.id, reading.id)

@@ -159,7 +159,7 @@ Page object:
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| POST | `/api/documents/{id}/pages` | multipart: `file` (required, JPEG/PNG/WebP ≤ 40 MiB), `page_id` (required UUID), `session_id`?, `seq`?, `captured_at`?, `page_number_hint`? | `201` Page (created) / `200` Page (same `page_id` already uploaded — nothing re-done). `404` unknown document, `413`, `415`, `422` |
+| POST | `/api/documents/{id}/pages` | multipart: `file` (required, JPEG/PNG/WebP ≤ 40 MiB), `page_id` (required UUID), `session_id`?, `seq`?, `captured_at`?, `page_number_hint`? | `201` Page (created) / `200` Page (same `page_id` already uploaded — nothing re-done). Where the store still keeps another scan under this `page_id`, for a page that the database no longer names, the folder that the store keeps for it moves to `.trash` first, as a deleted page's does. `404` unknown document, `413`, `415`, `422` |
 | GET | `/api/pages/{id}` | – | Page + `"markdown"` (page markdown as stored on disk) |
 | GET | `/api/pages/{id}/html` | – | `{"html": "<sanitized HTML>"}` (image URLs point to `/api/documents/{doc}/files/images/…`) |
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |

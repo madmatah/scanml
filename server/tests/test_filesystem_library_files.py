@@ -115,15 +115,17 @@ def replace_with_a_file_of_other_content(copy: Path) -> None:
     os.replace(replacement, copy)
 
 
-def change_once_hashed(copy: Path, change_the_copy: Callable[[Path], None]) -> Callable[..., object]:
-    """A file_digest that hashes as the real one, and changes the copy once it has hashed it."""
+def change_the_copy_once_hashed(
+    hashed_path: Path, copy: Path, change_the_copy: Callable[[Path], None]
+) -> Callable[..., object]:
+    """A file_digest that hashes as the real one, and changes the copy once it has hashed the file at the path."""
     hash_file = hashlib.file_digest
-    copy_file = identify_file(copy)
+    hashed_file = identify_file(hashed_path)
 
     def hash_then_change_the_copy(stream: BufferedReader, algorithm: str) -> object:
         digest = hash_file(stream, algorithm)
         status = os.fstat(stream.fileno())
-        if (status.st_dev, status.st_ino) == copy_file:
+        if (status.st_dev, status.st_ino) == hashed_file:
             change_the_copy(copy)
         return digest
 
@@ -932,7 +934,43 @@ class TestTheLibraryFiles:
                 scan_name = files.root / SLUG / SCAN_PATH
                 scan_name.parent.mkdir()
                 put_a_copy_of_the_stored_scan(scan_name, stored_scan)
-                monkeypatch.setattr(hashlib, "file_digest", change_once_hashed(scan_name, change_the_copy))
+                monkeypatch.setattr(
+                    hashlib, "file_digest", change_the_copy_once_hashed(scan_name, scan_name, change_the_copy)
+                )
+                republished_scan = republish_the_scan(files, stored_scan)
+                return ScanRepublishedOverAFile(
+                    republished_scan,
+                    found_names={SCAN_PATH: SCAN_WRITTEN_MEANWHILE},
+                    left_names={SCAN_PATH: scan_name.read_bytes()},
+                )
+
+            def test_should_leave_at_the_name_what_was_written_there_meanwhile_which_the_store_does_not_keep(
+                self, republished_scan: ScanRepublishedOverAFile
+            ) -> None:
+                assert republished_scan.left_names == republished_scan.found_names
+
+            def test_should_report_the_name_as_left_alone(self, republished_scan: ScanRepublishedOverAFile) -> None:
+                assert republished_scan.republished_scan.republication == Republication((), (SCAN_PATH,))
+
+        class TestWhenACopyOfTheStoredScanAtItsNameChangesWhileTheStoredScanIsHashed:
+            @pytest.fixture(
+                params=[write_other_content_in_place, replace_with_a_file_of_other_content],
+                ids=["written in place", "replaced by another file"],
+            )
+            def republished_scan(
+                self,
+                request: pytest.FixtureRequest,
+                monkeypatch: pytest.MonkeyPatch,
+                files: FilesystemLibrary,
+                stored_scan: Path,
+            ) -> ScanRepublishedOverAFile:
+                change_the_copy: Callable[[Path], None] = request.param
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                put_a_copy_of_the_stored_scan(scan_name, stored_scan)
+                monkeypatch.setattr(
+                    hashlib, "file_digest", change_the_copy_once_hashed(stored_scan, scan_name, change_the_copy)
+                )
                 republished_scan = republish_the_scan(files, stored_scan)
                 return ScanRepublishedOverAFile(
                     republished_scan,
@@ -1615,6 +1653,42 @@ class TestTheLibraryFiles:
 
                 def test_should_have_made_no_name(self, published_names: list[str]) -> None:
                     assert published_names == []
+
+    class TestTheTrashStoredPageMethod:
+        class TestWhenTheStoreKeepsThePageAndItsTwoReadings:
+            @pytest.fixture
+            def trashed_page(self, files: FilesystemLibrary) -> Trashed:
+                store_and_publish_a_page_read_twice(files)
+                published_files = identify_files_under(files.document_dir(SLUG))
+                stored_files = identify_files_under(files.root / ".store")
+                page_trash = files.trash_stored_page(SLUG, KEY, locate_stored_page_of_the_document(files))
+                return capture_trashed(files, page_trash, published_files, stored_files)
+
+            def test_should_move_its_folder_of_the_store_whole_to_a_trash_folder_named_as_a_deleted_page_s(
+                self, trashed_page: Trashed
+            ) -> None:
+                assert (
+                    [folder.name for folder in trashed_page.trash_folders],
+                    trashed_page.trashed_files,
+                ) == (
+                    [f"{SLUG}-20261012-201530-page-{KEY}"],
+                    {f"store/{path}": file for path, file in trashed_page.stored_files.items()},
+                )
+
+            def test_should_leave_the_store_without_a_folder_for_the_page(self, trashed_page: Trashed) -> None:
+                assert (len(trashed_page.stored_files), trashed_page.left_stored_files) == (
+                    SCAN_AND_EVERY_READING_FILE_COUNT,
+                    {},
+                )
+
+            def test_should_leave_every_name_of_the_document_s_folder_where_it_is(self, trashed_page: Trashed) -> None:
+                assert (len(trashed_page.published_files), trashed_page.left_files) == (
+                    SCAN_AND_CURRENT_READING_FILE_COUNT,
+                    trashed_page.published_files,
+                )
+
+            def test_should_return_the_trash_folder(self, trashed_page: Trashed) -> None:
+                assert [trashed_page.returned_trash_folder] == trashed_page.trash_folders
 
     class TestTheTrashPageMethod:
         class TestWhenTheStoreKeepsThePageAndItsTwoReadings:

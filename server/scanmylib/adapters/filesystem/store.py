@@ -15,8 +15,8 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path, PurePath
 
 from ...application.ocr_engine import OutputImage, RawOcrResult
@@ -32,7 +32,7 @@ from ...application.store import (
 from ...domain.readings import FileIdentity
 from ...domain.records import ReadingFile, ScanRecord
 from .directory_sync import sync_directory
-from .library_files import PAGE_FILE_NAME
+from .library_files import PAGE_FILE_NAME, opening_library_folder
 
 log = logging.getLogger(__name__)
 
@@ -60,9 +60,6 @@ _NOT_A_FILE_TO_OPEN = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno
 #: Beyond what a result of the sandbox holds once the api rebuilt it: a larger file at a raw OCR result's name is not
 #: read for the identity of its engine.
 _MAX_RAW_RESULT_BYTES = 16 * 1024 * 1024
-#: What opening a name as a directory, without following a link, answers when it is a symbolic link, another kind of
-#: file, or nothing.
-_NOT_A_FOLDER = frozenset({errno.ELOOP, errno.ENOTDIR, errno.ENOENT})
 
 
 class HardLinksUnavailable(OSError):
@@ -327,27 +324,8 @@ class FilesystemStore:
         if not _KEY.fullmatch(key):
             raise StorePathRefused(f"not the key of a page: {key!r}")
 
-    @contextmanager
-    def _opening_published_folder(self, folder: Path) -> Iterator[int | None]:
-        """A descriptor of a folder of the library, reached from the library's root one name at a time, none through a
-        symbolic link, or None when a name on the way is one, or is no directory: what is adopted through the
-        descriptor is a file of the library, where a path would follow a link out of it."""
-        descriptors = [os.open(self._library_root, os.O_RDONLY | os.O_DIRECTORY)]
-        try:
-            for name in folder.relative_to(self._library_root).parts:
-                try:
-                    descriptors.append(
-                        os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptors[-1])
-                    )
-                except OSError as exc:
-                    if exc.errno not in _NOT_A_FOLDER:
-                        raise
-                    yield None
-                    return
-            yield descriptors[-1]
-        finally:
-            for descriptor in descriptors:
-                os.close(descriptor)
+    def _opening_published_folder(self, folder: Path) -> AbstractContextManager[int | None]:
+        return opening_library_folder(self._library_root, folder)
 
     def _create_folder(self, folder: Path) -> None:
         missing = []

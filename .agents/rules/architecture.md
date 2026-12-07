@@ -78,8 +78,21 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
 - **Nothing is hard-deleted from the library:** a deleted document or page moves to `LIBRARY_DIR/.trash/`, and the
   folder that the store keeps for it, `LIBRARY_DIR/.store/<document id>/` or `LIBRARY_DIR/.store/<document id>/<page
   id>/`, moves into its trash folder with it, under `store/` and the same ids, with the scan and every reading it
-  holds. A name of a document's folder goes without the trash only when it is a hard link to a file that the store
-  keeps for the same page, which loses nothing.
+  holds, or, where what stands at a deleted document's name is a symbolic link or a file, not a folder, or a folder
+  that already holds a name `store`, into a trash folder of its own, `LIBRARY_DIR/.trash/<slug>-<time>-store/`, under
+  the same `store/` and id, so that it never leaves the trash through a link. A name of a document's folder goes
+  without the trash in two cases only:
+  - **at any time, a hard link to a file that the store keeps for the same page,** read without following a link: the
+    store still holds the file;
+  - **at the start of the api only, a regular file of the same content as the stored file that replaces it,** under
+    another inode, as a restore without hard links leaves it. The two are compared by size, then by SHA-256, both
+    computed from the two files at that moment and never taken from a record, so that a stored file that changed
+    leaves the copy, which may be the last good one, as it is. The copy is read without following a link, and one
+    whose inode, size, modification time or change time differs before and after its hash stays as it is. This guard
+    narrows the moment in which a file written at that name is replaced without the trash, and does not close it: what
+    takes the name between the last look at the copy and the rename is replaced. That moment is accepted, since
+    closing it would leave the page's name missing for a moment, where this replacement never leaves the name without
+    a file. So no other code compares contents to remove a name: a publication sends such a copy to the trash.
 
 ## Stored and shared data
 

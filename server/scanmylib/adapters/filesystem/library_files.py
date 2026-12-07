@@ -3,8 +3,15 @@
 Nothing is ever deleted here: removed documents, removed pages and the files
 that a new reading finds at a page's names are moved to ``.trash/`` with a
 timestamp, a removed document or page with the folder that the store keeps
-for it. The one name that goes without the trash is a hard link to a file
-that the store keeps for the same page, which loses nothing.
+for it. Two names only go without the trash. The first, at any time, is a
+hard link to a file that the store keeps for the same page. The second, when
+the start of the api publishes a page again and at no other time, is a
+regular file that holds the content of the stored file it becomes, under
+another inode, as a restore without hard links leaves it. What arrives at
+that name between the last look at the copy and the rename is replaced
+without the trash: that moment is accepted, since closing it would leave the
+page's name missing for a moment, where the rename never leaves the name
+without a file.
 Every file of a document or of the index is written atomically (temporary
 file in the same folder, then rename), so agents reading the library never
 see half-written files. A scan and the files of a page's reading are hard
@@ -13,13 +20,16 @@ links to the files that the store keeps, whole from their first moment.
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import os
 import re
 import secrets
 import stat
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
@@ -44,6 +54,13 @@ _DOCUMENT_FILE = re.compile(
     rf"|ocr/{PAGE_FILE_NAME}\.json|scans/{PAGE_FILE_NAME}\.(?:jpg|png|webp)"
 )
 _SUBFOLDERS = ("pages", "images", "ocr", "scans")
+#: What opening a name as a directory, without following a link, answers when it is a symbolic link, another kind of
+#: file, or nothing.
+_NOT_A_FOLDER = frozenset({errno.ELOOP, errno.ENOTDIR, errno.ENOENT})
+#: What reading a name without following a link answers when it became a symbolic link, or went, since it was looked
+#: at.
+_NOT_A_FILE_TO_READ = frozenset({errno.ELOOP, errno.ENOENT, errno.ENOTDIR})
+_RELATIVE_NAMES = frozenset({os.curdir, os.pardir})
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -88,6 +105,10 @@ def _is_same_file(path: Path, other_path: Path) -> bool:
     return (status.st_dev, status.st_ino) == (other_status.st_dev, other_status.st_ino)
 
 
+def _is_reached_through_link(library_root: Path, name: Path) -> bool:
+    return any(folder.is_symlink() for folder in name.parents if library_root in folder.parents)
+
+
 def _identify_regular_files_under(folder: Path) -> frozenset[tuple[int, int]]:
     identities = set()
     for directory, _, file_names in os.walk(folder):
@@ -98,25 +119,44 @@ def _identify_regular_files_under(folder: Path) -> frozenset[tuple[int, int]]:
     return frozenset(identities)
 
 
+class _StoredFiles:
+    """The files that the store keeps for a page, listed at the first name that is checked against them: a start
+    that finds every name already at its stored file never walks the page's folder of the store, which grows with each
+    reading."""
+
+    def __init__(self, stored_page: Path) -> None:
+        self._stored_page = stored_page
+        self._identities: frozenset[tuple[int, int]] | None = None
+
+    def holds(self, name: Path) -> bool:
+        # Read without following a link: a symbolic link is a file of someone else, whatever it points to.
+        status = os.lstat(name)
+        if not stat.S_ISREG(status.st_mode):
+            return False
+        if self._identities is None:
+            self._identities = _identify_regular_files_under(self._stored_page)
+        return (status.st_dev, status.st_ino) in self._identities
+
+
 @dataclass(frozen=True)
 class _ReplacedNames:
     """The names that one publication takes over in a document's folder. A name that is one of the files that the
     store keeps for the page loses nothing when it goes; whatever else stands at a name moves to the publication's one
     trash folder, with its path in the document."""
 
-    stored_files: frozenset[tuple[int, int]]
+    stored_files: _StoredFiles
     trash_folder: Path
     document_folder: Path
 
     def link(self, name: Path, stored_file: Path) -> None:
         if _is_same_file(name, stored_file):
             return
-        if os.path.lexists(name) and not _is_one_of(name, self.stored_files):
+        if os.path.lexists(name) and not self.stored_files.holds(name):
             self._move_to_trash(name)
         _replace_with_link(name, stored_file)
 
     def remove(self, name: Path) -> None:
-        if _is_one_of(name, self.stored_files):
+        if self.stored_files.holds(name):
             name.unlink()
         else:
             self._move_to_trash(name)
@@ -128,27 +168,37 @@ class _ReplacedNames:
 
 
 class _RestoredNames:
-    """The names that the start of the api gives back to a page in a document's folder. Only a name that is free, or
-    that is one of the files that the store keeps for the page, changes; whatever else stands at a name is a file of
-    someone else, which the start leaves where it is, since nothing here goes to the trash."""
+    """The names that the start of the api gives back to a page in a document's folder. Only a name that is free, that
+    is one of the files that the store keeps for the page, or that is a copy of the stored file it becomes, changes;
+    whatever else stands at a name is a file of someone else, which the start leaves where it is, since nothing here
+    goes to the trash. No name is made or removed under a folder that is a symbolic link: where it leads is no folder
+    of the library, and may lie on another filesystem, where no link to the store can be made."""
 
-    def __init__(self, stored_files: frozenset[tuple[int, int]]) -> None:
+    def __init__(self, stored_files: _StoredFiles, library_root: Path) -> None:
         self._stored_files = stored_files
+        self._library_root = library_root
         self.changed: list[Path] = []
         self.left_alone: list[Path] = []
 
     def link(self, name: Path, stored_file: Path) -> None:
+        if _is_reached_through_link(self._library_root, name):
+            if os.path.lexists(name):
+                self.left_alone.append(name)
+            return
         if _is_same_file(name, stored_file):
             return
-        if os.path.lexists(name) and not _is_one_of(name, self._stored_files):
-            self.left_alone.append(name)
+        if os.path.lexists(name) and not self._stored_files.holds(name):
+            if _replace_unchanged_copy_with_link(self._library_root, name, stored_file):
+                self.changed.append(name)
+            else:
+                self.left_alone.append(name)
             return
         _create_synced_folder(name.parent)
         _replace_with_link(name, stored_file)
         self.changed.append(name)
 
     def remove(self, name: Path) -> None:
-        if _is_one_of(name, self._stored_files):
+        if self._stored_files.holds(name) and not _is_reached_through_link(self._library_root, name):
             name.unlink()
             self.changed.append(name)
         else:
@@ -161,10 +211,92 @@ class _RestoredNames:
         )
 
 
-def _is_one_of(name: Path, files: frozenset[tuple[int, int]]) -> bool:
-    # Read without following a link: a symbolic link is a file of someone else, whatever it points to.
-    status = os.lstat(name)
-    return stat.S_ISREG(status.st_mode) and (status.st_dev, status.st_ino) in files
+@contextmanager
+def opening_library_folder(library_root: Path, folder: Path) -> Iterator[int | None]:
+    """A descriptor of a folder of the library, reached from the library's root one name at a time, none through a
+    symbolic link, or None when a name on the way is one, is no directory, or names its own folder or the one above:
+    what is read or taken in through the descriptor is a file of the library, where a path would follow a link, or a
+    parent folder, out of it."""
+    names = folder.relative_to(library_root).parts
+    if not _RELATIVE_NAMES.isdisjoint(names):
+        yield None
+        return
+    descriptors = [os.open(library_root, os.O_RDONLY | os.O_DIRECTORY)]
+    try:
+        for name in names:
+            try:
+                descriptors.append(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptors[-1]))
+            except OSError as exc:
+                if exc.errno not in _NOT_A_FOLDER:
+                    raise
+                yield None
+                return
+        yield descriptors[-1]
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
+def _replace_unchanged_copy_with_link(library_root: Path, name: Path, stored_file: Path) -> bool:
+    """Whether the name became the stored file, which it does only as a regular file of the same content under another
+    inode, as a restore without hard links leaves it: nothing is lost with it. Both hashes are read from the two
+    files now, never from a record: a stored file that changed since it was recorded then differs from the copy,
+    which may be the last good one, and stays. A copy that changed while it was hashed stays too."""
+    with opening_library_folder(library_root, name.parent) as folder:
+        if folder is None:
+            return False
+        copy_size_bytes = _measure_regular_file_bytes(name.name, folder)
+        if copy_size_bytes is None or copy_size_bytes != _measure_regular_file_bytes(stored_file, None):
+            return False
+        copy_hash = _hash_file_that_stays_unchanged(name.name, folder)
+        if copy_hash is None or copy_hash != _hash_file_that_stays_unchanged(stored_file, None):
+            return False
+        temporary_name = f".{name.name}.{secrets.token_hex(8)}.tmp"
+        os.link(stored_file, temporary_name, dst_dir_fd=folder, follow_symlinks=False)
+        try:
+            # Nothing makes a rename conditional: what takes the name between the last look at the copy and this
+            # rename is replaced with it.
+            os.replace(temporary_name, name.name, src_dir_fd=folder, dst_dir_fd=folder)
+        except BaseException:
+            with suppress(FileNotFoundError):
+                os.unlink(temporary_name, dir_fd=folder)
+            raise
+    return True
+
+
+def _measure_regular_file_bytes(path: Path | str, folder: int | None) -> int | None:
+    try:
+        status = os.lstat(path, dir_fd=folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return status.st_size if stat.S_ISREG(status.st_mode) else None
+
+
+def _hash_file_that_stays_unchanged(path: Path | str, folder: int | None) -> tuple[int, str] | None:
+    """The size and the SHA-256 of a regular file, read without following a link, or None for anything else, and for a
+    file that is not the same before and after its hash, by its inode, its size, its modification time or its change
+    time."""
+    try:
+        status = os.lstat(path, dir_fd=folder)
+        if not stat.S_ISREG(status.st_mode):
+            return None
+        # Without blocking: a name that became a pipe since it was looked at is refused below instead of waited on.
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        with os.fdopen(descriptor, "rb") as stream:
+            if _describe_file_state(os.fstat(stream.fileno())) != _describe_file_state(status):
+                return None
+            sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+        if _describe_file_state(os.lstat(path, dir_fd=folder)) != _describe_file_state(status):
+            return None
+    except OSError as exc:
+        if exc.errno not in _NOT_A_FILE_TO_READ:
+            raise
+        return None
+    return status.st_size, sha256
+
+
+def _describe_file_state(status: os.stat_result) -> tuple[int, int, int, int, int]:
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
 
 
 def _replace_with_link(name: Path, stored_file: Path) -> None:
@@ -295,7 +427,7 @@ class FilesystemLibrary:
         markdown_path = f"pages/{key}.md"
         _check_reading_paths(key, paths)
         replaced_names = _ReplacedNames(
-            stored_files=_identify_regular_files_under(Path(stored_page)),
+            stored_files=_StoredFiles(Path(stored_page)),
             trash_folder=self._unique_trash_dir(f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}"),
             document_folder=folder,
         )
@@ -325,7 +457,7 @@ class FilesystemLibrary:
     def republish_scan(
         self, slug: str, key: str, extension: str, stored_scan: PurePath, *, stored_page: PurePath
     ) -> Republication:
-        restored_names = _RestoredNames(_identify_regular_files_under(Path(stored_page)))
+        restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root)
         restored_names.link(self.locate_scan(slug, key, extension), Path(stored_scan))
         _sync_parents(restored_names.changed)
         return restored_names.report(self.document_dir(slug))
@@ -336,7 +468,7 @@ class FilesystemLibrary:
         folder = self.document_dir(slug)
         markdown_path = f"pages/{key}.md"
         _check_reading_paths(key, paths)
-        restored_names = _RestoredNames(_identify_regular_files_under(Path(stored_page)))
+        restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root)
         for path in paths:
             if path != markdown_path:
                 restored_names.link(folder / path, Path(stored_reading) / path)

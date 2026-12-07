@@ -140,7 +140,22 @@ as after a file was removed by hand or a publication was interrupted, becomes a 
 a name left on another file of the page's store folder, such as another reading's, goes back to the recorded one; and
 a name that the current reading lacks, such as an illustration that a failed attempt left, is removed when it is a
 file of the page's store folder. It sends nothing to the trash: any other file found at one of the page's names, a
-symbolic link into the store included, is a file of someone else, which it leaves where it is. A page whose record
+symbolic link into the store included, is a file of someone else, which it leaves where it is. The one exception is a
+regular file whose content is exactly that of the store's file it stands for, under another inode, which is what a
+backup or sync tool without hard links puts back: the name becomes a hard link to the store's file again, with the
+same content, and the disk stops holding the file twice. The two files are compared by size,
+then by SHA-256, both hashes computed from the files at that moment and never taken from the database: a store file
+whose content changed since its hash was recorded then differs from the copy, which may be the last good one, and the
+copy stays, counted with the files left alone. The copy is read without following a link, under folders of which
+none is a symbolic link, and its inode, size, modification time and change time are read before and after its hash:
+a copy that changed meanwhile stays as it is. That narrows the window and does not close it: what a tool still
+writing puts at the name between that second look and the rename is replaced. The window is accepted, since closing it
+would leave the page's name without a file for a moment, where the replacement never does. Contents
+are compared at the start only: when a page is read, a copy of equal content goes to the trash like any other file.
+Under a document's folder, or a `scans/`, `pages/`, `images/` or `ocr/`, that is a symbolic link, it makes no name
+again and removes none: where the link leads is not a folder of the library, and may lie on another filesystem, where
+no hard link to the store can be made.
+A page whose record
 names a file that the store lacks, or keeps under another size, is logged and left as it is: no row changes because a
 file is missing, since a library mounted at the wrong place would otherwise empty the database. A page that has a
 name from which the store builds no path, an id that is not a lowercase hyphenated UUID, a key or a scan's extension

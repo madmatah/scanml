@@ -247,7 +247,8 @@ anything but a regular file, is left as it is, with a line in the log, and so is
 or whose `scans/`, `pages/`, `images/` or `ocr/`, is a symbolic link. A page whose text is missing keeps its other
 files as they are. A page's file that is missing from its document's folder
 comes back, as the same hard link. A file that you put at one of a page's names stays where it is, and nothing goes to
-the trash. One line of the api's log ends the check, with what it found: in the production checkout,
+the trash; only a file whose content is exactly that of the file `.store/` keeps for that name, as a restore without
+hard links leaves it, becomes the hard link again, and so read-only. One line of the api's log ends the check, with what it found: in the production checkout,
 `scripts/prod.sh compose logs api` shows it, as the line that starts with `store reconciled in`. A folder of
 `.store/` that the database does not name is counted in that line and left where it is.
 
@@ -255,7 +256,9 @@ the trash. One line of the api's log ends the check, with what it found: in the 
 
 - `LIBRARY_DIR`: the library itself, `.store/` included, with a tool that keeps hard links (`rsync -H`, for example):
   one that does not copies each scan and each file of a page twice, once under each of its names. Restore it onto a filesystem that makes hard
-  links ([Requirements](#requirements)).
+  links ([Requirements](#requirements)). After a restore that did not keep the hard links, the first start of the api
+  reads every file of the library once, and links again each file of a document's folder whose content is exactly
+  that of the file `.store/` keeps for it; a file that differs stays as it is.
 - `DATA_DIR/state`: the database (page order, manual settings) and the access token. Each deployment also copies it into
   `DATA_DIR/backups/`.
 - `ANDROID_DIR/keystore`: the app's signing key. Without it, a new version of the app cannot update the installed one.

@@ -27,8 +27,16 @@ Publishing a scan or a reading again, as the start of the api does for what the 
 in the same order, with one difference: it sends nothing to the trash. A name that is missing, or that is another file
 of the store's folder of the page, becomes the stored file; a name that the reading lacks is removed when it is a file
 of that folder, read without following a link; and whatever else stands at one of the page's names, a symbolic link
-into the store included, is a file of someone else, and stays as it is. It returns the paths it changed and those it
-left alone, each relative to the document's folder, and syncs only the folders whose names it changed.
+into the store included, is a file of someone else, and stays as it is. One file of someone else becomes the stored
+file all the same, since nothing is lost with it: a regular file of the stored file's own content under another inode,
+as a restore without hard links leaves it, by its size then its SHA-256. Both hashes are computed from the two files
+at that moment, so a stored file whose content changed leaves the copy as it is; the copy is read without following a
+link, under folders of which none is a symbolic link, and one whose inode, size, modification time or change time
+differs before and after its hash stays as it is. Only a publication again compares contents: a publication sends such
+a copy to the trash. Under a folder of the library that is a symbolic link, it makes no name and removes none: a name
+that is missing there stays missing, and whatever stands there is left alone, a file of the store's folder of the page
+included. It returns the paths it changed and those it left alone, each relative to the document's folder,
+and syncs only the folders whose names it changed.
 
 A write of a document or of the index replaces a file at once, so that a reader sees the old content or the new.
 Nothing is deleted: a file of someone else found at a published name, a deleted page and a deleted document move to the

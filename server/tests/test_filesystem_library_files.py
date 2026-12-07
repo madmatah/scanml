@@ -6,9 +6,11 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
+import hashlib
 import os
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
+from io import BufferedReader
 from pathlib import Path
 from typing import NamedTuple
 
@@ -22,6 +24,9 @@ SLUG = "book"
 KEY = "20261012-201530_1a2b3c4d"
 SCAN = b"scan"
 OTHER_SCAN = b"another scan"
+SCAN_WRITTEN_MEANWHILE = b"nacs"
+MARKDOWN_OF_THE_SAME_SIZE = b"txet"
+ONE_SECOND_NANOSECONDS = 1_000_000_000
 SCAN_PATH = f"scans/{KEY}.jpg"
 ILLUSTRATION = b"img"
 PAGE_MARKDOWN = "text"
@@ -81,6 +86,48 @@ def put_a_copy_of_the_stored_scan(scan_name: Path, stored_scan: Path) -> None:
 
 def put_a_symbolic_link_to_the_stored_scan(scan_name: Path, stored_scan: Path) -> None:
     scan_name.symlink_to(stored_scan)
+
+
+def put_a_scan_of_other_content_and_the_same_size(scan_name: Path, stored_scan: Path) -> None:
+    scan_name.write_bytes(SCAN_WRITTEN_MEANWHILE)
+
+
+def put_a_copy_of_the_stored_scan_in_a_folder_that_is_a_symbolic_link(scan_name: Path, stored_scan: Path) -> None:
+    folder_elsewhere = scan_name.parent.parent.with_name("scans-kept-elsewhere")
+    folder_elsewhere.mkdir()
+    scan_name.parent.rmdir()
+    scan_name.parent.symlink_to(folder_elsewhere)
+    scan_name.write_bytes(stored_scan.read_bytes())
+
+
+def write_other_content_in_place(copy: Path) -> None:
+    modified_at_nanoseconds = copy.stat().st_mtime_ns
+    copy.write_bytes(SCAN_WRITTEN_MEANWHILE)
+    # A later time, set here: two writes in one tick of the kernel's clock may bear the same time.
+    os.utime(copy, ns=(modified_at_nanoseconds, modified_at_nanoseconds + ONE_SECOND_NANOSECONDS))
+
+
+def replace_with_a_file_of_other_content(copy: Path) -> None:
+    modified_at_nanoseconds = copy.stat().st_mtime_ns
+    replacement = copy.with_name("replacement")
+    replacement.write_bytes(SCAN_WRITTEN_MEANWHILE)
+    os.utime(replacement, ns=(modified_at_nanoseconds, modified_at_nanoseconds))
+    os.replace(replacement, copy)
+
+
+def change_once_hashed(copy: Path, change_the_copy: Callable[[Path], None]) -> Callable[..., object]:
+    """A file_digest that hashes as the real one, and changes the copy once it has hashed it."""
+    hash_file = hashlib.file_digest
+    copy_file = identify_file(copy)
+
+    def hash_then_change_the_copy(stream: BufferedReader, algorithm: str) -> object:
+        digest = hash_file(stream, algorithm)
+        status = os.fstat(stream.fileno())
+        if (status.st_dev, status.st_ino) == copy_file:
+            change_the_copy(copy)
+        return digest
+
+    return hash_then_change_the_copy
 
 
 def capture_published_scan(files: FilesystemLibrary, stored_scan: Path) -> PublishedScan:
@@ -399,6 +446,19 @@ def put_a_copy_of_the_stored_markdown(files: FilesystemLibrary, stored_reading: 
     put_file(files, MARKDOWN_PATH, (stored_reading / MARKDOWN_PATH).read_bytes())
 
 
+def put_a_markdown_of_other_content_and_the_same_size(files: FilesystemLibrary, stored_reading: Path) -> None:
+    put_file(files, MARKDOWN_PATH, MARKDOWN_OF_THE_SAME_SIZE)
+
+
+def put_a_copy_of_the_stored_markdown_in_a_folder_that_is_a_symbolic_link(
+    files: FilesystemLibrary, stored_reading: Path
+) -> None:
+    folder_elsewhere = files.root / "pages-kept-elsewhere"
+    folder_elsewhere.mkdir()
+    (files.document_dir(SLUG) / "pages").symlink_to(folder_elsewhere)
+    put_file(files, MARKDOWN_PATH, (stored_reading / MARKDOWN_PATH).read_bytes())
+
+
 def put_a_symbolic_link_to_the_stored_markdown(files: FilesystemLibrary, stored_reading: Path) -> None:
     name = files.document_dir(SLUG) / MARKDOWN_PATH
     name.parent.mkdir()
@@ -426,6 +486,30 @@ def put_a_symbolic_link_into_the_store_at_another_illustration(files: Filesystem
     name = files.document_dir(SLUG) / SECOND_ILLUSTRATION_PATH
     name.parent.mkdir()
     name.symlink_to(stored_reading / FIRST_ILLUSTRATION_PATH)
+
+
+def replace_with_a_link_to_a_folder_elsewhere(files: FilesystemLibrary, folder_name: str) -> Path:
+    folder_elsewhere = files.root / f"{folder_name}-kept-elsewhere"
+    folder_elsewhere.mkdir()
+    files.document_dir(SLUG).mkdir(exist_ok=True)
+    (files.document_dir(SLUG) / folder_name).symlink_to(folder_elsewhere)
+    return folder_elsewhere
+
+
+def put_a_link_to_a_file_at_the_folder_of_scans(files: FilesystemLibrary) -> None:
+    notes = files.root / "notes-kept-elsewhere"
+    notes.write_bytes(SOMEONE_S_NOTES)
+    (files.document_dir(SLUG) / "scans").symlink_to(notes)
+
+
+def put_a_link_to_itself_at_the_folder_of_scans(files: FilesystemLibrary) -> None:
+    (files.document_dir(SLUG) / "scans").symlink_to("scans")
+
+
+LINKS_THAT_LEAD_TO_NO_FOLDER = (
+    ("a symbolic link to a file", put_a_link_to_a_file_at_the_folder_of_scans),
+    ("a symbolic link to itself", put_a_link_to_itself_at_the_folder_of_scans),
+)
 
 
 def store_scan_in_the_folder_of_the_page(files: FilesystemLibrary) -> Path:
@@ -496,6 +580,12 @@ class ReadingRepublishedOverFiles(NamedTuple):
     republished_reading: RepublishedReading
     found_names: dict[str, object]
     left_names: dict[str, object]
+
+
+class ReadingRepublishedUnderALinkedFolder(NamedTuple):
+    republished_reading: RepublishedReading
+    files_where_the_link_leads: dict[str, tuple[int, int]]
+    file_of_the_other_reading: tuple[int, int]
 
 
 def republish_the_reading(
@@ -724,6 +814,51 @@ class TestTheLibraryFiles:
             def test_should_report_the_name_as_changed(self, republished_scan: RepublishedScan) -> None:
                 assert republished_scan.republication == Republication((SCAN_PATH,), ())
 
+        class TestWhenItsNameIsMissingInAFolderOfScansThatIsASymbolicLink:
+            @pytest.fixture
+            def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+                replace_with_a_link_to_a_folder_elsewhere(files, "scans")
+                return republish_the_scan(files, stored_scan)
+
+            def test_should_make_no_name_where_the_link_leads_which_may_be_where_no_link_to_the_store_can_be_made(
+                self, republished_scan: RepublishedScan
+            ) -> None:
+                assert republished_scan.scan_names == []
+
+            def test_should_report_nothing_since_no_file_stands_at_the_name(
+                self, republished_scan: RepublishedScan
+            ) -> None:
+                assert republished_scan.republication == Republication((), ())
+
+        class TestWhenItsFolderOfScansIsASymbolicLinkThatLeadsToNoFolder:
+            @pytest.fixture(
+                params=[put_the_link for _, put_the_link in LINKS_THAT_LEAD_TO_NO_FOLDER],
+                ids=[name for name, _ in LINKS_THAT_LEAD_TO_NO_FOLDER],
+            )
+            def republication(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary, stored_scan: Path
+            ) -> Republication:
+                put_the_link: Callable[[FilesystemLibrary], None] = request.param
+                put_the_link(files)
+                return files.republish_scan(SLUG, KEY, "jpg", stored_scan, stored_page=locate_stored_page(files))
+
+            def test_should_report_nothing_instead_of_failing_so_that_the_rest_of_the_document_is_reconciled(
+                self, republication: Republication
+            ) -> None:
+                assert republication == Republication((), ())
+
+        class TestWhenItsNameIsTheStoredFileInAFolderOfScansThatIsASymbolicLink:
+            @pytest.fixture
+            def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+                folder_elsewhere = replace_with_a_link_to_a_folder_elsewhere(files, "scans")
+                os.link(stored_scan, folder_elsewhere / f"{KEY}.jpg")
+                return republish_the_scan(files, stored_scan)
+
+            def test_should_report_the_name_as_left_alone_as_every_name_that_stands_under_a_link(
+                self, republished_scan: RepublishedScan
+            ) -> None:
+                assert republished_scan.republication == Republication((), (SCAN_PATH,))
+
         class TestWhenItsNameIsTheStoredFile:
             @pytest.fixture
             def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
@@ -759,14 +894,74 @@ class TestTheLibraryFiles:
             def test_should_move_nothing_to_the_trash(self, republished_scan: RepublishedScan) -> None:
                 assert republished_scan.trash_folders == []
 
+        class TestWhenItsNameIsACopyOfTheStoredScanAsARestoreWithoutHardLinksLeavesIt:
+            @pytest.fixture
+            def republished_scan(self, files: FilesystemLibrary, stored_scan: Path) -> RepublishedScan:
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                put_a_copy_of_the_stored_scan(scan_name, stored_scan)
+                return republish_the_scan(files, stored_scan)
+
+            def test_should_give_the_name_to_the_stored_file_since_nothing_is_lost_with_a_copy_of_its_content(
+                self, republished_scan: RepublishedScan
+            ) -> None:
+                assert republished_scan.published_file == republished_scan.stored_file
+
+            def test_should_leave_no_other_name_in_the_scans_folder(self, republished_scan: RepublishedScan) -> None:
+                assert republished_scan.scan_names == [f"{KEY}.jpg"]
+
+            def test_should_move_nothing_to_the_trash(self, republished_scan: RepublishedScan) -> None:
+                assert republished_scan.trash_folders == []
+
+            def test_should_report_the_name_as_changed(self, republished_scan: RepublishedScan) -> None:
+                assert republished_scan.republication == Republication((SCAN_PATH,), ())
+
+        class TestWhenACopyOfTheStoredScanAtItsNameChangesWhileItIsHashed:
+            @pytest.fixture(
+                params=[write_other_content_in_place, replace_with_a_file_of_other_content],
+                ids=["written in place", "replaced by another file"],
+            )
+            def republished_scan(
+                self,
+                request: pytest.FixtureRequest,
+                monkeypatch: pytest.MonkeyPatch,
+                files: FilesystemLibrary,
+                stored_scan: Path,
+            ) -> ScanRepublishedOverAFile:
+                change_the_copy: Callable[[Path], None] = request.param
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                put_a_copy_of_the_stored_scan(scan_name, stored_scan)
+                monkeypatch.setattr(hashlib, "file_digest", change_once_hashed(scan_name, change_the_copy))
+                republished_scan = republish_the_scan(files, stored_scan)
+                return ScanRepublishedOverAFile(
+                    republished_scan,
+                    found_names={SCAN_PATH: SCAN_WRITTEN_MEANWHILE},
+                    left_names={SCAN_PATH: scan_name.read_bytes()},
+                )
+
+            def test_should_leave_at_the_name_what_was_written_there_meanwhile_which_the_store_does_not_keep(
+                self, republished_scan: ScanRepublishedOverAFile
+            ) -> None:
+                assert republished_scan.left_names == republished_scan.found_names
+
+            def test_should_report_the_name_as_left_alone(self, republished_scan: ScanRepublishedOverAFile) -> None:
+                assert republished_scan.republished_scan.republication == Republication((), (SCAN_PATH,))
+
         class TestWhenAFileOfSomeoneElseIsAtItsName:
             @pytest.fixture(
                 params=[
                     put_a_scan_of_other_content,
-                    put_a_copy_of_the_stored_scan,
+                    put_a_scan_of_other_content_and_the_same_size,
+                    put_a_copy_of_the_stored_scan_in_a_folder_that_is_a_symbolic_link,
                     put_a_symbolic_link_to_the_stored_scan,
                 ],
-                ids=["of other content", "a copy of the stored scan", "a symbolic link to the stored scan"],
+                ids=[
+                    "of other content",
+                    "of other content and the size of the stored scan",
+                    "a copy of the stored scan in a folder of scans that is a symbolic link",
+                    "a symbolic link to the stored scan",
+                ],
             )
             def republished_scan(
                 self, request: pytest.FixtureRequest, files: FilesystemLibrary, stored_scan: Path
@@ -1181,6 +1376,27 @@ class TestTheLibraryFiles:
                     (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH, MARKDOWN_PATH), ()
                 )
 
+        class TestWhenTheNamesOfThePageAreCopiesOfTheStoredFilesAsARestoreWithoutHardLinksLeavesThem:
+            @pytest.fixture
+            def republished_reading(self, files: FilesystemLibrary) -> RepublishedReading:
+                stored_reading = store_reading(files, "reading", READING)
+                for path, content in READING.items():
+                    put_file(files, path, content)
+                return republish_the_reading(files, stored_reading, READING)
+
+            def test_should_give_each_name_to_the_stored_file_and_leave_no_other_name(
+                self, republished_reading: RepublishedReading
+            ) -> None:
+                assert republished_reading.published_files == republished_reading.stored_files
+
+            def test_should_move_nothing_to_the_trash(self, republished_reading: RepublishedReading) -> None:
+                assert republished_reading.trash_folders == []
+
+            def test_should_report_each_name_as_changed(self, republished_reading: RepublishedReading) -> None:
+                assert republished_reading.republication == Republication(
+                    (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH, MARKDOWN_PATH), ()
+                )
+
         class TestWhenTheNamesOfThePageAreThoseOfTheReading:
             @pytest.fixture
             def republished_reading(self, files: FilesystemLibrary) -> RepublishedReading:
@@ -1226,10 +1442,45 @@ class TestTheLibraryFiles:
             ) -> None:
                 assert republished_reading.other_reading_contents == EARLIER_READING
 
+        class TestWhenTheFolderOfTheIllustrationsIsASymbolicLinkAndHoldsOneOfAnotherReadingThatTheStoreKeeps:
+            @pytest.fixture
+            def republished_reading(self, files: FilesystemLibrary) -> ReadingRepublishedUnderALinkedFolder:
+                stored_reading = store_reading(files, "current", LATER_READING)
+                other_reading = store_reading(files, "other", EARLIER_READING)
+                illustrations_elsewhere = replace_with_a_link_to_a_folder_elsewhere(files, "images")
+                os.link(other_reading / SECOND_ILLUSTRATION_PATH, files.document_dir(SLUG) / SECOND_ILLUSTRATION_PATH)
+                republished_reading = republish_the_reading(files, stored_reading, LATER_READING)
+                return ReadingRepublishedUnderALinkedFolder(
+                    republished_reading,
+                    files_where_the_link_leads=identify_files_under(illustrations_elsewhere),
+                    file_of_the_other_reading=identify_file(other_reading / SECOND_ILLUSTRATION_PATH),
+                )
+
+            def test_should_make_no_name_and_remove_none_where_the_link_leads_which_is_not_a_folder_of_the_library(
+                self, republished_reading: ReadingRepublishedUnderALinkedFolder
+            ) -> None:
+                assert republished_reading.files_where_the_link_leads == {
+                    Path(SECOND_ILLUSTRATION_PATH).name: republished_reading.file_of_the_other_reading
+                }
+
+            def test_should_report_the_name_that_stands_there_as_left_alone_and_the_other_names_as_changed(
+                self, republished_reading: ReadingRepublishedUnderALinkedFolder
+            ) -> None:
+                assert republished_reading.republished_reading.republication == Republication(
+                    (RAW_RESULT_PATH, MARKDOWN_PATH), (SECOND_ILLUSTRATION_PATH,)
+                )
+
         class TestWhenAFileThatTheStoreDoesNotKeepForThePageIsAtOneOfItsNames:
             files_of_someone_else = (
                 ("of other content, at a path of the reading", put_notes_at_the_raw_result),
-                ("a copy of the reading's own file, at its path", put_a_copy_of_the_stored_markdown),
+                (
+                    "of other content and the size of the reading's own file, at its path",
+                    put_a_markdown_of_other_content_and_the_same_size,
+                ),
+                (
+                    "a copy of the reading's own file, in a folder of pages that is a symbolic link",
+                    put_a_copy_of_the_stored_markdown_in_a_folder_that_is_a_symbolic_link,
+                ),
                 ("a symbolic link to the reading's own file, at its path", put_a_symbolic_link_to_the_stored_markdown),
                 ("a file that the store keeps for another page", put_a_file_of_another_stored_page),
                 ("a folder, at a path of the reading", put_a_folder_at_the_raw_result),

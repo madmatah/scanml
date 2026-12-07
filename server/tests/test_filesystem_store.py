@@ -774,6 +774,31 @@ class TestTheStore:
                     scan_left_alone.target_before,
                 )
 
+        class TestWhenThePathOfTheScanLeavesTheLibraryThroughAParentFolder:
+            @pytest.fixture
+            def scan_left_alone(self, store: FilesystemStore, library: Path) -> ScanLeftAlone:
+                scan_outside = library / ".." / "outside" / "scans" / "20261012-201530_1f000000.jpg"
+                write_a_writable_file(scan_outside, SCAN)
+                target_before = capture_name(scan_outside)
+                stored_scan = store.adopt_scan(DOCUMENT_ID, PAGE_ID, "jpg", scan_outside)
+                return ScanLeftAlone(
+                    stored_scan, list_names_under(store.root), target_before, capture_name(scan_outside)
+                )
+
+            def test_should_adopt_nothing_as_through_a_link_so_that_no_file_outside_the_library_is_taken_in(
+                self, scan_left_alone: ScanLeftAlone
+            ) -> None:
+                assert (scan_left_alone.stored_scan, scan_left_alone.stored_names) == (None, [])
+
+            def test_should_leave_the_file_outside_writable_and_under_its_one_name(
+                self, scan_left_alone: ScanLeftAlone
+            ) -> None:
+                assert (
+                    scan_left_alone.target_before.mode,
+                    scan_left_alone.target_before.link_count,
+                    scan_left_alone.target,
+                ) == (WRITABLE_MODE_TEXT, 1, scan_left_alone.target_before)
+
         class TestWhenAFolderThatLeadsToTheScanIsASymbolicLink:
             @pytest.fixture(
                 params=[

@@ -20,7 +20,9 @@ a folder of the document, of its Markdown, raw results or illustrations, that is
 
 In the same pass it publishes again the scan and the current reading that the catalog
 records for each page, so that a folder that lost a page's files, or was left on another reading of the page, shows
-the recorded one again. It sends nothing to the trash, and leaves a file of someone else where it is. A page whose
+the recorded one again. It sends nothing to the trash, and leaves a file of someone else where it is, apart from a
+copy of the stored file's own content, as a restore without hard links leaves one, which becomes the stored file
+again. A page whose
 record names a file that the store lacks, or keeps under another size, is logged and left as it is: no row changes
 because a file is missing, since a library mounted at the wrong place would then empty the catalog. A page that has a
 name the store builds no path from, its id, its key or the extension of its scan, as a row of an older catalog may

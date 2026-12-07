@@ -3,7 +3,9 @@
 
 Creates a document, uploads page photos out of order over two "sessions",
 waits for the OCR sandbox to process them, then checks the organized library
-on disk (document.md, per-page files, illustrations, INDEX.md).
+on disk (document.md, per-page files, illustrations, INDEX.md), and that each
+per-page file and illustration is a hard link to a file that the store keeps
+for the document.
 
 Standard library only, so it runs with the system python3:
 
@@ -30,6 +32,7 @@ import mimetypes
 import os
 import random
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -166,6 +169,25 @@ class Production:
         if self.owns_library(library):
             reasons.append(f"{library} is production's library")
         return reasons
+
+
+#: Where a document's folder holds the files of one page: its Markdown, its raw OCR result, its scan and its
+#: illustrations.
+PER_PAGE_FOLDERS = ("pages", "ocr", "scans", "images")
+
+
+def read_file_identity(path: Path) -> tuple[int, int] | None:
+    """The device and the inode of a regular file, read without following a link: a symbolic link has none, since
+    the api publishes hard links only."""
+    status = path.lstat()
+    return (status.st_dev, status.st_ino) if stat.S_ISREG(status.st_mode) else None
+
+
+def list_files_outside_the_store(published_files: list[Path], store_folder: Path) -> list[Path]:
+    stored_files = {
+        read_file_identity(Path(directory, name)) for directory, _, names in os.walk(store_folder) for name in names
+    } - {None}
+    return [path for path in published_files if read_file_identity(path) not in stored_files]
 
 
 def check(condition: bool, message: str, failures: list[str]) -> None:
@@ -324,6 +346,15 @@ def main() -> int:
     check((folder / "document.json").is_file(), "document.json exists", failures)
     check(len(list((folder / "scans").glob("*"))) == len(images), "original scans kept", failures)
     check(len(list((folder / "pages").glob("*.md"))) == len(images), "one markdown per page", failures)
+    store_folder = args.library / ".store" / doc_id
+    published_files = [path for name in PER_PAGE_FOLDERS for path in sorted((folder / name).glob("*"))]
+    unlinked = [str(path.relative_to(folder)) for path in list_files_outside_the_store(published_files, store_folder)]
+    check(
+        bool(published_files) and not unlinked,
+        f"{len(published_files)} per-page files and illustrations are hard links into {store_folder}"
+        f" (not links: {unlinked[:3]})",
+        failures,
+    )
     index = args.library / "INDEX.md"
     check(index.is_file() and args.title in index.read_text(encoding="utf-8"), "INDEX.md lists the document", failures)
 

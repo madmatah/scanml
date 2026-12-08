@@ -331,9 +331,11 @@ def _replace_with_link(name: Path, stored_file: Path) -> None:
     os.link(stored_file, temporary, follow_symlinks=False)
     try:
         os.replace(temporary, name)
-    except BaseException:
+    finally:
+        # A rename between two names of one file changes nothing and keeps both (rename(2)): the temporary name would
+        # stay where another writer, such as a start whose thread outlived its cancellation, gave the name to the
+        # same stored file in the meantime.
         temporary.unlink(missing_ok=True)
-        raise
 
 
 def build_illustration_name_pattern(key: str) -> str:

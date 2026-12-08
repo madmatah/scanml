@@ -799,7 +799,7 @@ class TestAPageWhoseResultIsRefused:
             ]
             assert current_reading_ids == [refused_result.first_reading_id]
 
-        def test_should_leave_the_refused_reading_whole_at_the_names_of_the_page_until_the_next_one(
+        def test_should_leave_the_refused_reading_whole_at_the_names_of_the_page_at_the_moment_of_the_refusal(
             self, refused_result: RefusedResult
         ) -> None:
             refused_reading = refused_result.stored_readings[refused_result.publications[0]]
@@ -812,9 +812,7 @@ class TestAPageWhoseResultIsRefused:
             unrecorded = select_unrecorded(refused_result.recorded)
             assert (len(refused_result.stored_readings), unrecorded) == (3, refused_result.publications[:1])
 
-        def test_should_not_put_the_current_reading_back_since_the_next_reading_of_the_page_replaces_the_names(
-            self, refused_result: RefusedResult
-        ) -> None:
+        def test_should_publish_the_current_reading_no_second_time(self, refused_result: RefusedResult) -> None:
             publications = refused_result.publications
             assert (len(publications), refused_result.first_reading_id in publications) == (2, False)
 

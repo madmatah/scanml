@@ -233,7 +233,9 @@ It keeps the scan of each page and every result of its OCR, and the page's files
 `ocr/` are those same files under a second name (hard links), so each takes its place on the disk once. Both names
 are read-only, and so is any other name you linked one at: such a file is never edited in place. `document.md`
 takes the text of each page from `.store/`, not from the page's file in `pages/`: a file that you put in place of
-that one changes nothing of `document.md`, and the api moves it to the trash the next time it reads the page. Only a
+that one changes nothing of `document.md`, and the api moves it to the trash the next time it reads the page. A
+page's file that you delete from `scans/`, `pages/`, `images/` or `ocr/` comes back at the next change of its
+document, as the same hard link. Only a
 page of a library written before `.store/` existed still gives `document.md` the text of its file in `pages/`, until
 the check below takes that file into `.store/`, and for as long as it cannot. A deleted page or document goes to the trash with what `.store/` kept of it, every result of its OCR
 included, in a `store/` folder inside its trash folder, or in a trash folder of its own, named after the document's

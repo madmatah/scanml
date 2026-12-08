@@ -9,6 +9,7 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -1696,7 +1697,7 @@ class TestTheStore:
             @pytest.fixture
             def sizes_bytes(self, store: FilesystemStore) -> dict[str, int]:
                 write_the_example_reading(store)
-                return store.measure_reading_bytes(READING_ADDRESS)
+                return store.measure_reading_bytes(READING_ADDRESS, READING_CONTENTS.keys())
 
             def test_should_give_the_size_of_each_of_its_files_under_its_path_in_the_reading(
                 self, sizes_bytes: dict[str, int]
@@ -1706,9 +1707,79 @@ class TestTheStore:
         class TestWhenTheStoreKeepsNoSuchReading:
             @pytest.fixture
             def sizes_bytes(self, store: FilesystemStore) -> dict[str, int]:
-                return store.measure_reading_bytes(READING_ADDRESS)
+                return store.measure_reading_bytes(READING_ADDRESS, READING_CONTENTS.keys())
 
             def test_should_give_no_file(self, sizes_bytes: dict[str, int]) -> None:
+                assert sizes_bytes == {}
+
+        class TestWhenOnlySomeOfItsFilesAreAskedFor:
+            @pytest.fixture
+            def sizes_bytes(self, store: FilesystemStore) -> dict[str, int]:
+                write_the_example_reading(store)
+                return store.measure_reading_bytes(READING_ADDRESS, [MARKDOWN_PATH])
+
+            def test_should_give_the_size_of_those_alone(self, sizes_bytes: dict[str, int]) -> None:
+                assert sizes_bytes == {MARKDOWN_PATH: len(ENCODED_MARKDOWN)}
+
+        class TestWhenEveryFileOfTheReadingIsAskedFor:
+            @pytest.fixture
+            def listed_folders(self, store: FilesystemStore) -> list[object]:
+                write_the_example_reading(store)
+                listed_folders: list[object] = []
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(os, "scandir", listed_folders.append)
+                    store.measure_reading_bytes(READING_ADDRESS, READING_CONTENTS.keys())
+                return listed_folders
+
+            def test_should_list_no_folder_so_that_a_page_costs_what_its_recorded_files_cost(
+                self, listed_folders: list[object]
+            ) -> None:
+                assert listed_folders == []
+
+        class TestWhenAPathAskedForIsOneThatTheStoreKeepsNoFileAt:
+            @pytest.fixture
+            def sizes_bytes(self, store: FilesystemStore, library: Path) -> dict[str, int]:
+                write_the_example_reading(store)
+                (library / READING_FOLDER / RAW_RESULT_PATH).unlink()
+                return store.measure_reading_bytes(READING_ADDRESS, READING_CONTENTS.keys())
+
+            def test_should_give_no_size_for_it(self, sizes_bytes: dict[str, int]) -> None:
+                assert sorted(sizes_bytes) == sorted(set(READING_CONTENTS) - {RAW_RESULT_PATH})
+
+        class TestWhenAPathAskedForNamesNoFileOfAReading:
+            paths_out_of_the_reading = ("../../scan.jpg", "scan.jpg", f"pages/../pages/{KEY}.md", f"/pages/{KEY}.md")
+
+            @pytest.fixture
+            def sizes_bytes(self, store: FilesystemStore) -> dict[str, int]:
+                write_the_example_reading(store)
+                store.write_scan(DOCUMENT_ID, PAGE_ID, "jpg", SCAN)
+                return store.measure_reading_bytes(READING_ADDRESS, [*self.paths_out_of_the_reading, MARKDOWN_PATH])
+
+            def test_should_give_no_size_for_it_so_that_no_file_is_looked_at_out_of_the_folder_of_the_reading(
+                self, sizes_bytes: dict[str, int]
+            ) -> None:
+                assert sizes_bytes == {MARKDOWN_PATH: len(ENCODED_MARKDOWN)}
+
+        class TestWhenASymbolicLinkStandsWhereAFileOrAFolderOfTheReadingWouldBe:
+            @pytest.fixture(
+                params=[MARKDOWN_PATH, "pages", "."],
+                ids=["at the Markdown", "at its folder", "at the reading's folder"],
+            )
+            def sizes_bytes(
+                self, store: FilesystemStore, library: Path, tmp_path: Path, request: pytest.FixtureRequest
+            ) -> dict[str, int]:
+                write_the_example_reading(store)
+                reading_folder = library / READING_FOLDER
+                copy_outside_the_store = tmp_path / "reading"
+                shutil.copytree(reading_folder, copy_outside_the_store)
+                linked_name = reading_folder / request.param
+                linked_name.rename(tmp_path / "moved-out-of-the-store")
+                linked_name.symlink_to(copy_outside_the_store / request.param)
+                return store.measure_reading_bytes(READING_ADDRESS, [MARKDOWN_PATH])
+
+            def test_should_give_no_size_for_what_the_link_leads_to_since_the_store_keeps_regular_files_only(
+                self, sizes_bytes: dict[str, int]
+            ) -> None:
                 assert sizes_bytes == {}
 
     class TestTheListDocumentFoldersMethod:

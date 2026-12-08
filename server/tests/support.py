@@ -290,6 +290,13 @@ def read_until[Reading](
     return reading
 
 
+def wait_until_assembled(client: TestClient, document_id: str) -> None:
+    """Have the api run now the assembly that the document's last change, or the start, asked for: until the next
+    change, none writes in its folder, where a test that lists the names would otherwise meet, or not, by an accident
+    of timing, the temporary file that an assembly renames."""
+    client.get(f"/api/documents/{document_id}/markdown", headers=AUTH).raise_for_status()
+
+
 def wait_until_processed(client: TestClient, document_id: str, timeout_seconds: float = 20.0) -> dict[str, Any]:
     """Wait until no page of the document is queued or processing; return the document."""
 

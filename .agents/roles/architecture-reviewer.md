@@ -58,6 +58,15 @@ Read first: `.agents/rules/architecture.md` and `.agents/rules/configuration.md`
   output to compensate for one model's mistakes, or changes raw LaTeX, where the display should be fixed generically.
 - **Nothing hard-deleted** (`.agents/rules/architecture.md` > Responsibilities): a deletion from the library that does
   not move the document or the page to `LIBRARY_DIR/.trash/`.
+- **The output derived from the store** (`.agents/rules/architecture.md` > Responsibilities, "The output of the
+  library is derived from the store, and never a source"): code that builds what it writes in a document's folder,
+  `INDEX.md` or `library.json` from what it reads there, for anything but the text of a page that is read and has no
+  recorded reading, or of a page with a recorded reading and a key or an id that the store builds no path from.
+- **Nothing removed that the api did not write** (`.agents/rules/architecture.md` > Responsibilities, "The api removes
+  nothing that it did not write"): code that removes or moves a file or a folder of someone else in the output, other
+  than what stands at a name that a publication takes and what a deletion takes with its document or its page, both
+  to the trash, and, at the start of the api only, a regular file of the same content as the stored file that
+  replaces it, without the trash.
 - **Code written before the layers** (`.agents/rules/architecture.md` > Layers, "The code written before these layers
   keeps its layout until it is restructured"): a new file outside the layers, a file in a layer's directory that imports
   one still outside them, or a change to an older file that adds a coupling the layers forbid. The layout of older code

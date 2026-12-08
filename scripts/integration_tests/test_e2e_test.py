@@ -17,13 +17,39 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import ClassVar
 
-from fake_library_api import Publication, start_fake_library_api
-from installation_support import InstallationTestCase, ScriptRun, make_installation, start_fake_api
+from fake_library_api import (
+    FOLDER_OUTSIDE_THE_LIBRARY_NAME,
+    NAME_OF_THE_FILE_OF_SOMEONE_ELSE,
+    TEXT_OF_A_MARKDOWN_FILE_OUTSIDE_THE_LIBRARY,
+    FakeLibrary,
+    FolderArrangement,
+    Publication,
+    Republication,
+    keep_only_its_own_files,
+    leave_missing_names_missing,
+    leave_out_the_page_of_the_first_file,
+    link_another_name_of_the_library_to_the_folder,
+    link_pages_folder_out_of_the_document,
+    link_the_name_of_the_file_of_someone_else_out_of_the_document,
+    report_slug_of_a_link_to_the_folder,
+    report_slug_through_its_parent,
+    start_fake_library_api,
+    swap_folder_for_a_link_out_of_the_library,
+    swap_pages_folder_for_a_link_out_of_the_library,
+)
+from installation_support import Installation, InstallationTestCase, ScriptRun, make_installation, start_fake_api
 
 PAGE_COUNT = 2
 #: A page's Markdown, raw OCR result, scan and illustration, as fake_library_api.py writes them.
 FILES_PER_PAGE = 4
 STORE_CHECK = f"{PAGE_COUNT * FILES_PER_PAGE} per-page files and illustrations are hard links into "
+PUT_BACK_CHECK = "the per-page file deleted from the output is back as a hard link into the store "
+ASSEMBLED_PAGES_CHECK = f"document.md holds the same {PAGE_COUNT} pages with their text"
+ASSEMBLED_PAGES_WITHOUT_THE_FIRST_FILE_S_CHECK = f"document.md holds the same {PAGE_COUNT - 1} pages with their text"
+FILE_OF_SOMEONE_ELSE_CHECK = "the file of someone else is still in the document's folder "
+FOLDER_OF_THE_LIBRARY_CHECK = "the slug names a folder of the library, where the test may write and delete "
+PAGES_FOLDER_CHECK = "the per-page Markdown files are in a folder of the document, which is no symbolic link "
+FREE_NAME_CHECK = "the name of the file that the test puts in the document's folder is free "
 
 
 @dataclass(frozen=True)
@@ -32,17 +58,20 @@ class RefusedApiUrl:
     refusal: str
 
 
-def run_end_to_end_test(test_case: type[InstallationTestCase], publish_markdown: Publication) -> ScriptRun:
-    """The end-to-end test's run on a development stack of its own installation, whose fake api publishes each
-    page's Markdown with `publish_markdown`."""
-    installation = make_installation(test_case)
+def run_end_to_end_test(test_case: type[InstallationTestCase], fake_library: FakeLibrary) -> ScriptRun:
+    return run_end_to_end_test_in(make_installation(test_case), test_case, fake_library)
+
+
+def run_end_to_end_test_in(
+    installation: Installation, test_case: type[InstallationTestCase], fake_library: FakeLibrary
+) -> ScriptRun:
     (installation.worktree / ".env").write_text(installation.build_development_env())
     token_file = installation.development_data / "state" / "token"
     token_file.parent.mkdir(parents=True)
     token_file.write_text("development-token\n")
     library = installation.development_data / "library"
     library.mkdir()
-    fake_api = start_fake_library_api(test_case, library, "development-token", publish_markdown)
+    fake_api = start_fake_library_api(test_case, library, "development-token", fake_library)
     images = [installation.directory / f"page-{page_number}.jpg" for page_number in range(1, PAGE_COUNT + 1)]
     for image in images:
         image.write_bytes(b"jpeg")
@@ -114,13 +143,207 @@ class WhenEachFileOfAPageIsAHardLinkIntoTheStore(InstallationTestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.end_to_end_run = run_end_to_end_test(cls, os.link)
+        cls.end_to_end_run = run_end_to_end_test(cls, FakeLibrary())
 
     def test_should_pass(self) -> None:
         self.assertEqual((self.end_to_end_run.returncode, list_failed_checks(self.end_to_end_run)), (0, []))
 
     def test_should_count_the_files_it_found_linked_so_that_an_empty_document_never_passes(self) -> None:
         self.assertIn(f"  ok    {STORE_CHECK}", self.end_to_end_run.stdout)
+
+
+class WhenAChangeOfTheDocumentPutsADeletedFileBackAndLeavesTheFileOfSomeoneElse(InstallationTestCase):
+    end_to_end_run: ClassVar[ScriptRun]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_run = run_end_to_end_test(cls, FakeLibrary())
+
+    def test_should_pass(self) -> None:
+        self.assertEqual((self.end_to_end_run.returncode, list_failed_checks(self.end_to_end_run)), (0, []))
+
+    def test_should_find_the_deleted_file_back_as_a_hard_link_into_the_store(self) -> None:
+        self.assertIn(f"  ok    {PUT_BACK_CHECK}", self.end_to_end_run.stdout)
+
+    def test_should_count_the_pages_of_document_md_so_that_an_empty_one_never_passes(self) -> None:
+        self.assertIn(f"  ok    {ASSEMBLED_PAGES_CHECK}", self.end_to_end_run.stdout)
+
+    def test_should_find_the_file_of_someone_else_still_there(self) -> None:
+        self.assertIn(f"  ok    {FILE_OF_SOMEONE_ELSE_CHECK}", self.end_to_end_run.stdout)
+
+
+class WhenDocumentMdLeavesOutThePageOfTheFirstPerPageFileAsItDoesADuplicate(InstallationTestCase):
+    end_to_end_run: ClassVar[ScriptRun]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_run = run_end_to_end_test(
+            cls, FakeLibrary(select_assembled_keys=leave_out_the_page_of_the_first_file)
+        )
+
+    def test_should_pass_since_it_deletes_the_file_of_a_page_that_document_md_holds(self) -> None:
+        self.assertEqual((self.end_to_end_run.returncode, list_failed_checks(self.end_to_end_run)), (0, []))
+
+    def test_should_count_the_pages_that_document_md_holds(self) -> None:
+        self.assertIn(f"  ok    {ASSEMBLED_PAGES_WITHOUT_THE_FIRST_FILE_S_CHECK}", self.end_to_end_run.stdout)
+
+
+@dataclass(frozen=True)
+class BrokenOutput:
+    republish: Republication
+    failed_check: str
+
+
+class WhenAChangeOfTheDocumentBreaksTheOutput(InstallationTestCase):
+    broken_outputs: ClassVar[Mapping[str, BrokenOutput]] = MappingProxyType(
+        {
+            "the deleted file is not put back": BrokenOutput(leave_missing_names_missing, PUT_BACK_CHECK),
+            "the file of someone else is removed": BrokenOutput(keep_only_its_own_files, FILE_OF_SOMEONE_ELSE_CHECK),
+        }
+    )
+    end_to_end_runs: ClassVar[dict[str, ScriptRun]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_runs = {
+            row: run_end_to_end_test(cls, FakeLibrary(republish=broken_output.republish))
+            for row, broken_output in cls.broken_outputs.items()
+        }
+
+    def test_should_fail_since_the_output_is_no_longer_what_the_store_gives_or_lost_what_the_api_did_not_write(
+        self,
+    ) -> None:
+        self.assertEqual(sorted(self.end_to_end_runs), sorted(self.broken_outputs))
+        for row, end_to_end_run in self.end_to_end_runs.items():
+            with self.subTest(row):
+                self.assertEqual(end_to_end_run.returncode, 1)
+
+    def test_should_name_the_check_that_the_output_fails_and_fail_no_other(self) -> None:
+        self.assertEqual(sorted(self.end_to_end_runs), sorted(self.broken_outputs))
+        for row, end_to_end_run in self.end_to_end_runs.items():
+            with self.subTest(row):
+                expected_failure = f"  FAIL  {self.broken_outputs[row].failed_check}"
+                started_failures = [check[: len(expected_failure)] for check in list_failed_checks(end_to_end_run)]
+                self.assertEqual(started_failures, [expected_failure])
+
+
+class WhenTheSlugOfTheDocumentNamesNoFolderOfTheLibrary(InstallationTestCase):
+    end_to_end_run: ClassVar[ScriptRun]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_run = run_end_to_end_test(cls, FakeLibrary(report_slug=report_slug_through_its_parent))
+
+    def test_should_fail_on_the_slug_alone_though_it_leads_to_the_folder_of_the_document(self) -> None:
+        expected_failure = f"  FAIL  {FOLDER_OF_THE_LIBRARY_CHECK}"
+        started_failures = [check[: len(expected_failure)] for check in list_failed_checks(self.end_to_end_run)]
+        self.assertEqual((self.end_to_end_run.returncode, started_failures), (1, [expected_failure]))
+
+    def test_should_go_no_further_so_that_it_writes_and_deletes_nothing_under_that_folder(self) -> None:
+        self.assertNotIn(PUT_BACK_CHECK, self.end_to_end_run.stdout)
+
+
+@dataclass(frozen=True)
+class LinkedOutput:
+    fake_library: FakeLibrary
+    failed_check: str
+
+
+class WhenASymbolicLinkStandsWhereItWouldWriteOrDelete(InstallationTestCase):
+    linked_outputs: ClassVar[Mapping[str, LinkedOutput]] = MappingProxyType(
+        {
+            "the slug names a link to the document's folder": LinkedOutput(
+                FakeLibrary(
+                    report_slug=report_slug_of_a_link_to_the_folder,
+                    arrange_folder=link_another_name_of_the_library_to_the_folder,
+                ),
+                FOLDER_OF_THE_LIBRARY_CHECK,
+            ),
+            "the folder of the per-page Markdown files is a link out of the document": LinkedOutput(
+                FakeLibrary(arrange_folder=link_pages_folder_out_of_the_document), PAGES_FOLDER_CHECK
+            ),
+            "a link out of the document stands at the name of the file it puts": LinkedOutput(
+                FakeLibrary(arrange_folder=link_the_name_of_the_file_of_someone_else_out_of_the_document),
+                FREE_NAME_CHECK,
+            ),
+        }
+    )
+    end_to_end_runs: ClassVar[dict[str, ScriptRun]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_runs = {
+            row: run_end_to_end_test(cls, linked_output.fake_library)
+            for row, linked_output in cls.linked_outputs.items()
+        }
+
+    def test_should_fail_on_the_link_alone(self) -> None:
+        self.assertEqual(sorted(self.end_to_end_runs), sorted(self.linked_outputs))
+        for row, end_to_end_run in self.end_to_end_runs.items():
+            with self.subTest(row):
+                expected_failure = f"  FAIL  {self.linked_outputs[row].failed_check}"
+                started_failures = [check[: len(expected_failure)] for check in list_failed_checks(end_to_end_run)]
+                self.assertEqual((end_to_end_run.returncode, started_failures), (1, [expected_failure]))
+
+    def test_should_go_no_further_so_that_it_writes_and_deletes_nothing_where_the_link_leads(self) -> None:
+        self.assertEqual(sorted(self.end_to_end_runs), sorted(self.linked_outputs))
+        for row, end_to_end_run in self.end_to_end_runs.items():
+            with self.subTest(row):
+                self.assertNotIn(PUT_BACK_CHECK, end_to_end_run.stdout)
+
+
+@dataclass(frozen=True)
+class RunOnASwappedFolder:
+    end_to_end_run: ScriptRun
+    texts_of_the_files_outside_the_library: Mapping[str, str]
+
+
+class WhenASymbolicLinkOutOfTheLibraryTakesThePlaceOfAFolderOnceItLookedAtIt(InstallationTestCase):
+    folder_swaps: ClassVar[Mapping[str, FolderArrangement]] = MappingProxyType(
+        {
+            "the document's folder": swap_folder_for_a_link_out_of_the_library,
+            "the folder of the per-page Markdown files": swap_pages_folder_for_a_link_out_of_the_library,
+        }
+    )
+    runs_on_a_swapped_folder: ClassVar[dict[str, RunOnASwappedFolder]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.runs_on_a_swapped_folder = {}
+        for row, swap_folder in cls.folder_swaps.items():
+            installation = make_installation(cls)
+            end_to_end_run = run_end_to_end_test_in(
+                installation, cls, FakeLibrary(rearrange_folder_while_its_markdown_is_read=swap_folder)
+            )
+            folder_outside_the_library = installation.development_data / FOLDER_OUTSIDE_THE_LIBRARY_NAME
+            cls.runs_on_a_swapped_folder[row] = RunOnASwappedFolder(
+                end_to_end_run,
+                {path.name: path.read_text() for path in folder_outside_the_library.rglob("*") if path.is_file()},
+            )
+
+    def test_should_put_no_file_and_delete_none_where_the_link_leads_outside_the_library(self) -> None:
+        self.assertEqual(sorted(self.runs_on_a_swapped_folder), sorted(self.folder_swaps))
+        for row, run_on_a_swapped_folder in self.runs_on_a_swapped_folder.items():
+            with self.subTest(row):
+                texts = run_on_a_swapped_folder.texts_of_the_files_outside_the_library
+                has_the_file_it_puts = NAME_OF_THE_FILE_OF_SOMEONE_ELSE in texts
+                untouched_per_page_markdown_file_count = len(
+                    [
+                        name
+                        for name, text in texts.items()
+                        if name != "document.md" and text == TEXT_OF_A_MARKDOWN_FILE_OUTSIDE_THE_LIBRARY
+                    ]
+                )
+                self.assertEqual((has_the_file_it_puts, untouched_per_page_markdown_file_count), (False, PAGE_COUNT))
+
+    def test_should_fail_since_the_deleted_file_is_not_back_in_the_folder_that_it_looked_at(self) -> None:
+        self.assertEqual(sorted(self.runs_on_a_swapped_folder), sorted(self.folder_swaps))
+        for row, run_on_a_swapped_folder in self.runs_on_a_swapped_folder.items():
+            with self.subTest(row):
+                end_to_end_run = run_on_a_swapped_folder.end_to_end_run
+                expected_failure = f"  FAIL  {PUT_BACK_CHECK}"
+                started_failures = [check[: len(expected_failure)] for check in list_failed_checks(end_to_end_run)]
+                self.assertEqual((end_to_end_run.returncode, started_failures), (1, [expected_failure]))
 
 
 class WhenAPageSMarkdownIsNotAHardLinkIntoTheStore(InstallationTestCase):
@@ -135,7 +358,7 @@ class WhenAPageSMarkdownIsNotAHardLinkIntoTheStore(InstallationTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.end_to_end_runs = {
-            row: run_end_to_end_test(cls, publish_markdown)
+            row: run_end_to_end_test(cls, FakeLibrary(publish_markdown=publish_markdown))
             for row, publish_markdown in cls.unlinked_publications.items()
         }
 

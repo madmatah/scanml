@@ -52,7 +52,9 @@ again, and is made read-only and recorded as the others. A file that is no longe
 reached through a symbolic link, raises OSError, and so does a name of the folder that another file holds, which is
 never replaced; the files taken in before stay in the folder. Reading the declared engine of a reading gives what its
 raw OCR result declares of its engine, as it is, untrusted, and None when the reading has no raw result, or one
-that is no regular file, that is larger than a result may be, or that does not read as a JSON object.
+that is no regular file, that is larger than a result may be, or that does not read as a JSON object. Reading the
+Markdown of a reading gives the text of the file that the store keeps for it, read without following a link, its
+invalid bytes replaced, and None when the store keeps no regular file there.
 
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
@@ -60,8 +62,9 @@ already holds raises StoreHoldsTheReading; each changes nothing. A file of the s
 through another of its names changes it. Another failure of the disk raises OSError, and may leave a part of a reading
 in its folder.
 
-Two ports share this contract, each with what its client calls: Store, for the library that receives and reads the
-pages, and ReconciledStore, for the reconciliation at the start of the api.
+Three ports share this contract, each with what its client calls: Store, for the library that receives and reads the
+pages, ReconciledStore, for the reconciliation at the start of the api, and PublishedStore, for the publisher that
+assembles a document from the text of its pages.
 """
 
 from __future__ import annotations
@@ -148,3 +151,7 @@ class ReconciledStore(Protocol):
     def measure_reading_bytes(self, address: ReadingAddress) -> Mapping[str, int]: ...
     def list_document_folders(self) -> Sequence[str]: ...
     def list_page_folders(self, document_id: str) -> Mapping[str, Sequence[str]]: ...
+
+
+class PublishedStore(Protocol):
+    def read_reading_markdown(self, address: ReadingAddress, key: str) -> str | None: ...

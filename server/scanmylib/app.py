@@ -60,7 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             files,
             store,
             thumbnails,
-            Publisher(files, clock),
+            Publisher(files, store, clock),
             clock,
             images,
             assembly_delay_seconds=settings.assemble_delay_s,

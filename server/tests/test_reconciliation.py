@@ -54,7 +54,7 @@ def preparing_library_and_reconciliation(directory: Path) -> Iterator[tuple[Libr
             files,
             store,
             FilesystemThumbnails(directory / "thumbnails"),
-            Publisher(files, clock),
+            Publisher(files, store, clock),
             clock,
             PillowImages(),
             assembly_delay_seconds=0.05,

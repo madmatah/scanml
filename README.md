@@ -231,9 +231,11 @@ Nothing is ever erased: deleted documents and pages go to `LIBRARY_DIR/.trash/`.
 The library also holds `.store/`, a hidden folder that belongs to the api: do not edit, move or remove what it holds.
 It keeps the scan of each page and every result of its OCR, and the page's files in `scans/`, `pages/`, `images/` and
 `ocr/` are those same files under a second name (hard links), so each takes its place on the disk once. Both names
-are read-only, and so is any other name you linked one at: such a file is never edited in place. To change a page's
-text in a document's folder, replace its file with a new one; the api moves that file to the trash the next time it
-reads the page. A deleted page or document goes to the trash with what `.store/` kept of it, every result of its OCR
+are read-only, and so is any other name you linked one at: such a file is never edited in place. `document.md`
+takes the text of each page from `.store/`, not from the page's file in `pages/`: a file that you put in place of
+that one changes nothing of `document.md`, and the api moves it to the trash the next time it reads the page. Only a
+page of a library written before `.store/` existed still gives `document.md` the text of its file in `pages/`, until
+the check below takes that file into `.store/`, and for as long as it cannot. A deleted page or document goes to the trash with what `.store/` kept of it, every result of its OCR
 included, in a `store/` folder inside its trash folder, or in a trash folder of its own, named after the document's
 and ending in `-store`, when a symbolic link or a file, not a folder, stood at the document's name, or when its
 folder already held a `store`.
@@ -336,8 +338,9 @@ Before updating from a release from before `.store/`, check:
   time moves, since the first start gives every file of a page a second name and makes it read-only, which moves
   that time once: a tool that watches it reads the whole library again;
 - **what writes into a document's folder:** a person, an agent or a tool that writes into the files of `scans/`,
-  `pages/`, `images/` or `ocr/` is refused once they are read-only, and replaces the file instead
-  ([Output](#output)).
+  `pages/`, `images/` or `ocr/` is refused once they are read-only. A text edited in a file of `pages/` before the
+  update is kept, since the first start takes that file as it is into `.store/`; after it, a file put in place of
+  that one no longer changes `document.md`, which takes the text of each page from `.store/` ([Output](#output)).
 
 The deployment reports its success before the first start has taken the library into `.store/`: that check goes on in
 the background, and the line `store reconciled in` of the api's log ends it ([Output](#output)).

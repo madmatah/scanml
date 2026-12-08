@@ -237,23 +237,9 @@ class FilesystemStore:
     def read_declared_engine(self, address: ReadingAddress, key: str) -> object:
         self.check_key(key)
         raw_result = self.locate_reading(address) / _RAW_RESULTS_FOLDER / f"{key}.json"
-        try:
-            # Without blocking: a name that is a pipe is refused below instead of waited on.
-            descriptor = os.open(raw_result, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError as exc:
-            if exc.errno not in _NOT_A_FILE_TO_OPEN:
-                raise
+        encoded_result = _read_regular_file(raw_result, _MAX_RAW_RESULT_BYTES + 1)
+        if encoded_result is None:
             return None
-        try:
-            is_regular_file = stat.S_ISREG(os.fstat(descriptor).st_mode)
-        except BaseException:
-            os.close(descriptor)
-            raise
-        if not is_regular_file:
-            os.close(descriptor)
-            return None
-        with os.fdopen(descriptor, "rb") as stream:
-            encoded_result = stream.read(_MAX_RAW_RESULT_BYTES + 1)
         if len(encoded_result) > _MAX_RAW_RESULT_BYTES:
             return None
         try:
@@ -263,6 +249,11 @@ class FilesystemStore:
         except (ValueError, RecursionError):
             return None
         return declared_result.get("engine") if isinstance(declared_result, dict) else None
+
+    def read_reading_markdown(self, address: ReadingAddress, key: str) -> str | None:
+        self.check_key(key)
+        encoded_markdown = _read_regular_file(self.locate_reading(address) / _MARKDOWN_FOLDER / f"{key}.md")
+        return None if encoded_markdown is None else encoded_markdown.decode("utf-8", errors="replace")
 
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
@@ -411,6 +402,26 @@ def _identify_regular_file(path: Path | str, *, folder: int | None = None) -> Fi
     except (FileNotFoundError, NotADirectoryError):
         return None
     return FileIdentity(status.st_dev, status.st_ino) if stat.S_ISREG(status.st_mode) else None
+
+
+def _read_regular_file(path: Path, max_bytes: int | None = None) -> bytes | None:
+    try:
+        # Without blocking: a name that is a pipe is refused below instead of waited on.
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno not in _NOT_A_FILE_TO_OPEN:
+            raise
+        return None
+    try:
+        is_regular_file = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    if not is_regular_file:
+        os.close(descriptor)
+        return None
+    with os.fdopen(descriptor, "rb") as stream:
+        return stream.read(max_bytes)
 
 
 def _is_copy_of(stored: Path, published_name: str, published_folder: int) -> bool:

@@ -168,15 +168,17 @@ class _ReplacedNames:
 
 
 class _RestoredNames:
-    """The names that the start of the api gives back to a page in a document's folder. Only a name that is free, that
-    is one of the files that the store keeps for the page, or that is a copy of the stored file it becomes, changes;
-    whatever else stands at a name is a file of someone else, which the start leaves where it is, since nothing here
-    goes to the trash. No name is made or removed under a folder that is a symbolic link: where it leads is no folder
-    of the library, and may lie on another filesystem, where no link to the store can be made."""
+    """The names that the api gives back to a page in a document's folder, at its start or when it puts the missing
+    ones back. Only a name that is free, that is one of the files that the store keeps for the page, or, at the start
+    only, that is a copy of the stored file it becomes, changes; whatever else stands at a name is a file of someone
+    else, which stays where it is, since nothing here goes to the trash. No name is made or removed under a folder
+    that is a symbolic link: where it leads is no folder of the library, and may lie on another filesystem, where no
+    link to the store can be made."""
 
-    def __init__(self, stored_files: _StoredFiles, library_root: Path) -> None:
+    def __init__(self, stored_files: _StoredFiles, library_root: Path, *, should_replace_copies: bool) -> None:
         self._stored_files = stored_files
         self._library_root = library_root
+        self._should_replace_copies = should_replace_copies
         self.changed: list[Path] = []
         self.left_alone: list[Path] = []
 
@@ -188,7 +190,7 @@ class _RestoredNames:
         if _is_same_file(name, stored_file):
             return
         if os.path.lexists(name) and not self._stored_files.holds(name):
-            if _replace_unchanged_copy_with_link(self._library_root, name, stored_file):
+            if self._should_replace_copies and _replace_unchanged_copy_with_link(self._library_root, name, stored_file):
                 self.changed.append(name)
             else:
                 self.left_alone.append(name)
@@ -209,6 +211,30 @@ class _RestoredNames:
             changed_paths=tuple(name.relative_to(document_folder).as_posix() for name in self.changed),
             paths_left_alone=tuple(name.relative_to(document_folder).as_posix() for name in self.left_alone),
         )
+
+
+def _build_markdown_path(key: str) -> str:
+    return f"pages/{key}.md"
+
+
+def _link_all_but_the_markdown(
+    restored_names: _RestoredNames, document_folder: Path, key: str, stored_reading: Path, paths: Sequence[str]
+) -> None:
+    markdown_path = _build_markdown_path(key)
+    for path in paths:
+        if path != markdown_path:
+            restored_names.link(document_folder / path, stored_reading / path)
+
+
+def _link_the_markdown_last(
+    restored_names: _RestoredNames, document_folder: Path, key: str, stored_reading: Path, paths: Sequence[str]
+) -> None:
+    markdown_path = _build_markdown_path(key)
+    names_changed_before_the_markdown = list(restored_names.changed)
+    _sync_parents(names_changed_before_the_markdown)
+    if markdown_path in paths:
+        restored_names.link(document_folder / markdown_path, stored_reading / markdown_path)
+        _sync_parents(restored_names.changed[len(names_changed_before_the_markdown) :])
 
 
 @contextmanager
@@ -457,7 +483,27 @@ class FilesystemLibrary:
     def republish_scan(
         self, slug: str, key: str, extension: str, stored_scan: PurePath, *, stored_page: PurePath
     ) -> Republication:
-        restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root)
+        return self._restore_scan(slug, key, extension, stored_scan, stored_page, should_replace_copies=True)
+
+    def put_back_scan(
+        self, slug: str, key: str, extension: str, stored_scan: PurePath, *, stored_page: PurePath
+    ) -> tuple[str, ...]:
+        republication = self._restore_scan(slug, key, extension, stored_scan, stored_page, should_replace_copies=False)
+        return republication.changed_paths
+
+    def _restore_scan(
+        self,
+        slug: str,
+        key: str,
+        extension: str,
+        stored_scan: PurePath,
+        stored_page: PurePath,
+        *,
+        should_replace_copies: bool,
+    ) -> Republication:
+        restored_names = _RestoredNames(
+            _StoredFiles(Path(stored_page)), self.root, should_replace_copies=should_replace_copies
+        )
         restored_names.link(self.locate_scan(slug, key, extension), Path(stored_scan))
         _sync_parents(restored_names.changed)
         return restored_names.report(self.document_dir(slug))
@@ -466,21 +512,24 @@ class FilesystemLibrary:
         self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
     ) -> Republication:
         folder = self.document_dir(slug)
-        markdown_path = f"pages/{key}.md"
         _check_reading_paths(key, paths)
-        restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root)
-        for path in paths:
-            if path != markdown_path:
-                restored_names.link(folder / path, Path(stored_reading) / path)
+        restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root, should_replace_copies=True)
+        _link_all_but_the_markdown(restored_names, folder, key, Path(stored_reading), paths)
         for name in self._list_standing_reading_names(slug, key):
             if name.relative_to(folder).as_posix() not in paths:
                 restored_names.remove(name)
-        names_changed_before_the_markdown = list(restored_names.changed)
-        _sync_parents(names_changed_before_the_markdown)
-        if markdown_path in paths:
-            restored_names.link(folder / markdown_path, Path(stored_reading) / markdown_path)
-            _sync_parents(restored_names.changed[len(names_changed_before_the_markdown) :])
+        _link_the_markdown_last(restored_names, folder, key, Path(stored_reading), paths)
         return restored_names.report(folder)
+
+    def put_back_reading(
+        self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
+    ) -> tuple[str, ...]:
+        folder = self.document_dir(slug)
+        _check_reading_paths(key, paths)
+        restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root, should_replace_copies=False)
+        _link_all_but_the_markdown(restored_names, folder, key, Path(stored_reading), paths)
+        _link_the_markdown_last(restored_names, folder, key, Path(stored_reading), paths)
+        return restored_names.report(folder).changed_paths
 
     def _list_standing_reading_names(self, slug: str, key: str) -> list[Path]:
         folder = self.document_dir(slug)

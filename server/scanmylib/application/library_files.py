@@ -38,6 +38,15 @@ that is missing there stays missing, and whatever stands there is left alone, a 
 included. It returns the paths it changed and those it left alone, each relative to the document's folder,
 and syncs only the folders whose names it changed.
 
+Putting a scan or a reading back gives a page the names it lost, from what the catalog records, and is cheap enough to
+run on every page of a book: it makes the names that publishing again makes, in the same order, the Markdown last, and
+does nothing else. A name that is missing, or that is another file of the store's folder of the page, becomes the
+stored file. It compares no content, so a copy of the stored file stays as it is, as every file of someone else does;
+it removes no name, so one that the reading lacks waits for the start of the api; and it lists no folder of the
+document. Under a folder of the library that is a symbolic link, it makes no name. A path that is not one of the
+page's raises ReadingPathRefused before any file is touched. It returns the paths it changed, each relative to the
+document's folder, and syncs only the folders whose names it changed: none when no name is missing.
+
 A write of a document or of the index replaces a file at once, so that a reader sees the old content or the new.
 Nothing is deleted: a file of someone else found at a published name, a deleted page and a deleted document move to the
 library's trash. A deleted page's scan, Markdown, raw OCR result and illustrations, those named <key>_<n>.jpg and no
@@ -116,5 +125,11 @@ class ReconciledLibraryFiles(Protocol):
 
 class PublishedFiles(Protocol):
     def read_page_markdown(self, slug: str, key: str) -> str: ...
+    def put_back_scan(
+        self, slug: str, key: str, extension: str, stored_scan: PurePath, *, stored_page: PurePath
+    ) -> tuple[str, ...]: ...
+    def put_back_reading(
+        self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
+    ) -> tuple[str, ...]: ...
     def write_document(self, slug: str, markdown: str, metadata: DocumentMetadata) -> None: ...
     def write_index(self, markdown: str, metadata: IndexMetadata) -> None: ...

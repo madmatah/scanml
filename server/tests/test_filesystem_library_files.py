@@ -8,6 +8,7 @@ import errno
 import functools
 import hashlib
 import os
+import stat
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from io import BufferedReader
@@ -660,6 +661,116 @@ def refuse_to_take_the_second_illustration_away(remove: Callable[..., None]) -> 
 def refuse_the_removal_of_the_second_illustration(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(os, "unlink", refuse_to_take_the_second_illustration_away(os.unlink))
     patch.setattr(os, "rename", refuse_to_take_the_second_illustration_away(os.rename))
+
+
+class DiskUse(NamedTuple):
+    listed_document_folders: list[str]
+    synced_folders: list[tuple[int, int]]
+
+
+def watch_the_disk(patch: pytest.MonkeyPatch, document_folder: Path) -> DiskUse:
+    disk_use = DiskUse([], [])
+    list_folder, scan_folder, sync = os.listdir, os.scandir, os.fsync
+
+    def record_listing(folder: str | Path) -> None:
+        if Path(folder).is_relative_to(document_folder):
+            disk_use.listed_document_folders.append(Path(folder).relative_to(document_folder).as_posix())
+
+    def list_recorded_folder(folder: str | Path) -> list[str]:
+        record_listing(folder)
+        return list_folder(folder)
+
+    def scan_recorded_folder(folder: str | Path) -> object:
+        record_listing(folder)
+        return scan_folder(folder)
+
+    def sync_recorded_folder(descriptor: int) -> None:
+        status = os.fstat(descriptor)
+        if stat.S_ISDIR(status.st_mode):
+            disk_use.synced_folders.append((status.st_dev, status.st_ino))
+        sync(descriptor)
+
+    patch.setattr(os, "listdir", list_recorded_folder)
+    patch.setattr(os, "scandir", scan_recorded_folder)
+    patch.setattr(os, "fsync", sync_recorded_folder)
+    return disk_use
+
+
+class ScanPutBack(NamedTuple):
+    changed_paths: tuple[str, ...]
+    disk_use: DiskUse
+    stored_file: tuple[int, int]
+    published_file: tuple[int, int] | None
+    scan_names: list[str]
+    trash_folders: list[Path]
+
+
+class ScanPutBackOverAFile(NamedTuple):
+    scan_put_back: ScanPutBack
+    found_names: dict[str, object]
+    left_names: dict[str, object]
+
+
+def put_the_scan_back(files: FilesystemLibrary, stored_scan: Path) -> ScanPutBack:
+    with pytest.MonkeyPatch.context() as patch:
+        disk_use = watch_the_disk(patch, files.document_dir(SLUG))
+        changed_paths = files.put_back_scan(SLUG, KEY, "jpg", stored_scan, stored_page=locate_stored_page(files))
+    scan_name = files.root / SLUG / SCAN_PATH
+    return ScanPutBack(
+        changed_paths=changed_paths,
+        disk_use=disk_use,
+        stored_file=identify_file(stored_scan),
+        published_file=identify_file(scan_name) if os.path.lexists(scan_name) else None,
+        scan_names=os.listdir(scan_name.parent),
+        trash_folders=sorted(files.trash.iterdir()),
+    )
+
+
+class ReadingPutBack(NamedTuple):
+    changed_paths: tuple[str, ...]
+    disk_use: DiskUse
+    stored_files: dict[str, tuple[int, int]]
+    published_files: dict[str, tuple[int, int]]
+    trash_folders: list[Path]
+
+
+class ReadingPutBackOverAnother(NamedTuple):
+    reading_put_back: ReadingPutBack
+    files_of_the_other_reading: dict[str, tuple[int, int]]
+    folders_whose_names_changed: list[tuple[int, int]]
+
+
+class ReadingPutBackOverFiles(NamedTuple):
+    reading_put_back: ReadingPutBack
+    found_names: dict[str, object]
+    left_names: dict[str, object]
+
+
+class ReadingPutBackUnderALinkedFolder(NamedTuple):
+    reading_put_back: ReadingPutBack
+    names_where_the_link_leads: list[str]
+
+
+def put_the_reading_back(
+    files: FilesystemLibrary, stored_reading: Path, contents: Mapping[str, bytes]
+) -> ReadingPutBack:
+    with pytest.MonkeyPatch.context() as patch:
+        disk_use = watch_the_disk(patch, files.document_dir(SLUG))
+        changed_paths = files.put_back_reading(
+            SLUG, KEY, stored_reading, list(contents), stored_page=locate_stored_page(files)
+        )
+    return ReadingPutBack(
+        changed_paths=changed_paths,
+        disk_use=disk_use,
+        stored_files=identify_files_under(stored_reading),
+        published_files=identify_files_under(files.document_dir(SLUG)),
+        trash_folders=sorted(files.trash.iterdir()),
+    )
+
+
+def put_a_copy_of_each_stored_file(files: FilesystemLibrary, stored_reading: Path) -> None:
+    for path, content in read_files_under(stored_reading).items():
+        put_file(files, path, content)
 
 
 class TestTheLibraryFiles:
@@ -1649,6 +1760,378 @@ class TestTheLibraryFiles:
                 ) -> list[str]:
                     with contextlib.suppress(ReadingPathRefused):
                         republish_the_reading_under_a_path_outside_the_document()
+                    return sorted(read_names_under(files.document_dir(SLUG)))
+
+                def test_should_have_made_no_name(self, published_names: list[str]) -> None:
+                    assert published_names == []
+
+    class TestThePutBackScanMethod:
+        @pytest.fixture
+        def stored_scan(self, files: FilesystemLibrary) -> Path:
+            return store_scan_in_the_folder_of_the_page(files)
+
+        class TestWhenItsNameIsMissing:
+            @pytest.fixture
+            def scan_put_back(self, files: FilesystemLibrary, stored_scan: Path) -> ScanPutBack:
+                return put_the_scan_back(files, stored_scan)
+
+            def test_should_give_the_name_back_to_the_file_that_the_store_keeps(
+                self, scan_put_back: ScanPutBack
+            ) -> None:
+                assert (scan_put_back.published_file, scan_put_back.scan_names) == (
+                    scan_put_back.stored_file,
+                    [f"{KEY}.jpg"],
+                )
+
+            def test_should_return_the_name_as_changed(self, scan_put_back: ScanPutBack) -> None:
+                assert scan_put_back.changed_paths == (SCAN_PATH,)
+
+        class TestWhenItsNameIsMissingInAFolderOfScansThatIsASymbolicLink:
+            @pytest.fixture
+            def scan_put_back(self, files: FilesystemLibrary, stored_scan: Path) -> ScanPutBack:
+                replace_with_a_link_to_a_folder_elsewhere(files, "scans")
+                return put_the_scan_back(files, stored_scan)
+
+            def test_should_make_no_name_where_the_link_leads_which_may_be_where_no_link_to_the_store_can_be_made(
+                self, scan_put_back: ScanPutBack
+            ) -> None:
+                assert (scan_put_back.scan_names, scan_put_back.changed_paths) == ([], ())
+
+        class TestWhenItsNameIsTheStoredFile:
+            @pytest.fixture
+            def scan_put_back(self, files: FilesystemLibrary, stored_scan: Path) -> ScanPutBack:
+                files.publish_scan(SLUG, KEY, "jpg", stored_scan)
+                return put_the_scan_back(files, stored_scan)
+
+            def test_should_change_nothing_and_leave_no_temporary_name(self, scan_put_back: ScanPutBack) -> None:
+                assert (scan_put_back.changed_paths, scan_put_back.published_file, scan_put_back.scan_names) == (
+                    (),
+                    scan_put_back.stored_file,
+                    [f"{KEY}.jpg"],
+                )
+
+            def test_should_sync_no_folder_so_that_a_book_whose_names_all_stand_costs_no_write(
+                self, scan_put_back: ScanPutBack
+            ) -> None:
+                assert scan_put_back.disk_use.synced_folders == []
+
+        class TestWhenItsNameIsAnotherFileThatTheStoreKeepsForThePage:
+            @pytest.fixture
+            def scan_put_back(self, files: FilesystemLibrary, stored_scan: Path) -> ScanPutBack:
+                stored_reading = store_reading(files, "reading", READING)
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                os.link(stored_reading / FIRST_ILLUSTRATION_PATH, scan_name)
+                return put_the_scan_back(files, stored_scan)
+
+            def test_should_give_the_name_to_the_stored_scan_since_the_store_keeps_the_other_file(
+                self, scan_put_back: ScanPutBack
+            ) -> None:
+                assert (scan_put_back.published_file, scan_put_back.scan_names, scan_put_back.changed_paths) == (
+                    scan_put_back.stored_file,
+                    [f"{KEY}.jpg"],
+                    (SCAN_PATH,),
+                )
+
+            def test_should_move_nothing_to_the_trash(self, scan_put_back: ScanPutBack) -> None:
+                assert scan_put_back.trash_folders == []
+
+        class TestWhenAFileOfSomeoneElseIsAtItsName:
+            @pytest.fixture(
+                params=[
+                    put_a_scan_of_other_content,
+                    put_a_scan_of_other_content_and_the_same_size,
+                    put_a_copy_of_the_stored_scan,
+                    put_a_copy_of_the_stored_scan_in_a_folder_that_is_a_symbolic_link,
+                    put_a_symbolic_link_to_the_stored_scan,
+                ],
+                ids=[
+                    "of other content",
+                    "of other content and the size of the stored scan",
+                    "a copy of the stored scan, whose content only the start of the api compares",
+                    "a copy of the stored scan in a folder of scans that is a symbolic link",
+                    "a symbolic link to the stored scan",
+                ],
+            )
+            def scan_put_back(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary, stored_scan: Path
+            ) -> ScanPutBackOverAFile:
+                put_a_file_at_the_name: Callable[[Path, Path], None] = request.param
+                scan_name = files.root / SLUG / SCAN_PATH
+                scan_name.parent.mkdir()
+                put_a_file_at_the_name(scan_name, stored_scan)
+                found_names = read_names_under(files.document_dir(SLUG))
+                scan_put_back = put_the_scan_back(files, stored_scan)
+                return ScanPutBackOverAFile(
+                    scan_put_back, found_names, left_names=read_names_under(files.document_dir(SLUG))
+                )
+
+            def test_should_leave_the_file_at_its_name_as_it_was(self, scan_put_back: ScanPutBackOverAFile) -> None:
+                assert (list(scan_put_back.found_names), scan_put_back.left_names) == (
+                    [SCAN_PATH],
+                    scan_put_back.found_names,
+                )
+
+            def test_should_move_nothing_to_the_trash(self, scan_put_back: ScanPutBackOverAFile) -> None:
+                assert scan_put_back.scan_put_back.trash_folders == []
+
+            def test_should_return_no_changed_name(self, scan_put_back: ScanPutBackOverAFile) -> None:
+                assert scan_put_back.scan_put_back.changed_paths == ()
+
+    class TestThePutBackReadingMethod:
+        class TestWhenTheDocumentLostTheNamesOfThePage:
+            @pytest.fixture
+            def reading_put_back(self, files: FilesystemLibrary) -> ReadingPutBack:
+                stored_reading = store_reading(files, "reading", READING)
+                return put_the_reading_back(files, stored_reading, READING)
+
+            def test_should_give_each_file_that_the_store_keeps_its_name_back(
+                self, reading_put_back: ReadingPutBack
+            ) -> None:
+                assert reading_put_back.published_files == reading_put_back.stored_files
+
+            def test_should_return_each_name_as_changed_the_markdown_last_as_it_is_made_last(
+                self, reading_put_back: ReadingPutBack
+            ) -> None:
+                assert reading_put_back.changed_paths == (FIRST_ILLUSTRATION_PATH, RAW_RESULT_PATH, MARKDOWN_PATH)
+
+        class TestWhenOnlyAnIllustrationOfThePageIsMissing:
+            @pytest.fixture
+            def reading_put_back(self, files: FilesystemLibrary) -> ReadingPutBack:
+                stored_reading = publish_a_reading(files, "reading", READING)
+                (files.document_dir(SLUG) / FIRST_ILLUSTRATION_PATH).unlink()
+                return put_the_reading_back(files, stored_reading, READING)
+
+            def test_should_give_the_illustration_its_name_back_and_change_no_other(
+                self, reading_put_back: ReadingPutBack
+            ) -> None:
+                assert (reading_put_back.published_files, reading_put_back.changed_paths) == (
+                    reading_put_back.stored_files,
+                    (FIRST_ILLUSTRATION_PATH,),
+                )
+
+        class TestWhenTheNamesOfThePageAreThoseOfTheReading:
+            @pytest.fixture
+            def reading_put_back(self, files: FilesystemLibrary) -> ReadingPutBack:
+                stored_reading = publish_a_reading(files, "reading", READING)
+                return put_the_reading_back(files, stored_reading, READING)
+
+            def test_should_change_nothing_and_leave_no_temporary_name(self, reading_put_back: ReadingPutBack) -> None:
+                assert (reading_put_back.changed_paths, reading_put_back.published_files) == (
+                    (),
+                    reading_put_back.stored_files,
+                )
+
+            def test_should_sync_no_folder_so_that_a_book_whose_names_all_stand_costs_no_write(
+                self, reading_put_back: ReadingPutBack
+            ) -> None:
+                assert reading_put_back.disk_use.synced_folders == []
+
+            def test_should_list_no_folder_of_the_document(self, reading_put_back: ReadingPutBack) -> None:
+                assert reading_put_back.disk_use.listed_document_folders == []
+
+        class TestWhenTheNamesOfThePageAreLeftOnAnotherReadingThatTheStoreKeepsForIt:
+            @pytest.fixture
+            def reading_put_back(self, files: FilesystemLibrary) -> ReadingPutBackOverAnother:
+                stored_reading = store_reading(files, "current", LATER_READING)
+                other_reading = publish_a_reading(files, "other", EARLIER_READING)
+                reading_put_back = put_the_reading_back(files, stored_reading, LATER_READING)
+                document_folder = files.document_dir(SLUG)
+                return ReadingPutBackOverAnother(
+                    reading_put_back,
+                    files_of_the_other_reading=identify_files_under(other_reading),
+                    folders_whose_names_changed=[
+                        identify_file(document_folder / folder_name) for folder_name in ("images", "ocr", "pages")
+                    ],
+                )
+
+            def test_should_give_each_name_of_the_reading_to_its_stored_file(
+                self, reading_put_back: ReadingPutBackOverAnother
+            ) -> None:
+                put_back = reading_put_back.reading_put_back
+                names_of_the_reading = {
+                    path: file for path, file in put_back.published_files.items() if path in LATER_READING
+                }
+                assert names_of_the_reading == put_back.stored_files
+
+            def test_should_return_each_name_of_the_reading_as_changed_the_markdown_last(
+                self, reading_put_back: ReadingPutBackOverAnother
+            ) -> None:
+                assert reading_put_back.reading_put_back.changed_paths == (
+                    FIRST_ILLUSTRATION_PATH,
+                    RAW_RESULT_PATH,
+                    MARKDOWN_PATH,
+                )
+
+            def test_should_leave_the_illustration_that_the_reading_lacks_since_only_the_start_removes_a_name(
+                self, reading_put_back: ReadingPutBackOverAnother
+            ) -> None:
+                published_files = reading_put_back.reading_put_back.published_files
+                assert (
+                    published_files.get(SECOND_ILLUSTRATION_PATH)
+                    == (reading_put_back.files_of_the_other_reading[SECOND_ILLUSTRATION_PATH])
+                )
+
+            def test_should_list_no_folder_of_the_document_which_a_book_would_pay_once_per_page(
+                self, reading_put_back: ReadingPutBackOverAnother
+            ) -> None:
+                assert reading_put_back.reading_put_back.disk_use.listed_document_folders == []
+
+            def test_should_sync_each_folder_whose_names_changed_that_of_the_markdown_last(
+                self, reading_put_back: ReadingPutBackOverAnother
+            ) -> None:
+                assert (
+                    reading_put_back.reading_put_back.disk_use.synced_folders
+                    == reading_put_back.folders_whose_names_changed
+                )
+
+            def test_should_move_nothing_to_the_trash_since_the_store_keeps_the_other_reading(
+                self, reading_put_back: ReadingPutBackOverAnother
+            ) -> None:
+                assert reading_put_back.reading_put_back.trash_folders == []
+
+        class TestWhenTheFolderOfTheIllustrationsIsASymbolicLink:
+            @pytest.fixture
+            def reading_put_back(self, files: FilesystemLibrary) -> ReadingPutBackUnderALinkedFolder:
+                stored_reading = store_reading(files, "reading", READING)
+                illustrations_elsewhere = replace_with_a_link_to_a_folder_elsewhere(files, "images")
+                reading_put_back = put_the_reading_back(files, stored_reading, READING)
+                return ReadingPutBackUnderALinkedFolder(
+                    reading_put_back, names_where_the_link_leads=os.listdir(illustrations_elsewhere)
+                )
+
+            def test_should_make_no_name_where_the_link_leads_which_is_not_a_folder_of_the_library(
+                self, reading_put_back: ReadingPutBackUnderALinkedFolder
+            ) -> None:
+                assert reading_put_back.names_where_the_link_leads == []
+
+            def test_should_give_the_other_names_back_all_the_same(
+                self, reading_put_back: ReadingPutBackUnderALinkedFolder
+            ) -> None:
+                assert reading_put_back.reading_put_back.changed_paths == (RAW_RESULT_PATH, MARKDOWN_PATH)
+
+        class TestWhenAFileThatTheStoreDoesNotKeepForThePageIsAtOneOfItsNames:
+            files_of_someone_else = (
+                ("of other content, at a path of the reading", put_notes_at_the_raw_result),
+                (
+                    "of other content and the size of the reading's own file, at its path",
+                    put_a_markdown_of_other_content_and_the_same_size,
+                ),
+                (
+                    "a copy of the reading's own file, whose content only the start of the api compares",
+                    put_a_copy_of_the_stored_markdown,
+                ),
+                (
+                    "a copy of the reading's own file, in a folder of pages that is a symbolic link",
+                    put_a_copy_of_the_stored_markdown_in_a_folder_that_is_a_symbolic_link,
+                ),
+                ("a symbolic link to the reading's own file, at its path", put_a_symbolic_link_to_the_stored_markdown),
+                ("a file that the store keeps for another page", put_a_file_of_another_stored_page),
+                ("a folder, at a path of the reading", put_a_folder_at_the_raw_result),
+                ("at an illustration of the page that the reading lacks", put_notes_at_another_illustration),
+                (
+                    "a symbolic link into the store, at an illustration of the page that the reading lacks",
+                    put_a_symbolic_link_into_the_store_at_another_illustration,
+                ),
+                ("the whole output of a reading that the store does not keep", put_an_output_that_the_store_lacks),
+                (
+                    "a copy of each file of the reading, as a restore without hard links leaves them",
+                    put_a_copy_of_each_stored_file,
+                ),
+            )
+
+            @pytest.fixture(
+                params=[put_the_files for _, put_the_files in files_of_someone_else],
+                ids=[name for name, _ in files_of_someone_else],
+            )
+            def reading_put_back(
+                self, request: pytest.FixtureRequest, files: FilesystemLibrary
+            ) -> ReadingPutBackOverFiles:
+                put_the_files: Callable[[FilesystemLibrary, Path], None] = request.param
+                stored_reading = store_reading(files, "reading", READING)
+                put_the_files(files, stored_reading)
+                found_names = read_names_under(files.document_dir(SLUG))
+                reading_put_back = put_the_reading_back(files, stored_reading, READING)
+                return ReadingPutBackOverFiles(
+                    reading_put_back, found_names, left_names=read_names_under(files.document_dir(SLUG))
+                )
+
+            def test_should_leave_it_at_its_name_as_it_was_since_it_may_be_all_that_someone_has_of_it(
+                self, reading_put_back: ReadingPutBackOverFiles
+            ) -> None:
+                found_names = reading_put_back.found_names
+                still_there = {path: name for path, name in reading_put_back.left_names.items() if path in found_names}
+                assert (len(found_names) > 0, still_there) == (True, found_names)
+
+            def test_should_move_nothing_to_the_trash(self, reading_put_back: ReadingPutBackOverFiles) -> None:
+                assert reading_put_back.reading_put_back.trash_folders == []
+
+            def test_should_return_none_of_its_names_as_changed(
+                self, reading_put_back: ReadingPutBackOverFiles
+            ) -> None:
+                changed_paths = reading_put_back.reading_put_back.changed_paths
+                assert sorted(set(changed_paths) & set(reading_put_back.found_names)) == []
+
+            def test_should_give_every_other_name_of_the_reading_back_to_the_stored_file(
+                self, reading_put_back: ReadingPutBackOverFiles
+            ) -> None:
+                put_back = reading_put_back.reading_put_back
+                other_stored_files = {
+                    path: file
+                    for path, file in put_back.stored_files.items()
+                    if path not in reading_put_back.found_names
+                }
+                files_put_back = {
+                    path: file for path, file in put_back.published_files.items() if path in other_stored_files
+                }
+                assert (files_put_back, sorted(put_back.changed_paths)) == (
+                    other_stored_files,
+                    sorted(other_stored_files),
+                )
+
+        class TestWhenTheKeyOfThePageIsNoNameOfAFile:
+            @pytest.fixture
+            def put_back_the_reading_of_a_page_keyed_as_the_folder_above(
+                self, files: FilesystemLibrary
+            ) -> Callable[[], tuple[str, ...]]:
+                key_of_the_folder_above = ".."
+                paths = [f"pages/{key_of_the_folder_above}.md"]
+                stored_reading = store_reading(files, "reading", dict.fromkeys(paths, PAGE_MARKDOWN.encode()))
+                return lambda: files.put_back_reading(
+                    SLUG, key_of_the_folder_above, stored_reading, paths, stored_page=locate_stored_page(files)
+                )
+
+            def test_should_refuse_it_so_that_no_path_built_from_the_key_leaves_its_folder(
+                self, put_back_the_reading_of_a_page_keyed_as_the_folder_above: Callable[[], tuple[str, ...]]
+            ) -> None:
+                with pytest.raises(ReadingPathRefused, match="not the key of a page"):
+                    put_back_the_reading_of_a_page_keyed_as_the_folder_above()
+
+        class TestWhenAPathIsNotThatOfAFileOfThePage:
+            @pytest.fixture
+            def put_the_reading_back_under_a_path_outside_the_document(
+                self, files: FilesystemLibrary
+            ) -> Callable[[], tuple[str, ...]]:
+                stored_reading = store_reading(files, "reading", READING)
+                return lambda: files.put_back_reading(
+                    SLUG, KEY, stored_reading, [*READING, "../outside.md"], stored_page=locate_stored_page(files)
+                )
+
+            def test_should_refuse_it(
+                self, put_the_reading_back_under_a_path_outside_the_document: Callable[[], tuple[str, ...]]
+            ) -> None:
+                with pytest.raises(ReadingPathRefused, match="not a file of a reading of the page"):
+                    put_the_reading_back_under_a_path_outside_the_document()
+
+            class TestWhenTheRefusalIsOver:
+                @pytest.fixture
+                def published_names(
+                    self,
+                    files: FilesystemLibrary,
+                    put_the_reading_back_under_a_path_outside_the_document: Callable[[], tuple[str, ...]],
+                ) -> list[str]:
+                    with contextlib.suppress(ReadingPathRefused):
+                        put_the_reading_back_under_a_path_outside_the_document()
                     return sorted(read_names_under(files.document_dir(SLUG)))
 
                 def test_should_have_made_no_name(self, published_names: list[str]) -> None:

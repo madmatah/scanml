@@ -265,6 +265,37 @@ class TestTheAssembly:
                     "<!-- scan k3 -->\n"
                 )
 
+        class TestWhenTheReadingOfAPageIsMissing:
+            @pytest.fixture
+            def pages_part(self) -> str:
+                pages = {"k1": None, "k2": "", "k3": None, "k4": "Text.\n"}
+                sections: list[Section] = [
+                    PageSection("k1", "7"),
+                    PageSection("k2", "8"),
+                    PageSection("k3", None),
+                    PageSection("k4", None),
+                ]
+                markdown = render_document_markdown(
+                    META,
+                    sections,
+                    pages.__getitem__,
+                    source="ScanMyLib",
+                    pages_scanned=4,
+                    coverage=Coverage(ranges=((7, 8),), unnumbered=2),
+                )
+                return markdown.split('# Sample "Café" Guide\n\n')[1]
+
+            def test_should_say_so_in_the_marker_of_the_page_and_give_it_no_text(self, pages_part: str) -> None:
+                assert pages_part.startswith("<!-- page 7 · scan k1 · reading missing -->\n\n<!-- ")
+
+            def test_should_say_so_in_the_marker_of_a_page_that_has_no_label_too(self, pages_part: str) -> None:
+                assert "\n<!-- scan k3 · reading missing -->\n\n<!-- " in pages_part
+
+            def test_should_leave_the_marker_of_a_blank_page_as_it_is_since_its_reading_is_there(
+                self, pages_part: str
+            ) -> None:
+                assert "\n<!-- page 8 · scan k2 -->\n\n<!-- " in pages_part
+
         class TestWhenTheTitleAndTheAuthorHoldMarkupQuotesAndLineEnds:
             @pytest.fixture
             def markdown(self) -> str:

@@ -1,5 +1,6 @@
 """Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
-for the OCR loop, the log of the store's reconciliation, a page's record and the identity of the library's files."""
+for the OCR loop, the logs of the store's reconciliation and of the publisher, a page's record and the identity of the
+library's files."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import time
 import uuid
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -309,17 +310,26 @@ def wait_until_processed(client: TestClient, document_id: str, timeout_seconds: 
 
 
 RECONCILIATION_LOGGER = "scanmylib.application.reconciliation"
+PUBLISHER_LOGGER = "scanmylib.application.publisher"
+
+
+def capturing_the_reconciliation_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
+    return _capturing_the_log_of(RECONCILIATION_LOGGER)
+
+
+def capturing_the_publisher_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
+    return _capturing_the_log_of(PUBLISHER_LOGGER)
 
 
 @contextmanager
-def capturing_the_reconciliation_s_log() -> Iterator[list[logging.LogRecord]]:
+def _capturing_the_log_of(logger_name: str) -> Iterator[list[logging.LogRecord]]:
     records: list[logging.LogRecord] = []
 
     class RecordsHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
             records.append(record)
 
-    logger = logging.getLogger(RECONCILIATION_LOGGER)
+    logger = logging.getLogger(logger_name)
     handler = RecordsHandler()
     level = logger.level
     logger.addHandler(handler)

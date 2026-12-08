@@ -7,10 +7,13 @@ document.md takes the text of each page from the store, as its current reading h
 file in the document's folder, which someone else may have replaced. A page that is read and has no recorded reading,
 as a library written before the store holds until the reconciliation adopts it, is the one exception: the store keeps
 nothing of it, and its text is the Markdown that its document's folder holds for it, empty when that file is missing.
+A page whose recorded reading has no Markdown in the store has no text to give: it is logged at each assembly, with
+its document and its reading, and document.md marks it rather than show it as a blank page.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -19,6 +22,8 @@ from ..domain.records import DocumentRecord, PageRecord
 from .clock import Clock
 from .library_files import PublishedFiles
 from .store import PublishedStore, ReadingAddress
+
+log = logging.getLogger(__name__)
 
 
 def _meta(document: DocumentRecord) -> assemble.DocumentMeta:
@@ -96,11 +101,20 @@ class Publisher:
         )
         self._files.write_document(document.slug, markdown, metadata)
 
-    def _read_page_markdown(self, document: DocumentRecord, page: PageRecord) -> str:
+    def _read_page_markdown(self, document: DocumentRecord, page: PageRecord) -> str | None:
         if page.reading_id is None:
             return self._files.read_page_markdown(document.slug, page.key)
         address = ReadingAddress(document.id, page.id, page.reading_id)
-        return self._store.read_reading_markdown(address, page.key) or ""
+        markdown = self._store.read_reading_markdown(address, page.key)
+        if markdown is None:
+            log.warning(
+                "page %s of %s: the store lacks the Markdown of its reading %s: document.md marks the page as"
+                ' "reading missing", without a text',
+                page.key,
+                document.slug,
+                page.reading_id,
+            )
+        return markdown
 
     def write_index(self, documents: Sequence[DocumentRecord]) -> None:
         """Rewrite INDEX.md and library.json."""

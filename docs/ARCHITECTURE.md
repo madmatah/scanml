@@ -89,6 +89,16 @@ A page's Markdown, illustrations, raw OCR result and scan are hard links to the 
 reading, and its scan. A reading's folder mirrors a document's folder for one page, so that the Markdown's references
 to its illustrations (`../images/<key>_<n>.jpg`) resolve inside the reading as they do in the document.
 
+The documents' folders, `INDEX.md` and `library.json` are the output of the library, which agents read. The output
+is derived from the database and the store, and is never a source: the api takes nothing from it to write it, apart
+from the text of the one kind of page described below, which the store does not hold. It writes `document.md`,
+`document.json`, `INDEX.md` and `library.json` again at each change, each aside and then renamed over the last one, so
+that a reader never finds one half written, and it puts back the names of the per-page files that are missing. The
+output is no storage space: the api neither keeps nor removes a file or a folder that someone else put in a
+document's folder or at the library's root. It leaves it where it is, and nothing promises that it stays; such a
+file moves, to the trash, only when it stands at a name that a publication takes, or with the document or the page
+that a deletion moves there.
+
 `document.md` takes the text of each page from the store: the Markdown that the store keeps for the page's current
 reading, read without following a link, and never the file at `pages/<key>.md` of the document's folder. So that name
 missing, or a file that someone put there, changes nothing of `document.md`. A page whose current reading has no

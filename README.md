@@ -228,6 +228,12 @@ formulas are LaTeX, as the model produces them.
 
 Nothing is ever erased: deleted documents and pages go to `LIBRARY_DIR/.trash/`.
 
+These folders are what ScanMyLib publishes, not a place to keep files of your own: it writes them again from
+`.store/`, below, at each change of a document. A file or a folder that you put in a document's folder, or beside
+the documents, is left where it is, except at a name that ScanMyLib publishes: ScanMyLib neither keeps it nor
+removes it, so nothing promises that it stays, and it goes to the trash with its document when you delete that
+document. Keep your notes elsewhere.
+
 The library also holds `.store/`, a hidden folder that belongs to the api: do not edit, move or remove what it holds.
 It keeps the scan of each page and every result of its OCR, and the page's files in `scans/`, `pages/`, `images/` and
 `ocr/` are those same files under a second name (hard links), so each takes its place on the disk once. Both names

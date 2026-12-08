@@ -143,7 +143,12 @@ planned, and none is planned yet for the OCR sandbox.
   the files of the page's current reading as hard links, the same files under a second name: they take no more disk, a
   program that knows nothing of the store reads them as regular files, and their read-only mode refuses a write in
   place, which would change the store's copy without a trace. A reading is written to the store, published, then
-  recorded, so that the database never names a reading that the library does not show.
+  recorded, so that the database never names a reading that the library does not show. The rule that
+  derives what agents read from the store (`.agents/rules/architecture.md` > Responsibilities) is there because an
+  output that fed itself would carry a mistake on from one assembly to the next, where the next change of a document
+  repairs a file lost, replaced or edited in its folder. The rule that keeps the api from cleaning the output protects
+  a library in real use: a folder swept of what the api does not know would lose files the day the api is wrong about
+  whose they are.
 - **The phone works offline first.** It keeps every page until the PC has it, retries on its own, and makes the ids of
   what it creates, so that a retry never duplicates a page.
 

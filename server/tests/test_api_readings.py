@@ -25,7 +25,16 @@ from scanmylib.config import Settings
 from scanmylib.domain.pages import MAX_OCR_RETRIES
 from scanmylib.domain.readings import EngineIdentity
 from scanmylib.domain.records import PageClaim, PageRecord, ReadingFile, ReadingRecord
-from support import AUTH, create_document, page_image, running_api, upload, wait_for, wait_until_processed
+from support import (
+    AUTH,
+    create_document,
+    page_image,
+    running_api,
+    upload,
+    wait_for,
+    wait_until_assembled,
+    wait_until_processed,
+)
 
 SLUG = "sample-cafe-guide"
 PAGE_NUMBER = 7
@@ -145,6 +154,7 @@ def stored_reading(tmp_path_factory: pytest.TempPathFactory) -> StoredReading:
         stored_files = read_stored_files(reading_folder)
         stored_modes = {oct(path.stat().st_mode & 0o777) for path in reading_folder.rglob("*") if path.is_file()}
         stored_identities = identify_files_under(reading_folder)
+        wait_until_assembled(api.client, document_id)
         published_identities = identify_published_reading(api.settings)
     recorded = read_recorded_readings(api.settings, page["id"], [folder.name for folder in reading_folders])
     return StoredReading(
@@ -365,6 +375,7 @@ class TestAPageWhoseReadingCannotBePublished:
                 status = api.client.get(f"/api/pages/{page['id']}", headers=AUTH).json()["status"]
                 parse_request_count = len(api.fake_ocr.requests)
                 stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
+                wait_until_assembled(api.client, document_id)
                 published_identities = identify_published_reading(api.settings)
                 trashed_names = list_trashed_names(api.settings)
             return FailedFirstReading(
@@ -441,6 +452,7 @@ class TestAPageWhoseReadingCannotBePublished:
                 wait_until_processed(api.client, document_id)
                 status = api.client.get(f"/api/pages/{page['id']}", headers=AUTH).json()["status"]
                 stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
+                wait_until_assembled(api.client, document_id)
                 published_identities = identify_published_reading(api.settings)
                 first_reading_files_once_failed = read_stored_files(first_reading_folder)
                 trashed_names = list_trashed_names(api.settings)
@@ -611,6 +623,7 @@ class TestAPageThatIsReadAgain:
                     folder.name: (folder / markdown_path).read_bytes()
                     for folder in locate_readings(api.settings, document_id, page["id"]).iterdir()
                 }
+                wait_until_assembled(api.client, document_id)
                 published_identities = identify_published_reading(api.settings)
                 trashed_names = list_trashed_names(api.settings)
                 first_reading_files_once_read_again = read_stored_files(first_reading_folder)
@@ -689,6 +702,7 @@ class TestAPageThatIsReadAgain:
                 trash = api.settings.library_dir / ".trash"
                 trashed_files = [read_stored_files(folder) for folder in sorted(trash.iterdir())]
                 stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
+                wait_until_assembled(api.client, document_id)
                 published_identities = identify_published_reading(api.settings)
             return PageReadAgainOverFiles(
                 first_reading_id=first_reading_folder.name,
@@ -819,6 +833,7 @@ def deletions(tmp_path_factory: pytest.TempPathFactory) -> DeletedPageThenBook:
         turn_the_page(api.client, deleted_page["id"])
         wait_until_processed(api.client, document_id)
         stored_files = identify_files_under(store)
+        wait_until_assembled(api.client, document_id)
         names_of_the_deleted_page = {
             path: identity
             for path, identity in identify_files_under(api.settings.library_dir / SLUG).items()

@@ -28,6 +28,7 @@ from support import (
     select_summaries,
     upload,
     wait_for,
+    wait_until_assembled,
     wait_until_processed,
 )
 
@@ -131,6 +132,7 @@ def restored_library(tmp_path_factory: pytest.TempPathFactory) -> RestoredLibrar
 
     with capturing_the_reconciliation_s_log() as records, running_api(directory) as api:
         wait_for(lambda: select_summaries(records))
+        wait_until_assembled(api.client, document_id)
         names = identify_names_of_the_page(document_folder, restored_page.key)
         markdown: str = api.client.get(f"/api/pages/{page_ids[0]}", headers=AUTH).json()["markdown"]
         trashed_names = sorted(path.name for path in trash.iterdir())

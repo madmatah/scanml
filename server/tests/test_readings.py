@@ -15,6 +15,7 @@ from scanmylib.domain.readings import (
     clean_engine_identifier,
     find_files_not_as_recorded,
     holds_whole_output,
+    is_scan_as_recorded,
     read_engine_identity,
 )
 
@@ -25,6 +26,7 @@ RAW_RESULT_PATH = "ocr/example-page.json"
 MARKDOWN_PATH = "pages/example-page.md"
 UNRECORDED_PATH = "images/example-page_1.jpg"
 RECORDED_SIZES_BYTES = {RAW_RESULT_PATH: 310, MARKDOWN_PATH: 42}
+RECORDED_SCAN_SIZE_BYTES = 2048
 RAW_RESULT = FileIdentity(device=1, inode=11)
 ILLUSTRATION = FileIdentity(device=1, inode=12)
 PUBLISHED_FILES = {
@@ -165,6 +167,31 @@ class TestTheReadings:
 
             def test_should_find_both_since_neither_is_the_file_that_was_recorded(self, paths: list[str]) -> None:
                 assert paths == [RAW_RESULT_PATH, MARKDOWN_PATH]
+
+    class TestTheIsScanAsRecordedFunction:
+        class TestWhenTheStoreKeepsTheScanUnderItsRecordedSize:
+            @pytest.fixture
+            def is_as_recorded(self) -> bool:
+                return is_scan_as_recorded(RECORDED_SCAN_SIZE_BYTES, RECORDED_SCAN_SIZE_BYTES)
+
+            def test_should_take_it_for_the_scan_that_was_recorded(self, is_as_recorded: bool) -> None:
+                assert is_as_recorded is True
+
+        class TestWhenTheStoreKeepsAScanOfAnotherSize:
+            @pytest.fixture
+            def is_as_recorded(self) -> bool:
+                return is_scan_as_recorded(RECORDED_SCAN_SIZE_BYTES, RECORDED_SCAN_SIZE_BYTES + 1)
+
+            def test_should_not_take_it_for_the_scan_that_was_recorded(self, is_as_recorded: bool) -> None:
+                assert is_as_recorded is False
+
+        class TestWhenTheStoreLacksTheScan:
+            @pytest.fixture
+            def is_as_recorded(self) -> bool:
+                return is_scan_as_recorded(RECORDED_SCAN_SIZE_BYTES, None)
+
+            def test_should_not_take_a_missing_scan_for_the_one_that_was_recorded(self, is_as_recorded: bool) -> None:
+                assert is_as_recorded is False
 
     class TestTheHoldsWholeOutputFunction:
         class TestWhenTheMarkdownOfThePageIsPublished:

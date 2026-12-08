@@ -52,6 +52,10 @@ def find_files_not_as_recorded(
     ]
 
 
+def is_scan_as_recorded(recorded_size_bytes: int, stored_size_bytes: int | None) -> bool:
+    return stored_size_bytes == recorded_size_bytes
+
+
 @dataclass(frozen=True)
 class FileIdentity:
     """What tells one file from every other, whatever names it has: two names of one identity are one file."""

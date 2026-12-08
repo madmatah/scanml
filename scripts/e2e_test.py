@@ -7,6 +7,19 @@ on disk (document.md, per-page files, illustrations, INDEX.md), and that each
 per-page file and illustration is a hard link to a file that the store keeps
 for the document.
 
+It then checks that the output is written again from the store: in the test
+document's folder only, it puts a file of its own, deletes the Markdown file of
+one page, changes the document's notes and reads its Markdown through the API,
+which assembles the document. The deleted file must be back as a hard link into
+the store, document.md must hold the same pages with their text, and the file
+it put must still be there, where it stays with the test document. A slug that
+names no folder of the library fails the test before it writes or deletes
+anything, and so do a symbolic link in place of that folder or of its folder
+of per-page Markdown files, and a name already taken where its own file goes.
+It keeps these two folders open from that look on, and writes, deletes and
+reads back through them, so that a symbolic link put in their place afterwards
+leads it nowhere else.
+
 Standard library only, so it runs with the system python3:
 
     scripts/e2e_test.py IMAGE [IMAGE...] [--api URL] [--token-file FILE] [--library DIR]
@@ -27,6 +40,8 @@ too.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import json
 import mimetypes
 import os
@@ -176,17 +191,21 @@ class Production:
 PER_PAGE_FOLDERS = ("pages", "ocr", "scans", "images")
 
 
-def read_file_identity(path: Path) -> tuple[int, int] | None:
+def read_file_identity(path: Path | str, folder_descriptor: int | None = None) -> tuple[int, int] | None:
     """The device and the inode of a regular file, read without following a link: a symbolic link has none, since
     the api publishes hard links only."""
-    status = path.lstat()
+    status = os.stat(path, dir_fd=folder_descriptor, follow_symlinks=False)
     return (status.st_dev, status.st_ino) if stat.S_ISREG(status.st_mode) else None
 
 
-def list_files_outside_the_store(published_files: list[Path], store_folder: Path) -> list[Path]:
-    stored_files = {
+def list_stored_file_identities(store_folder: Path) -> set[tuple[int, int] | None]:
+    return {
         read_file_identity(Path(directory, name)) for directory, _, names in os.walk(store_folder) for name in names
     } - {None}
+
+
+def list_files_outside_the_store(published_files: list[Path], store_folder: Path) -> list[Path]:
+    stored_files = list_stored_file_identities(store_folder)
     return [path for path in published_files if read_file_identity(path) not in stored_files]
 
 
@@ -194,6 +213,162 @@ def check(condition: bool, message: str, failures: list[str]) -> None:
     print(("  ok    " if condition else "  FAIL  ") + message)
     if not condition:
         failures.append(message)
+
+
+NAME_OF_THE_FILE_OF_SOMEONE_ELSE = "note-of-the-end-to-end-test.txt"
+TEXT_OF_THE_FILE_OF_SOMEONE_ELSE = (
+    "A file that the end-to-end test put here, as someone else would: the api leaves it where it is.\n"
+)
+#: The marker of a page that document.md holds with its text: the marker of a page whose reading is missing goes on
+#: after the key.
+MARKER_OF_A_PAGE_WITH_ITS_TEXT = re.compile(r"<!-- (?:.*? · )?scan (?P<key>\S+) -->")
+
+
+def list_pages_with_their_text(document_markdown: bytes) -> list[str]:
+    return MARKER_OF_A_PAGE_WITH_ITS_TEXT.findall(document_markdown.decode("utf-8", errors="replace"))
+
+
+FOLDER = os.O_RDONLY | os.O_DIRECTORY
+FOLDER_AND_NO_LINK = FOLDER | os.O_NOFOLLOW
+ERRORS_OF_A_NAME_THAT_IS_NOT_WHAT_IS_ASKED_FOR = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+
+
+def try_to_open(path: Path | str, flags: int, folder_descriptor: int | None = None) -> int | None:
+    try:
+        return os.open(path, flags, dir_fd=folder_descriptor)
+    except OSError as exc:
+        if exc.errno not in ERRORS_OF_A_NAME_THAT_IS_NOT_WHAT_IS_ASKED_FOR:
+            raise
+        return None
+
+
+def hold_folder(
+    held_folders: contextlib.ExitStack, path: Path | str, flags: int, parent_descriptor: int | None = None
+) -> int | None:
+    descriptor = try_to_open(path, flags, parent_descriptor)
+    if descriptor is not None:
+        held_folders.callback(os.close, descriptor)
+    return descriptor
+
+
+def is_hard_link_into(store_folder: Path, name: str, folder_descriptor: int) -> bool:
+    try:
+        identity = read_file_identity(name, folder_descriptor)
+    except FileNotFoundError:
+        return False
+    return identity is not None and identity in list_stored_file_identities(store_folder)
+
+
+def is_same_file_with_the_same_text(name: str, folder_descriptor: int, identity: tuple[int, int], text: str) -> bool:
+    # Without blocking: a named pipe put at that name would otherwise hold the open until something writes to it.
+    descriptor = try_to_open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, folder_descriptor)
+    if descriptor is None:
+        return False
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode):
+            return False
+        encoded_text = text.encode()
+        return (status.st_dev, status.st_ino) == identity and os.read(descriptor, len(encoded_text) + 1) == encoded_text
+    finally:
+        os.close(descriptor)
+
+
+def create_file_of_someone_else(name: str, folder_descriptor: int) -> tuple[int, int] | None:
+    try:
+        descriptor = os.open(
+            name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder_descriptor
+        )
+    except FileExistsError:
+        return None
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(TEXT_OF_THE_FILE_OF_SOMEONE_ELSE)
+        status = os.fstat(stream.fileno())
+    return status.st_dev, status.st_ino
+
+
+def check_output_after_a_change(
+    api: Api, document_id: str, library: Path, folder: Path, store_folder: Path, failures: list[str]
+) -> None:
+    with contextlib.ExitStack() as held_folders:
+        # The slug comes from the api, which also writes in the library and may put a symbolic link at a name of it
+        # while it answers a request: nothing may be written or deleted outside the library.
+        library_descriptor = hold_folder(held_folders, library, FOLDER)
+        is_one_visible_name_in_the_library = folder.parent == library and not folder.name.startswith(".")
+        folder_descriptor = (
+            hold_folder(held_folders, folder.name, FOLDER_AND_NO_LINK, library_descriptor)
+            if is_one_visible_name_in_the_library and library_descriptor is not None
+            else None
+        )
+        check(
+            folder_descriptor is not None,
+            f"the slug names a folder of the library, where the test may write and delete ({folder})",
+            failures,
+        )
+        if folder_descriptor is None:
+            return
+        pages_descriptor = hold_folder(held_folders, "pages", FOLDER_AND_NO_LINK, folder_descriptor)
+        check(
+            pages_descriptor is not None,
+            f"the per-page Markdown files are in a folder of the document, which is no symbolic link ({folder}/pages)",
+            failures,
+        )
+        if pages_descriptor is None:
+            return
+        page_markdown_names = sorted(name for name in os.listdir(pages_descriptor) if name.endswith(".md"))
+        check(bool(page_markdown_names), "the document has a per-page Markdown file to delete", failures)
+        if not page_markdown_names:
+            return
+        # Reading the Markdown through the API assembles the document first, so that each read is of a known moment.
+        _, markdown_before_the_change = api.request("GET", f"/api/documents/{document_id}/markdown")
+        pages_before_the_change = list_pages_with_their_text(markdown_before_the_change)
+        identity_of_the_file_of_someone_else = create_file_of_someone_else(
+            NAME_OF_THE_FILE_OF_SOMEONE_ELSE, folder_descriptor
+        )
+        check(
+            identity_of_the_file_of_someone_else is not None,
+            "the name of the file that the test puts in the document's folder is free"
+            f" ({NAME_OF_THE_FILE_OF_SOMEONE_ELSE})",
+            failures,
+        )
+        if identity_of_the_file_of_someone_else is None:
+            return
+        # A page that document.md holds, where it holds one: a duplicate's file comes back too, but no marker names
+        # it.
+        deleted_name = next(
+            (name for name in page_markdown_names if name.removesuffix(".md") in pages_before_the_change),
+            page_markdown_names[0],
+        )
+        deleted_page = deleted_name.removesuffix(".md")
+        os.unlink(deleted_name, dir_fd=pages_descriptor)
+
+        status, _ = api.json("PATCH", f"/api/documents/{document_id}", {"notes": "Changed by the end-to-end test."})
+        check(status == 200, f"document changed ({status})", failures)
+        status, markdown_after_the_change = api.request("GET", f"/api/documents/{document_id}/markdown")
+        check(status == 200, f"document assembled after the change ({status})", failures)
+        pages_after_the_change = list_pages_with_their_text(markdown_after_the_change)
+
+        check(
+            is_hard_link_into(store_folder, deleted_name, pages_descriptor),
+            f"the per-page file deleted from the output is back as a hard link into the store (pages/{deleted_name})",
+            failures,
+        )
+        check(
+            deleted_page in pages_after_the_change and pages_after_the_change == pages_before_the_change,
+            f"document.md holds the same {len(pages_before_the_change)} pages with their text, the page of the"
+            f" deleted file included (now {len(pages_after_the_change)})",
+            failures,
+        )
+        check(
+            is_same_file_with_the_same_text(
+                NAME_OF_THE_FILE_OF_SOMEONE_ELSE,
+                folder_descriptor,
+                identity_of_the_file_of_someone_else,
+                TEXT_OF_THE_FILE_OF_SOMEONE_ELSE,
+            ),
+            f"the file of someone else is still in the document's folder ({NAME_OF_THE_FILE_OF_SOMEONE_ELSE})",
+            failures,
+        )
 
 
 def main() -> int:
@@ -357,6 +532,9 @@ def main() -> int:
     )
     index = args.library / "INDEX.md"
     check(index.is_file() and args.title in index.read_text(encoding="utf-8"), "INDEX.md lists the document", failures)
+
+    print("== Output after a change of the document")
+    check_output_after_a_change(api, doc_id, args.library, folder, store_folder, failures)
 
     print(f"\n{'PASSED' if not failures else f'FAILED ({len(failures)})'} — document folder: {folder}")
     return 1 if failures else 0

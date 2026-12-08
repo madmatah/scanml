@@ -91,12 +91,17 @@ to its illustrations (`../images/<key>_<n>.jpg`) resolve inside the reading as t
 
 `document.md` takes the text of each page from the store: the Markdown that the store keeps for the page's current
 reading, read without following a link, and never the file at `pages/<key>.md` of the document's folder. So that name
-missing, or a file that someone put there, changes nothing of `document.md`. The one exception is a page that is read
-and has no recorded reading, as a library written before the store holds until the reconciliation below adopts its
-OCR output, and for as long as it cannot, as under a `pages/` that is a symbolic link: the store keeps nothing of
-such a page, so its text is the Markdown that its document's folder holds for it, empty when that file is missing.
-That file is the one that an adoption takes in as the page's first reading, so the text of a page does not change
-when the page enters the store.
+missing, or a file that someone put there, changes nothing of `document.md`. A page whose current reading has no
+Markdown in the store, as in a library restored without its `.store/`, is never published as a blank page: its
+marker says `reading missing`, no text follows it, and each assembly logs a warning that names the page, its document
+and the reading. An empty Markdown in the store is a blank page, with its plain marker and no warning.
+
+One kind of page still takes its text from its document's folder: a page that is read and has no recorded reading, as
+a library written before the store holds until the reconciliation below adopts its OCR output, and for as long as it
+cannot, as under a `pages/` that is a symbolic link. The store keeps nothing of such a page, so its text is the
+Markdown that its document's folder holds for it, empty when that file is missing, and it has no reading to miss: no
+marker says so and nothing is logged. That file is the one that an adoption takes in as the page's first reading, so
+the text of a page does not change when the page enters the store.
 
 The store lies inside the library so that a hard link, which never crosses a filesystem, can publish each of its files
 in a document's folder: the same file under a second name, which takes no more disk. The api checks that the library
@@ -224,6 +229,8 @@ updated: 2026-10-12T20:00:00+02:00
 
 <!-- page 45 · scan … -->
 …
+
+<!-- page 46 · scan … · reading missing -->
 
 ## Unnumbered pages
 

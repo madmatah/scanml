@@ -260,7 +260,10 @@ hard links leaves it, becomes the hard link again, and so read-only. One line of
   one that does not copies each scan and each file of a page twice, once under each of its names. Restore it onto a filesystem that makes hard
   links ([Requirements](#requirements)). After a restore that did not keep the hard links, the first start of the api
   reads every file of the library once, and links again each file of a document's folder whose content is exactly
-  that of the file `.store/` keeps for it; a file that differs stays as it is.
+  that of the file `.store/` keeps for it; a file that differs stays as it is. `.store/` is where the text of each
+  book comes from: in a library restored without it, or without some of its files, `document.md` shows each page
+  whose text `.store/` lacks as `reading missing`, without a text, and the api's log names that page, until
+  `.store/` is restored or the page is read again. The page's file in `pages/` stays as it is meanwhile.
 - `DATA_DIR/state`: the database (page order, manual settings) and the access token. Each deployment also copies it into
   `DATA_DIR/backups/`.
 - `ANDROID_DIR/keystore`: the app's signing key. Without it, a new version of the app cannot update the installed one.

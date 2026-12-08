@@ -5,6 +5,7 @@ API right after a change of its book, which assembles the book before it answers
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,12 +16,14 @@ from scanmylib.config import Settings
 from support import (
     AUTH,
     FileIdentities,
+    capturing_the_publisher_s_log,
     capturing_the_reconciliation_s_log,
     create_document,
     identify_files_under,
     page_image,
     preparing_settings,
     running_api,
+    select_messages,
     select_summaries,
     upload,
     wait_for,
@@ -76,26 +79,38 @@ def empty_in_place(stored_file: Path) -> None:
 
 
 def read_text_of_the_page(assembled_markdown: str, key: str) -> str:
-    """What document.md holds between the marker of the page and the next marker."""
-    _, _, text_from_the_page_on = assembled_markdown.partition(f"scan {key} -->")
-    return text_from_the_page_on.partition("<!--")[0].strip()
+    _, _, markdown_from_the_key_on = assembled_markdown.partition(f"scan {key}")
+    _, _, markdown_after_the_marker = markdown_from_the_key_on.partition("-->")
+    return markdown_after_the_marker.partition("<!--")[0].strip()
+
+
+def select_warnings_of_a_missing_reading(records: list[logging.LogRecord]) -> list[str]:
+    return [
+        message
+        for message in select_messages(records, logging.WARNING)
+        if "the store lacks the Markdown of its reading" in message
+    ]
 
 
 @dataclass(frozen=True)
 class ChangedBook:
+    slug: str
     assembled_markdown: str
     key_of_the_blank_page: str
     name_that_someone_took: str
+    key_of_the_page_whose_reading_is_missing: str
+    missing_reading_id: str
+    warnings_of_a_missing_reading: list[str]
 
 
 @pytest.fixture(scope="module")
 def changed_book(tmp_path_factory: pytest.TempPathFactory) -> ChangedBook:
-    with running_api(tmp_path_factory.mktemp("api")) as api:
+    with capturing_the_publisher_s_log() as records, running_api(tmp_path_factory.mktemp("api")) as api:
         client = api.client
         document_id = create_document(client, "Example Book")
         slug: str = client.get(f"/api/documents/{document_id}", headers=AUTH).json()["slug"]
-        page_with_a_deleted_name, page_with_a_name_that_someone_took, blank_page = (
-            upload(client, document_id, page_image(number)).json()["id"] for number in (1, 2, 3)
+        page_with_a_deleted_name, page_with_a_name_that_someone_took, blank_page, page_whose_reading_is_missing = (
+            upload(client, document_id, page_image(number)).json()["id"] for number in (1, 2, 3, 4)
         )
         wait_until_processed(client, document_id)
         read_assembled_markdown(client, document_id)
@@ -106,11 +121,20 @@ def changed_book(tmp_path_factory: pytest.TempPathFactory) -> ChangedBook:
         name_that_someone_took.write_text(TEXT_OF_SOMEONE_ELSE, encoding="utf-8")
         key_of_the_blank_page = read_key(client, blank_page)
         empty_in_place(locate_stored_markdown(api.settings, document_id, blank_page, key_of_the_blank_page))
+        key_of_the_page_whose_reading_is_missing = read_key(client, page_whose_reading_is_missing)
+        markdown_that_the_store_loses = locate_stored_markdown(
+            api.settings, document_id, page_whose_reading_is_missing, key_of_the_page_whose_reading_is_missing
+        )
+        markdown_that_the_store_loses.unlink()
         change_the_book(client, document_id)
         return ChangedBook(
+            slug=slug,
             assembled_markdown=read_assembled_markdown(client, document_id),
             key_of_the_blank_page=key_of_the_blank_page,
             name_that_someone_took=name_that_someone_took.read_text(encoding="utf-8"),
+            key_of_the_page_whose_reading_is_missing=key_of_the_page_whose_reading_is_missing,
+            missing_reading_id=markdown_that_the_store_loses.parent.parent.name,
+            warnings_of_a_missing_reading=select_warnings_of_a_missing_reading(records),
         )
 
 
@@ -122,6 +146,7 @@ class ChangedVersion2Library:
     assembled_markdown_of_the_adopted_book: str
     assembled_markdown_of_the_book_whose_pages_folder_is_a_link: str
     trashed_names: list[str]
+    warnings_of_a_missing_reading: list[str]
 
 
 def identify_per_page_files(settings: Settings, document: Version2Document) -> FileIdentities:
@@ -146,7 +171,11 @@ def changed_version_2_library(tmp_path_factory: pytest.TempPathFactory) -> Chang
         build_version_2_library(settings, [ADOPTED_BOOK, BOOK_WHOSE_PAGES_FOLDER_IS_A_LINK])
     move_the_pages_folder_behind_a_link(settings, BOOK_WHOSE_PAGES_FOLDER_IS_A_LINK, directory / "pages-kept-elsewhere")
     files_as_the_previous_api_wrote_them = identify_per_page_files(settings, ADOPTED_BOOK)
-    with capturing_the_reconciliation_s_log() as records, running_api(directory) as api:
+    with (
+        capturing_the_publisher_s_log() as publisher_records,
+        capturing_the_reconciliation_s_log() as records,
+        running_api(directory) as api,
+    ):
         wait_for(lambda: select_summaries(records))
         assembled_markdown = {}
         for document in (ADOPTED_BOOK, BOOK_WHOSE_PAGES_FOLDER_IS_A_LINK):
@@ -164,6 +193,7 @@ def changed_version_2_library(tmp_path_factory: pytest.TempPathFactory) -> Chang
             BOOK_WHOSE_PAGES_FOLDER_IS_A_LINK.id
         ],
         trashed_names=sorted(path.name for path in (settings.library_dir / ".trash").iterdir()),
+        warnings_of_a_missing_reading=select_warnings_of_a_missing_reading(publisher_records),
     )
 
 
@@ -193,6 +223,31 @@ class TestABookAssembledFromTheStore:
                 marker in changed_book.assembled_markdown,
                 read_text_of_the_page(changed_book.assembled_markdown, changed_book.key_of_the_blank_page),
             ) == (True, "")
+
+    class TestWhenTheStoreLacksTheMarkdownOfTheCurrentReadingOfAPage:
+        def test_should_mark_the_page_as_one_whose_reading_is_missing_rather_than_publish_it_as_a_blank_page(
+            self, changed_book: ChangedBook
+        ) -> None:
+            key = changed_book.key_of_the_page_whose_reading_is_missing
+            assert f"<!-- page 4 · scan {key} · reading missing -->\n" in changed_book.assembled_markdown
+
+        def test_should_publish_no_text_for_it_though_its_file_is_still_in_the_book_s_folder(
+            self, changed_book: ChangedBook
+        ) -> None:
+            key = changed_book.key_of_the_page_whose_reading_is_missing
+            assert (
+                "## Chapter 4\n" in changed_book.assembled_markdown,
+                read_text_of_the_page(changed_book.assembled_markdown, key),
+            ) == (False, "")
+
+        def test_should_name_that_page_alone_in_a_warning_of_the_log_with_its_book_and_its_reading(
+            self, changed_book: ChangedBook
+        ) -> None:
+            assert changed_book.warnings_of_a_missing_reading == [
+                f"page {changed_book.key_of_the_page_whose_reading_is_missing} of {changed_book.slug}: the store lacks"
+                f" the Markdown of its reading {changed_book.missing_reading_id}: document.md marks the page as"
+                ' "reading missing", without a text'
+            ]
 
 
 class TestALibraryThatTheApiWroteBeforeTheStore:
@@ -228,3 +283,8 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
                 "## Chapter 7\n"
                 in changed_version_2_library.assembled_markdown_of_the_book_whose_pages_folder_is_a_link
             )
+
+        def test_should_warn_of_no_missing_reading_since_such_a_page_has_none_to_miss(
+            self, changed_version_2_library: ChangedVersion2Library
+        ) -> None:
+            assert changed_version_2_library.warnings_of_a_missing_reading == []

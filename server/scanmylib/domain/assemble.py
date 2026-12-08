@@ -202,16 +202,22 @@ def _inline_text(value: str) -> str:
     return " ".join(value.split()).replace("<", "&lt;")
 
 
+def _build_page_marker(section: PageSection, *, is_reading_missing: bool) -> str:
+    page = f"page {section.label} · scan {section.key}" if section.label else f"scan {section.key}"
+    return f"<!-- {page} · reading missing -->" if is_reading_missing else f"<!-- {page} -->"
+
+
 def render_document_markdown(
     meta: DocumentMeta,
     sections: Sequence[Section],
-    page_markdown: Callable[[str], str],
+    page_markdown: Callable[[str], str | None],
     *,
     source: str,
     pages_scanned: int,
     coverage: Coverage,
 ) -> str:
-    """Content of document.md. `page_markdown(key)` returns a page file's content."""
+    """Content of document.md. `page_markdown(key)` returns the text of a page, or None when its reading is missing:
+    a blank page has an empty text, and a page whose text was lost says so in its marker rather than look blank."""
     lines = [
         "---",
         f"title: {_yaml_string(meta.title)}",
@@ -229,12 +235,9 @@ def render_document_markdown(
     ]
     for section in sections:
         if isinstance(section, PageSection):
-            if section.label:
-                lines.append(f"<!-- page {section.label} · scan {section.key} -->")
-            else:
-                lines.append(f"<!-- scan {section.key} -->")
-            lines.append("")
-            body = document_relative(page_markdown(section.key)).strip()
+            markdown = page_markdown(section.key)
+            lines += [_build_page_marker(section, is_reading_missing=markdown is None), ""]
+            body = document_relative(markdown or "").strip()
             if body:
                 lines += [body, ""]
         elif isinstance(section, GapSection):

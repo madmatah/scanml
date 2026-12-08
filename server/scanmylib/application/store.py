@@ -62,9 +62,12 @@ already holds raises StoreHoldsTheReading; each changes nothing. A file of the s
 through another of its names changes it. Another failure of the disk raises OSError, and may leave a part of a reading
 in its folder.
 
-Three ports share this contract, each with what its client calls: Store, for the library that receives and reads the
-pages, ReconciledStore, for the reconciliation at the start of the api, and PublishedStore, for the publisher that
-assembles a document from the text of its pages.
+Four ports share this contract, each with what its client calls: Store, for the library that receives and reads the
+pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that
+assembles a document from the text of its pages, and MeasuredStore, which ReconciledStore extends, for the guard on a
+page's stored files, below the ports: whoever gives a page's names to the files that the store keeps for it asks the
+guard first whether the store still keeps the scan, and each file of the reading, under the size that was recorded,
+and leaves the page as it is when it does not.
 """
 
 from __future__ import annotations
@@ -74,7 +77,7 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Protocol
 
-from ..domain.readings import FileIdentity
+from ..domain.readings import FileIdentity, find_files_not_as_recorded, is_scan_as_recorded
 from ..domain.records import ReadingFile, ScanRecord
 from .ocr_engine import OutputImage, RawOcrResult
 
@@ -127,7 +130,12 @@ class Store(Protocol):
     def locate_document(self, document_id: str) -> PurePath: ...
 
 
-class ReconciledStore(Protocol):
+class MeasuredStore(Protocol):
+    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
+    def measure_reading_bytes(self, address: ReadingAddress) -> Mapping[str, int]: ...
+
+
+class ReconciledStore(MeasuredStore, Protocol):
     def adopt_scan(
         self, document_id: str, page_id: str, extension: str, published_scan: PurePath
     ) -> StoredScan | None: ...
@@ -147,11 +155,32 @@ class ReconciledStore(Protocol):
     def locate_reading(self, address: ReadingAddress) -> PurePath: ...
     def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
     def locate_document(self, document_id: str) -> PurePath: ...
-    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
-    def measure_reading_bytes(self, address: ReadingAddress) -> Mapping[str, int]: ...
     def list_document_folders(self) -> Sequence[str]: ...
     def list_page_folders(self, document_id: str) -> Mapping[str, Sequence[str]]: ...
 
 
 class PublishedStore(Protocol):
     def read_reading_markdown(self, address: ReadingAddress, key: str) -> str | None: ...
+
+
+@dataclass(frozen=True)
+class ScanNotAsRecorded:
+    recorded_size_bytes: int
+    stored_size_bytes: int | None
+
+
+def find_scan_not_as_recorded(
+    store: MeasuredStore, document_id: str, page_id: str, extension: str, scan_record: ScanRecord
+) -> ScanNotAsRecorded | None:
+    stored_size_bytes = store.measure_scan_bytes(document_id, page_id, extension)
+    if is_scan_as_recorded(scan_record.size_bytes, stored_size_bytes):
+        return None
+    return ScanNotAsRecorded(scan_record.size_bytes, stored_size_bytes)
+
+
+def find_reading_files_not_as_recorded(
+    store: MeasuredStore, address: ReadingAddress, recorded_files: Sequence[ReadingFile]
+) -> list[str]:
+    return find_files_not_as_recorded(
+        {file.path: file.size_bytes for file in recorded_files}, store.measure_reading_bytes(address)
+    )

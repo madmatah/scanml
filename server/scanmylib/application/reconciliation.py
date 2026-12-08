@@ -56,7 +56,6 @@ from ..domain.readings import (
     EngineIdentity,
     build_reading_id,
     choose_folder_to_adopt,
-    find_files_not_as_recorded,
     holds_whole_output,
     read_engine_identity,
 )
@@ -65,7 +64,14 @@ from .catalog import NewReading, ReconciledCatalog
 from .clock import Clock
 from .library import LibraryService
 from .library_files import ReconciledLibraryFiles, Republication
-from .store import ReadingAddress, ReconciledStore, StoreHoldsAnotherScan, StorePathRefused
+from .store import (
+    ReadingAddress,
+    ReconciledStore,
+    StoreHoldsAnotherScan,
+    StorePathRefused,
+    find_reading_files_not_as_recorded,
+    find_scan_not_as_recorded,
+)
 
 log = logging.getLogger(__name__)
 
@@ -348,8 +354,10 @@ class StoreReconciliation:
     ) -> list[Republication]:
         republications = []
         if scan_record is not None:
-            stored_size_bytes = self._store.measure_scan_bytes(document.id, page.id, page.scan_ext)
-            if stored_size_bytes == scan_record.size_bytes:
+            scan_not_as_recorded = find_scan_not_as_recorded(
+                self._store, document.id, page.id, page.scan_ext, scan_record
+            )
+            if scan_not_as_recorded is None:
                 stored_scan = self._store.locate_scan(document.id, page.id, page.scan_ext)
                 republications.append(
                     self._files.republish_scan(
@@ -357,18 +365,17 @@ class StoreReconciliation:
                     )
                 )
             else:
+                stored_size_bytes = scan_not_as_recorded.stored_size_bytes
                 log.warning(
                     "page %s of %s: the store %s, not the %d bytes recorded: the page is left as it is",
                     page.key,
                     document.slug,
                     "lacks its scan" if stored_size_bytes is None else f"keeps a scan of {stored_size_bytes} bytes",
-                    scan_record.size_bytes,
+                    scan_not_as_recorded.recorded_size_bytes,
                 )
         if reading is not None:
             address = ReadingAddress(document.id, page.id, reading.id)
-            paths_not_as_recorded = find_files_not_as_recorded(
-                {file.path: file.size_bytes for file in reading.files}, self._store.measure_reading_bytes(address)
-            )
+            paths_not_as_recorded = find_reading_files_not_as_recorded(self._store, address, reading.files)
             if paths_not_as_recorded:
                 log.warning(
                     "page %s of %s: the store lacks files of its reading %s, or keeps them under another size (%s):"

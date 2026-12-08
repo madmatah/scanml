@@ -143,14 +143,8 @@ class StoreReconciliation:
                 except Exception:
                     log.exception("document %s: cannot reconcile its folder with the store", document_id)
                     failed_document_ids.append(document_id)
-                    # The failure may have come after some of the document's names were made again.
-                    self._library.schedule_assembly(document_id)
                     continue
                 outcomes.append(outcome)
-                if outcome.changed_path_count:
-                    # The start asked for the document's assembly before its pages had their files back. Nothing
-                    # else calls for one: an adoption changes no name and no content of the document's folder.
-                    self._library.schedule_assembly(document_id)
             unnamed_folder_count = await self._count_unnamed_folders()
         # The pages that wait must be read all the same: the reconciliation ends, and says what stopped it.
         except Exception:

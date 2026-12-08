@@ -123,9 +123,6 @@ class LibraryService:
         deletion and no assembly in that document."""
         return self._lock(document_id)
 
-    def schedule_assembly(self, document_id: str) -> None:
-        self._assembly.schedule(document_id)
-
     # -- queries -------------------------------------------------------------
 
     def list_documents(self) -> list[DocumentRecord]:

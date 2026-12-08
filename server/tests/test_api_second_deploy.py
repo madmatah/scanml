@@ -152,6 +152,7 @@ class SecondDeploy:
     document_titles: list[str]
     served_page_ids: list[str]
     markdown_of_the_page_read_again_with_other_bytes: str
+    assembled_markdown: str
 
 
 @pytest.fixture(scope="module")
@@ -195,6 +196,7 @@ def second_deploy(tmp_path_factory: pytest.TempPathFactory) -> SecondDeploy:
             for page in (*BOOK.pages, UPLOADED_PAGE, PAGE_OF_THE_DELETED_BOOK)
         }
         page_read_again = api.client.get(f"/api/pages/{PAGE_READ_AGAIN_WITH_OTHER_BYTES.id}", headers=AUTH).json()
+        assembled_markdown = api.client.get(f"/api/documents/{BOOK.id}/markdown", headers=AUTH).text
     return SecondDeploy(
         stored_hashes_before_the_rollback=stored_hashes_before_the_rollback,
         stored_hashes=hash_files_under(settings.library_dir / ".store"),
@@ -210,6 +212,7 @@ def second_deploy(tmp_path_factory: pytest.TempPathFactory) -> SecondDeploy:
         document_titles=[document["title"] for document in documents],
         served_page_ids=sorted(page_id for page_id, status in page_statuses.items() if status == OK_STATUS),
         markdown_of_the_page_read_again_with_other_bytes=page_read_again["markdown"],
+        assembled_markdown=assembled_markdown,
     )
 
 
@@ -291,3 +294,8 @@ class TestAMigratedLibraryThatThePreviousApiWroteToAfterARollback:
 
             def test_should_serve_the_text_that_the_previous_api_read(self, second_deploy: SecondDeploy) -> None:
                 assert second_deploy.markdown_of_the_page_read_again_with_other_bytes == TEXT_READ_AGAIN
+
+            def test_should_assemble_the_book_with_the_text_that_the_previous_api_read(
+                self, second_deploy: SecondDeploy
+            ) -> None:
+                assert TEXT_READ_AGAIN.strip() in second_deploy.assembled_markdown

@@ -440,6 +440,24 @@ NAMES_THAT_ARE_NO_REGULAR_FILE = (
 )
 
 
+def put_a_link_to_a_markdown_kept_elsewhere(markdown_name: Path) -> None:
+    markdown_kept_elsewhere = markdown_name.parent.parent / "markdown-kept-elsewhere.md"
+    write_a_writable_file(markdown_kept_elsewhere, ENCODED_MARKDOWN)
+    markdown_name.symlink_to(markdown_kept_elsewhere)
+
+
+NAMES_THAT_ARE_NO_MARKDOWN_FILE = (
+    ("a symbolic link to a Markdown file", put_a_link_to_a_markdown_kept_elsewhere),
+    ("a folder", put_a_folder),
+    ("a pipe", put_a_pipe),
+)
+
+
+class RefusedMarkdownRead(NamedTuple):
+    read_the_markdown: Callable[[], str | None]
+    refusal: str
+
+
 def write_the_example_reading(store: FilesystemStore) -> StoredReading:
     return store.write_reading(READING_ADDRESS, KEY, MARKDOWN, ILLUSTRATIONS, RAW_RESULT)
 
@@ -1346,6 +1364,84 @@ class TestTheStore:
                 self, declared_engine: object
             ) -> None:
                 assert declared_engine is None
+
+    class TestTheReadReadingMarkdownMethod:
+        class TestWhenTheStoreKeepsTheMarkdownOfTheReading:
+            @pytest.fixture
+            def markdown(self, store: FilesystemStore) -> str | None:
+                write_the_example_reading(store)
+                return store.read_reading_markdown(READING_ADDRESS, KEY)
+
+            def test_should_give_its_text(self, markdown: str | None) -> None:
+                assert markdown == MARKDOWN
+
+        class TestWhenTheStoreKeepsNoMarkdownForTheReading:
+            @pytest.fixture
+            def markdown(self, store: FilesystemStore) -> str | None:
+                return store.read_reading_markdown(READING_ADDRESS, KEY)
+
+            def test_should_give_nothing_so_that_a_missing_text_is_told_from_an_empty_one(
+                self, markdown: str | None
+            ) -> None:
+                assert markdown is None
+
+        class TestWhenTheMarkdownOfTheReadingIsEmpty:
+            @pytest.fixture
+            def markdown(self, store: FilesystemStore) -> str | None:
+                store.write_reading(READING_ADDRESS, KEY, "", (), RAW_RESULT)
+                return store.read_reading_markdown(READING_ADDRESS, KEY)
+
+            def test_should_give_an_empty_text_as_a_blank_page_has(self, markdown: str | None) -> None:
+                assert markdown == ""
+
+        class TestWhenSomethingElseThanARegularFileStandsAtTheNameOfItsMarkdown:
+            @pytest.fixture(
+                params=[put_the_name for _, put_the_name in NAMES_THAT_ARE_NO_MARKDOWN_FILE],
+                ids=[name for name, _ in NAMES_THAT_ARE_NO_MARKDOWN_FILE],
+            )
+            def markdown(self, request: pytest.FixtureRequest, store: FilesystemStore, library: Path) -> str | None:
+                put_the_name: Callable[[Path], None] = request.param
+                markdown_name = library / READING_FOLDER / MARKDOWN_PATH
+                markdown_name.parent.mkdir(parents=True)
+                put_the_name(markdown_name)
+                return store.read_reading_markdown(READING_ADDRESS, KEY)
+
+            def test_should_give_nothing_since_it_reads_no_link_and_nothing_that_is_no_file(
+                self, markdown: str | None
+            ) -> None:
+                assert markdown is None
+
+        class TestWhenTheMarkdownHoldsBytesThatAreNoText:
+            @pytest.fixture
+            def markdown(self, store: FilesystemStore, library: Path) -> str | None:
+                write_a_writable_file(library / READING_FOLDER / MARKDOWN_PATH, b"A caf\xff, as the disk kept it.\n")
+                return store.read_reading_markdown(READING_ADDRESS, KEY)
+
+            def test_should_replace_them_and_give_the_rest_of_the_text(self, markdown: str | None) -> None:
+                assert markdown == "A caf\N{REPLACEMENT CHARACTER}, as the disk kept it.\n"
+
+        class TestWhenAnIdOrTheKeyIsOutsideItsFormat:
+            @pytest.fixture(
+                params=[
+                    (ReadingAddress("..", PAGE_ID, READING_ID), KEY, "not the id of a document"),
+                    (ReadingAddress(DOCUMENT_ID, "example-book", READING_ID), KEY, "not the id of a page"),
+                    (ReadingAddress(DOCUMENT_ID, PAGE_ID, "../.."), KEY, "not the id of a reading"),
+                    (READING_ADDRESS, "../escaped", "not the key of a page"),
+                ],
+                ids=[
+                    "a document id that leads out of the store",
+                    "a page id that is a slug",
+                    "a reading id that leads out of its page",
+                    "a key that leads out of its reading",
+                ],
+            )
+            def refused_read(self, request: pytest.FixtureRequest, store: FilesystemStore) -> RefusedMarkdownRead:
+                address, key, refusal = request.param
+                return RefusedMarkdownRead(lambda: store.read_reading_markdown(address, key), refusal)
+
+            def test_should_refuse_to_build_a_path_from_it(self, refused_read: RefusedMarkdownRead) -> None:
+                with pytest.raises(StorePathRefused, match=refused_read.refusal):
+                    refused_read.read_the_markdown()
 
     class TestTheWriteReadingMethod:
         class TestWhenThePageHasNoReadingUnderTheId:

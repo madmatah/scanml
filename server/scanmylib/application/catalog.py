@@ -20,8 +20,10 @@ files, the reading that the OCR output of a page of an older library already is,
 reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its summary
 included, and a reading whose rotation or summary is unknown is recorded without one. A reading that does not exist
 reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current one
-and the earlier ones. Requeueing a page queues it for reading again, with its error and its attempts cleared, under a
-new generation, so that no claim taken before is current; it keeps its current reading. A
+and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads alone,
+with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues it
+for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
+current; it keeps its current reading. A
 transaction's changes take effect together when its block ends, or none of them when it raises, and a transaction
 opened inside another joins it. The catalog is called from the event loop's thread only, and nothing is awaited inside
 a transaction, so that a transaction is atomic for the other coroutines.
@@ -114,6 +116,7 @@ class Catalog(Protocol):
     def end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> bool: ...
     def complete_page(self, claim: PageClaim, reading: NewReading) -> bool: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
+    def list_current_readings(self, document_id: str) -> list[ReadingRecord]: ...
     def requeue_page(self, page_id: str) -> None: ...
 
 

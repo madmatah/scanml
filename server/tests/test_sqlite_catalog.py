@@ -105,6 +105,9 @@ READING_ID = "4a000000-0000-4000-8000-000000000000"
 LATER_READING_ID = "4b000000-0000-4000-8000-000000000000"
 UNKNOWN_READING_ID = "4c000000-0000-4000-8000-000000000000"
 OTHER_PAGE_READING_ID = "4d000000-0000-4000-8000-000000000000"
+OTHER_DOCUMENT_READING_ID = "4e000000-0000-4000-8000-000000000000"
+UNREAD_PAGE_ID = "1f000000-0000-4000-8000-000000000003"
+LATEST_UPLOAD_MOMENT = datetime.fromisoformat("2026-10-13T08:49:00+02:00")
 ENGINE_IDENTITY = EngineIdentity(name="example-ocr", model="Example-OCR 1.0", pipeline_version="3.2")
 READING_MOMENT_TEXT = "2026-10-13T08:49:00+02:00"
 READING_FILES = (
@@ -257,6 +260,12 @@ class PageReadTwice:
 class RemovedPageWithAReading:
     reading_before: ReadingRecord | None
     reading_after: ReadingRecord | None
+
+
+@dataclass(frozen=True)
+class CurrentReadings:
+    listed: list[ReadingRecord]
+    read_alone: list[ReadingRecord | None]
 
 
 class TestTheSqliteCatalog:
@@ -913,6 +922,49 @@ class TestTheSqliteCatalog:
                 self, reading_ids: list[str]
             ) -> None:
                 assert sorted(reading_ids) == [READING_ID, LATER_READING_ID]
+
+    class TestTheListCurrentReadingsMethod:
+        class TestWhenOneOfItsPagesWasReadTwiceAnotherOnceAndAThirdNotYet:
+            @pytest.fixture
+            def current_readings(self, tmp_path: Path) -> CurrentReadings:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+                    add_example_page(catalog, KEPT_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
+                    add_example_document(catalog, OTHER_DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(
+                        catalog, OTHER_DOCUMENT_PAGE_ID, document_id=OTHER_DOCUMENT_ID, uploaded_at=LATER_UPLOAD_MOMENT
+                    )
+                    catalog.complete_page(
+                        claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_DOCUMENT_READING_ID)
+                    )
+                    add_example_page(catalog, UNREAD_PAGE_ID, uploaded_at=LATEST_UPLOAD_MOMENT)
+                    return CurrentReadings(
+                        listed=catalog.list_current_readings(DOCUMENT_ID),
+                        read_alone=[catalog.get_reading(LATER_READING_ID), catalog.get_reading(OTHER_PAGE_READING_ID)],
+                    )
+
+            def test_should_list_the_current_reading_of_each_page_that_has_one_and_none_of_another_document(
+                self, current_readings: CurrentReadings
+            ) -> None:
+                assert sorted((reading.page_id, reading.id) for reading in current_readings.listed) == [
+                    (NEW_PAGE_ID, LATER_READING_ID),
+                    (KEPT_PAGE_ID, OTHER_PAGE_READING_ID),
+                ]
+
+            def test_should_give_each_reading_as_it_reads_alone_with_its_own_files(
+                self, current_readings: CurrentReadings
+            ) -> None:
+                listed_by_id = sorted(current_readings.listed, key=lambda reading: reading.id)
+                assert ([len(reading.files) for reading in listed_by_id], listed_by_id) == (
+                    [len(LATER_READING.files), len(NEW_READING.files)],
+                    current_readings.read_alone,
+                )
 
     class TestWhenAClaimIsNoLongerCurrent:
         @pytest.fixture(params=CHANGES_UNDER_A_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_CLAIM])

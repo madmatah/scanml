@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
@@ -313,6 +314,20 @@ class SqliteCatalog:
             "SELECT path, sha256, size_bytes FROM reading_files WHERE reading_id = ? ORDER BY path", (reading_id,)
         )
         return build_reading_record(row, file_rows)
+
+    def list_current_readings(self, document_id: str) -> list[ReadingRecord]:
+        rows = self._database.all(
+            "SELECT r.* FROM readings r JOIN pages p ON p.reading_id = r.id WHERE p.document_id = ?", (document_id,)
+        )
+        file_rows = self._database.all(
+            "SELECT f.reading_id, f.path, f.sha256, f.size_bytes FROM reading_files f"
+            " JOIN pages p ON p.reading_id = f.reading_id WHERE p.document_id = ? ORDER BY f.path",
+            (document_id,),
+        )
+        file_rows_by_reading: dict[str, list[sqlite3.Row]] = {row["id"]: [] for row in rows}
+        for file_row in file_rows:
+            file_rows_by_reading[file_row["reading_id"]].append(file_row)
+        return [build_reading_record(row, file_rows_by_reading[row["id"]]) for row in rows]
 
     def list_reading_ids(self, page_id: str) -> list[str]:
         return [row["id"] for row in self._database.all("SELECT id FROM readings WHERE page_id = ?", (page_id,))]

@@ -11,7 +11,10 @@ Every mutation goes through `LibraryService`:
   folder, then recorded: a row never names a file that is not there, and a
   publication that fails puts the page's current reading back in the folder;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
-  debounced background batch (`schedule`), or immediately via `flush`.
+  debounced background batch (`schedule`), or immediately via `flush`;
+* each rewrite of a document first puts back the names that its pages lost
+  in its folder, under the document's lock, except in a document one of whose
+  completions was canceled, whose names wait for the next start of the api.
 """
 
 from __future__ import annotations
@@ -81,6 +84,10 @@ class LibraryService:
         self._locks: dict[str, asyncio.Lock] = {}
         #: Ids of the pages whose upload is being stored (the catalog does not hold them yet).
         self._storing: set[str] = set()
+        #: A canceled completion leaves the document's lock while its publication's thread may still be writing the
+        #: page's names: a put-back beside it could leave names of two readings, so none runs there until the api
+        #: stops.
+        self._documents_with_a_canceled_completion: set[str] = set()
         self._assembly = DebouncedBatch(self._assemble, assembly_delay_seconds)
         self._work_listeners: list[Callable[[], None]] = []
 
@@ -494,6 +501,9 @@ class LibraryService:
                         return False
                     self._touch(claim.document_id)
                     self._refresh_layout(claim.document_id)
+            except asyncio.CancelledError:
+                self._documents_with_a_canceled_completion.add(claim.document_id)
+                raise
             # Not BaseException: at a shutdown, the canceled publication's thread may still be writing, and putting
             # the current reading back would race it.
             except Exception:
@@ -521,12 +531,15 @@ class LibraryService:
                 stored_page=self._store.locate_page(claim.document_id, claim.page_id),
                 page_has_reading=True,
             )
+        except asyncio.CancelledError:
+            self._documents_with_a_canceled_completion.add(claim.document_id)
+            raise
         # The failure that follows is the publication's, which the caller raises: this one must not replace it.
         except Exception:
             log.exception(
                 "page %s: cannot publish its current reading again after a failed publication,"
-                " so its files in the library may mix two readings until the api starts again or the page is read"
-                " again",
+                " so its files in the library may mix two readings until the next change of its document puts its"
+                " names back, the api starts again or the page is read again",
                 claim.key,
             )
 
@@ -545,6 +558,10 @@ class LibraryService:
                 if document is None:  # deleted meanwhile: its folder is in the trash
                     continue
                 pages = self.list_pages(document_id)
-                await asyncio.to_thread(self._publisher.write_document, document, pages)
+                if document_id in self._documents_with_a_canceled_completion:
+                    await asyncio.to_thread(self._publisher.write_document, document, pages)
+                else:
+                    current_readings = self._catalog.list_current_readings(document_id)
+                    await asyncio.to_thread(self._publisher.publish_document, document, pages, current_readings)
         if index:
             await asyncio.to_thread(self._publisher.write_index, self.list_documents())

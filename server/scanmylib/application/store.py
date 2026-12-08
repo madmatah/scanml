@@ -13,11 +13,13 @@ Locating a scan, a reading, the folder of a page, which holds its scan and all i
 document, which holds those of its pages, touches no disk.
 
 Measuring a scan gives the size of the file that the store keeps for it, or None when it keeps none, and measuring a
-reading the size of each file of its folder, under its path there, none when the folder is missing: only regular
-files count, read without following a link. Listing the folders of documents gives the name of every folder of the
-store, whatever its name, and listing those of the pages of a document the name of each folder of its own, with the
-names of the folders of its readings, none when the store holds nothing of the document. Measuring and listing change
-nothing.
+reading the size of the file that the store keeps at each of the paths given, under that path, and none for a path
+where it keeps no file or that names no file of a reading: only regular files count, read without following a link,
+neither at the name nor at the folder that holds it nor at the folder of the reading, and no folder is listed, so that
+a page costs what its recorded files cost, whatever else its reading's folder holds. Listing the folders of documents
+gives the name of every folder of the store, whatever its name, and listing those of the pages of a document the name
+of each folder of its own, with the names of the folders of its readings, none when the store holds nothing of the
+document. Measuring and listing change nothing.
 
 Adopting a scan takes in the file that a library written before the store holds for a page, at the location given
 in its document's folder: the store gives that file a second name, its own, makes it read-only, and returns where it
@@ -64,15 +66,16 @@ in its folder.
 
 Four ports share this contract, each with what its client calls: Store, for the library that receives and reads the
 pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that
-assembles a document from the text of its pages, and MeasuredStore, which ReconciledStore extends, for the guard on a
-page's stored files, below the ports: whoever gives a page's names to the files that the store keeps for it asks the
-guard first whether the store still keeps the scan, and each file of the reading, under the size that was recorded,
-and leaves the page as it is when it does not.
+assembles a document from the text of its pages and puts back the names that its pages lost, and MeasuredStore, which
+both of these extend, for the guard on a page's stored files. The guard is the two functions that follow the ports,
+which are no port themselves: whoever gives a page's names to the files that the store keeps for it asks the guard
+first whether the store still keeps the scan, and each file of the reading, under the size that was recorded, and
+leaves the page as it is when it does not.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Protocol
@@ -132,7 +135,7 @@ class Store(Protocol):
 
 class MeasuredStore(Protocol):
     def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
-    def measure_reading_bytes(self, address: ReadingAddress) -> Mapping[str, int]: ...
+    def measure_reading_bytes(self, address: ReadingAddress, paths: Collection[str]) -> Mapping[str, int]: ...
 
 
 class ReconciledStore(MeasuredStore, Protocol):
@@ -159,8 +162,12 @@ class ReconciledStore(MeasuredStore, Protocol):
     def list_page_folders(self, document_id: str) -> Mapping[str, Sequence[str]]: ...
 
 
-class PublishedStore(Protocol):
+class PublishedStore(MeasuredStore, Protocol):
     def read_reading_markdown(self, address: ReadingAddress, key: str) -> str | None: ...
+    def check_key(self, key: str) -> None: ...
+    def locate_scan(self, document_id: str, page_id: str, extension: str) -> PurePath: ...
+    def locate_reading(self, address: ReadingAddress) -> PurePath: ...
+    def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
 
 
 @dataclass(frozen=True)
@@ -181,6 +188,7 @@ def find_scan_not_as_recorded(
 def find_reading_files_not_as_recorded(
     store: MeasuredStore, address: ReadingAddress, recorded_files: Sequence[ReadingFile]
 ) -> list[str]:
+    recorded_sizes_bytes = {file.path: file.size_bytes for file in recorded_files}
     return find_files_not_as_recorded(
-        {file.path: file.size_bytes for file in recorded_files}, store.measure_reading_bytes(address)
+        recorded_sizes_bytes, store.measure_reading_bytes(address, recorded_sizes_bytes.keys())
     )

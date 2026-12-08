@@ -1836,6 +1836,30 @@ class TestTheLibraryFiles:
             def test_should_move_nothing_to_the_trash(self, scan_put_back: ScanPutBack) -> None:
                 assert scan_put_back.trash_folders == []
 
+        class TestWhenAnotherWriterGivesItsNameToTheStoredFileWhileItIsMade:
+            @pytest.fixture
+            def scan_put_back(self, files: FilesystemLibrary, stored_scan: Path) -> ScanPutBack:
+                scan_name = files.root / SLUG / SCAN_PATH
+                link = os.link
+
+                def link_then_let_another_writer_take_the_name(
+                    source: str | os.PathLike[str], name: str | os.PathLike[str], *, follow_symlinks: bool
+                ) -> None:
+                    link(source, name, follow_symlinks=follow_symlinks)
+                    link(stored_scan, scan_name)
+
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(os, "link", link_then_let_another_writer_take_the_name)
+                    return put_the_scan_back(files, stored_scan)
+
+            def test_should_leave_no_temporary_name_beside_it_though_a_rename_between_two_names_of_one_file_keeps_both(
+                self, scan_put_back: ScanPutBack
+            ) -> None:
+                assert (scan_put_back.published_file, scan_put_back.scan_names) == (
+                    scan_put_back.stored_file,
+                    [f"{KEY}.jpg"],
+                )
+
         class TestWhenAFileOfSomeoneElseIsAtItsName:
             @pytest.fixture(
                 params=[

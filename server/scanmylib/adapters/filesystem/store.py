@@ -15,8 +15,8 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path, PurePath
 
 from ...application.ocr_engine import OutputImage, RawOcrResult
@@ -59,6 +59,12 @@ _RAW_RESULTS_FOLDER = "ocr"
 _MARKDOWN_FOLDER = "pages"
 #: The folders of a document's folder that hold the files that an adoption takes in.
 _ADOPTED_FOLDERS = ("scans", _ILLUSTRATIONS_FOLDER, _RAW_RESULTS_FOLDER, _MARKDOWN_FOLDER)
+_READING_FILE_PATH = re.compile(
+    rf"(?P<folder>{_ILLUSTRATIONS_FOLDER}|{_RAW_RESULTS_FOLDER}|{_MARKDOWN_FOLDER})/(?P<file_name>{PAGE_FILE_NAME})"
+)
+#: What opening a name as a directory, without following a link, answers when it is nothing, another kind of file, or
+#: a symbolic link.
+_NOT_A_FOLDER_TO_OPEN = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
 _CHANGED_MEANWHILE = "the file changed while the store took it in"
 #: What opening a name to read it, without following a link and without blocking, answers when it is nothing, a
 #: symbolic link, or a socket.
@@ -287,15 +293,24 @@ class FilesystemStore:
     def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None:
         return measure_regular_file_bytes(self.locate_scan(document_id, page_id, extension), None)
 
-    def measure_reading_bytes(self, address: ReadingAddress) -> dict[str, int]:
-        folder = self.locate_reading(address)
+    def measure_reading_bytes(self, address: ReadingAddress, paths: Collection[str]) -> dict[str, int]:
+        file_names_by_folder: dict[str, list[str]] = {}
+        for path in paths:
+            reading_file = _READING_FILE_PATH.fullmatch(path)
+            if reading_file is not None:
+                file_names_by_folder.setdefault(reading_file["folder"], []).append(reading_file["file_name"])
         sizes_bytes = {}
-        for directory, _, file_names in os.walk(folder):
-            for file_name in file_names:
-                file = Path(directory) / file_name
-                size_bytes = measure_regular_file_bytes(file, None)
-                if size_bytes is not None:
-                    sizes_bytes[file.relative_to(folder).as_posix()] = size_bytes
+        with _opening_folder(self.locate_reading(address), None) as reading_folder:
+            if reading_folder is None:
+                return {}
+            for folder_name, file_names in file_names_by_folder.items():
+                with _opening_folder(folder_name, reading_folder) as folder:
+                    if folder is None:
+                        continue
+                    for file_name in file_names:
+                        size_bytes = measure_regular_file_bytes(file_name, folder)
+                        if size_bytes is not None:
+                            sizes_bytes[f"{folder_name}/{file_name}"] = size_bytes
         return sizes_bytes
 
     def list_document_folders(self) -> list[str]:
@@ -362,6 +377,23 @@ def _order_reading_paths(key: str, paths: Collection[str]) -> list[str]:
             raise StorePathRefused(f"not a file of a reading of the page {key}: {path!r}")
         _check_illustration_name(key, path.removeprefix(f"{_ILLUSTRATIONS_FOLDER}/"))
     return [*illustration_paths, *(path for path in last_paths if path in paths)]
+
+
+@contextmanager
+def _opening_folder(name: Path | str, parent: int | None) -> Iterator[int | None]:
+    """A descriptor of the folder, or None when its name is a symbolic link, another kind of file or nothing: what is
+    measured through the descriptor is a file of that folder, where a path would follow a link out of it."""
+    try:
+        descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError as exc:
+        if exc.errno not in _NOT_A_FOLDER_TO_OPEN:
+            raise
+        yield None
+        return
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
 
 
 def _stands_in(folder: int, name: str) -> bool:

@@ -93,6 +93,25 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
     takes the name between the last look at the copy and the rename is replaced. That moment is accepted, since
     closing it would leave the page's name missing for a moment, where this replacement never leaves the name without
     a file. So no other code compares contents to remove a name: a publication sends such a copy to the trash.
+- **The output of the library is derived from the store, and never a source.** The output is what agents read: each
+  document's folder, `INDEX.md` and `library.json`. The api writes its own files there from the database and from the
+  store, `LIBRARY_DIR/.store/`, and puts back the ones that are missing; no code builds what it writes in the output
+  from the output, so that a file changed, replaced or lost there never changes what the api publishes. The rule is
+  about what the api writes there, not about every read: code that writes nothing in the output may read it, as the
+  api does to serve a page's text, an export, a preview or `document.md`. A page's text in `document.md` is the
+  Markdown that the store keeps of the page's current reading. Two kinds of page are the exceptions, since the store
+  keeps nothing of either, so that its text is the Markdown of its document's folder: a page that is read and has no
+  recorded reading, as a library written before the store holds until its output is adopted, and for as long as it
+  cannot be; and a page that has a recorded reading and a key or an id that the store builds no path from, which the
+  store cannot hold.
+- **The api removes nothing that it did not write.** The output is no storage space, and nothing promises that a file
+  or a folder that someone else put there stays, but no code removes or moves one: not to clean a document's folder,
+  not to clean the library's root, since a cleanup would take files from a library in real use on a mistake about
+  whose they are. Three cases only take one. Two move it to the trash: what stands at a name that a publication takes,
+  and what a deletion takes with its document or its page, the document's folder, whole, or what stands at the page's
+  names. The third replaces it without the trash, at the start of the api only: a regular file of the same content as
+  the stored file that replaces it, under the guard that "Nothing is hard-deleted from the library" gives, since the
+  store still holds that content.
 
 ## Stored and shared data
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import type { DocumentWithPages } from '../domain/document-details.ts';
 import { sampleDocument } from '../domain/document-summary.test-support.ts';
+import { sampleDocumentReadings } from '../domain/reading-engines.test-support.ts';
 import { ApiError, NetworkError } from './api-errors.ts';
 import { createReaderLoader, type ReaderLoad, type ReaderLoader } from './reader-loader.ts';
 
@@ -63,6 +64,7 @@ const documentWith = (title: string): DocumentWithPages => {
     unwarp: false,
     folder: '/data/USER/scanmylib/library/math-notes',
     pages: [],
+    readings: sampleDocumentReadings(),
   };
 };
 

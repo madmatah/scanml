@@ -17,6 +17,7 @@ export interface ResponseFields {
   number(name: string): number;
   nullableNumber(name: string): number | null;
   boolean(name: string): boolean;
+  nullableBoolean(name: string): boolean | null;
   apiPath(name: string): string;
   nullableApiPath(name: string): string | null;
   objectList(name: string): ResponseFields[];
@@ -42,6 +43,7 @@ const readFields = (json: unknown, path: string): ResponseFields => {
   const isString = (field: unknown): field is string => typeof field === 'string';
   const isApiPath = (field: unknown): field is string => isString(field) && field.startsWith(API_PATH_PREFIX);
   const isNumber = (field: unknown): field is number => typeof field === 'number' && Number.isFinite(field);
+  const isBoolean = (field: unknown): field is boolean => typeof field === 'boolean';
 
   const readList = (name: string): readonly unknown[] => {
     const field = fields[name];
@@ -63,7 +65,8 @@ const readFields = (json: unknown, path: string): ResponseFields => {
     nullableString: (name) => read(name, (field): field is string | null => field === null || isString(field)),
     number: (name) => read(name, isNumber),
     nullableNumber: (name) => read(name, (field): field is number | null => field === null || isNumber(field)),
-    boolean: (name) => read(name, (field): field is boolean => typeof field === 'boolean'),
+    boolean: (name) => read(name, isBoolean),
+    nullableBoolean: (name) => read(name, (field): field is boolean | null => field === null || isBoolean(field)),
     apiPath: (name) => read(name, isApiPath),
     nullableApiPath: (name) => read(name, (field): field is string | null => field === null || isApiPath(field)),
     objectList: (name) => readList(name).map((entry, index) => readFields(entry, `${pathOf(name)}[${index}]`)),

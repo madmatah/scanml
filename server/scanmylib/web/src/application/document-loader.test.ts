@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import type { DocumentWithPages } from '../domain/document-details.ts';
 import { sampleDocument } from '../domain/document-summary.test-support.ts';
 import type { DocumentStats } from '../domain/document-summary.ts';
+import { sampleDocumentReadings } from '../domain/reading-engines.test-support.ts';
 import { ApiError, NetworkError } from './api-errors.ts';
 import {
   createDocumentLoader,
@@ -74,6 +75,7 @@ const documentWith = (title: string, stats: Partial<DocumentStats> = {}): Docume
     unwarp: true,
     folder: '/data/USER/scanmylib/library/example-book',
     pages: [],
+    readings: sampleDocumentReadings(),
   };
 };
 

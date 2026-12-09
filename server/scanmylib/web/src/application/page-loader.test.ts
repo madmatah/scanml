@@ -4,6 +4,7 @@ import type { DocumentWithPages } from '../domain/document-details.ts';
 import { sampleDocument } from '../domain/document-summary.test-support.ts';
 import { SAMPLE_DOCUMENT_ID, samplePageDetails } from '../domain/page-details.test-support.ts';
 import type { PageDetails } from '../domain/page-details.ts';
+import { sampleDocumentReadings } from '../domain/reading-engines.test-support.ts';
 import { ApiError, NetworkError } from './api-errors.ts';
 import { createPageLoader, type PageLoad, type PageLoader, REFRESH_INTERVAL_MILLISECONDS } from './page-loader.ts';
 import { createFakeScheduler, type FakeScheduler } from './scheduler.test-support.ts';
@@ -67,6 +68,7 @@ const documentWith = (title: string): DocumentWithPages => {
     unwarp: false,
     folder: '/data/USER/scanmylib/library/math-notes',
     pages: [],
+    readings: sampleDocumentReadings(),
   };
 };
 

@@ -11,9 +11,11 @@ from fastapi.responses import FileResponse
 from starlette.datastructures import FormData, UploadFile
 
 from ...application.scan_images import ImageRejected
+from ...domain.pages import MAX_PAGE_NUMBER, MAX_SEQ, MIN_PAGE_NUMBER, MIN_SEQ
 from ...domain.records import PageUpload
+from ...domain.text import is_uuid
 from ..pillow_images import MAX_UPLOAD_BYTES, SCAN_MEDIA_TYPES
-from .dependencies import ServicesDep, is_uuid, require_auth, require_uuid
+from .dependencies import ServicesDep, require_auth, require_uuid
 from .schemas import PagePatchBody
 from .serializers import page_json
 
@@ -72,9 +74,9 @@ def _upload_fields(
     return {
         "page_id": require_uuid(page_id.strip(), "page_id"),
         "session_id": session_id,
-        "seq": _optional_int(seq, "seq", 0, 1_000_000),
+        "seq": _optional_int(seq, "seq", MIN_SEQ, MAX_SEQ),
         "captured_at": captured,
-        "hint_number": _optional_int(page_number_hint, "page_number_hint", 1, 9999),
+        "hint_number": _optional_int(page_number_hint, "page_number_hint", MIN_PAGE_NUMBER, MAX_PAGE_NUMBER),
     }
 
 

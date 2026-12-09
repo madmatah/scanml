@@ -1,5 +1,5 @@
-"""A page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects, and the
-rotation and the moment of an OCR output that an older library holds."""
+"""A page's rules: its key, the range of its numbers and of its seq, its OCR attempts and the summary of its OCR, the
+orientation the sandbox detects, and the rotation and the moment of an OCR output that an older library holds."""
 
 from __future__ import annotations
 
@@ -10,6 +10,10 @@ from . import timestamps
 from .records import OcrSummary
 
 MAX_OCR_RETRIES = 3
+MIN_PAGE_NUMBER = 1
+MAX_PAGE_NUMBER = 9999
+MIN_SEQ = 0
+MAX_SEQ = 1_000_000
 _PAGE_ID_PREFIX_LENGTHS = (8, 12, 16, 32)
 
 

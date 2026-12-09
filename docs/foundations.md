@@ -199,10 +199,10 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 |---|---|---|---|
 | api | `__main__`, `app`, `config`, `version` | Entry point, wiring of the services into the HTTP API, settings from the environment, the version of the build | Composition root |
 | api | `domain/ordering` | Page numbering, reading order, duplicates and coverage of a document | Domain |
-| api | `domain/documents` | A document's rules: what a new one takes, the slug of its folder, the summary of its layout | Domain |
-| api | `domain/pages` | A page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects, and the rotation and the moment that the OCR output of an older library is recorded under | Domain |
+| api | `domain/documents` | A document's rules: what a new one takes, the lengths of its texts, the slug of its folder, the summary of its layout | Domain |
+| api | `domain/pages` | A page's rules: its key, the range of its numbers and of its seq, its OCR attempts and the summary of its OCR, the orientation the sandbox detects, and the rotation and the moment that the OCR output of an older library is recorded under | Domain |
 | api | `domain/readings` | A reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, cleaned, whether the store still keeps its files as they were recorded, and, for the OCR output of an older library, whether it is whole and which folder of the store already holds it | Domain |
-| api | `domain/records`, `domain/text` | Typed records and the inputs of library operations; slugs and collation | Domain |
+| api | `domain/records`, `domain/text` | Typed records and the inputs of library operations; the shape of an id, slugs and collation | Domain |
 | api | `domain/timestamps` | Moments written as text, in the API and in the names of keys and folders | Domain |
 | api | `domain/web_sessions` | A web session's rules: how long it lasts | Domain |
 | api | `application/library`, `application/reconciliation`, `application/ocr_loop`, `application/publisher`, `application/debounce`, `application/status` | Documents and pages kept in sync with the library; the store reconciled with the documents' folders at each start, before the OCR loop runs; the single OCR loop; publication of the library files, and the sections of a document's preview; the status of the OCR, its engine's and its queue's | Application |

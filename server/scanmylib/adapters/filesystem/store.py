@@ -31,6 +31,7 @@ from ...application.store import (
 )
 from ...domain.readings import FileIdentity
 from ...domain.records import ReadingFile, ScanRecord
+from ...domain.text import is_uuid
 from .directory_sync import sync_directory
 from .library_files import (
     PAGE_FILE_NAME,
@@ -45,7 +46,6 @@ log = logging.getLogger(__name__)
 
 STORE_DIR = ".store"
 
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KEY = re.compile(PAGE_FILE_NAME)
 _SCAN_EXTENSIONS = frozenset({"jpg", "png", "webp"})
 _SCAN_PREFIX = "scan."
@@ -195,7 +195,7 @@ class FilesystemStore:
         return {
             name: _identify_names_under(readings_folder / name)
             for name in _list_folder_names(readings_folder)
-            if _UUID.fullmatch(name)
+            if is_uuid(name)
         }
 
     def adopt_reading(
@@ -325,18 +325,18 @@ class FilesystemStore:
 
     def locate_reading(self, address: ReadingAddress) -> Path:
         page_folder = self.locate_page(address.document_id, address.page_id)
-        if not _UUID.fullmatch(address.reading_id):
+        if not is_uuid(address.reading_id):
             raise StorePathRefused(f"not the id of a reading: {address.reading_id!r}")
         return page_folder / _READINGS_FOLDER / address.reading_id
 
     def locate_page(self, document_id: str, page_id: str) -> Path:
         document_folder = self.locate_document(document_id)
-        if not _UUID.fullmatch(page_id):
+        if not is_uuid(page_id):
             raise StorePathRefused(f"not the id of a page: {page_id!r}")
         return document_folder / page_id
 
     def locate_document(self, document_id: str) -> Path:
-        if not _UUID.fullmatch(document_id):
+        if not is_uuid(document_id):
             raise StorePathRefused(f"not the id of a document: {document_id!r}")
         return self.root / document_id
 

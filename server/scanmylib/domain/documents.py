@@ -1,4 +1,5 @@
-"""A document's rules: what a new one takes, the slug of its folder, the summary of its layout."""
+"""A document's rules: what a new one takes, the lengths of its texts, the slug of its folder, the summary of its
+layout."""
 
 from __future__ import annotations
 
@@ -11,6 +12,9 @@ from .records import DocumentChanges, DocumentStats, InvalidRequest
 from .text import slugify
 
 DEFAULT_KIND = "document"
+MAX_TITLE_LENGTH = 300
+MAX_AUTHOR_LENGTH = 300
+MAX_NOTES_LENGTH = 20_000
 
 
 @dataclass(frozen=True)

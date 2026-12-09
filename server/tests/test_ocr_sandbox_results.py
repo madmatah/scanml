@@ -24,6 +24,8 @@ from support import CORRUPT_PNGS
 KEY = "20261012-201530_1a2b3c4d"
 ILLUSTRATION_NAME = "img_in_image_box_120_340_980_900.png"
 PAGE_WITH_A_NUMBER_BLOCK_WIDTH_PIXELS = 1200
+MAX_DETECTED_NUMBER_LENGTH = 32
+NUMBER_CUT_JUST_AFTER_A_SPACE = "4" * (MAX_DETECTED_NUMBER_LENGTH - 1) + " 2"
 
 
 def compute_the_height_pixels_of_page(number: int) -> int:
@@ -37,6 +39,19 @@ def make_page_42() -> ParseResponse:
 def make_page_42_with_an_engine_model(model: str) -> ParseResponse:
     response = make_page_42()
     response["engine"] = {"name": None, "model": model}
+    return response
+
+
+def make_page_42_reporting(page_number: str) -> ParseResponse:
+    response = make_page_42()
+    response["page_numbers"] = [page_number]
+    return response
+
+
+def make_page_42_numbering_its_block(page_number: str) -> ParseResponse:
+    response = make_page_42()
+    del response["page_numbers"]
+    response["blocks"][-1]["content"] = page_number
     return response
 
 
@@ -408,6 +423,17 @@ class TestTheOcrSandboxResults:
                 self, page_output: PageOcrOutput
             ) -> None:
                 assert page_output.detected_numbers == ("42", "x" * 32)
+
+        class TestWhenTheCutOfAPageNumberFallsJustAfterASpace:
+            @pytest.fixture(
+                params=[make_page_42_reporting, make_page_42_numbering_its_block],
+                ids=["in the reported list", "in a page-number block"],
+            )
+            def page_output(self, request: pytest.FixtureRequest) -> PageOcrOutput:
+                return build_page_output(request.param(NUMBER_CUT_JUST_AFTER_A_SPACE), KEY)
+
+            def test_should_report_it_with_no_space_at_its_end(self, page_output: PageOcrOutput) -> None:
+                assert page_output.detected_numbers == ("4" * (MAX_DETECTED_NUMBER_LENGTH - 1),)
 
         class TestWhenTheTextHoldsLoneSurrogates:
             @pytest.fixture

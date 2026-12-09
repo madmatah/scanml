@@ -51,6 +51,11 @@ Read first: `.agents/rules/architecture.md` and `.agents/rules/configuration.md`
   - composition roots wire and decide no rule.
 - **Stored and shared data** (`.agents/rules/architecture.md` > Stored and shared data): what is stored, sent, or
   crosses a thread or a process holds behavior, a handle or a closure.
+- **Each book's `book.json`** (`.agents/rules/architecture.md` > Stored and shared data, "Each book's `book.json` says
+  all that the database holds of the book"): a column or a row of a book that the database gains and `book.json` does
+  not describe, a `book.json` written from anything but the database or before the change commits, or a change of its
+  format that does not raise its version, drops or redefines a field, stops reading an earlier version or its example
+  file, or reads a newer version.
 - **The engine stays behind the sandbox protocol** (`.agents/rules/architecture.md` > Layers): code of the api that
   depends on a particular engine or model, reaches the engine other than through the application's OCR ports, or
   reaches the sandbox other than through the protocol's client.

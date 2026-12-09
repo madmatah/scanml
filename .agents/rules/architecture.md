@@ -121,6 +121,20 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
   database, the files of the library (`document.json`, `library.json`, the Markdown), the JSON of the HTTP API, the
   messages of the sandbox protocol, and the app's database, upload queue and settings. Elsewhere, a type may hold
   behavior.
+- **Each book's `book.json` says all that the database holds of the book.** The api's database is the one place
+  that says which pages a book holds, in which order, with which numbers, exclusions and readings, and
+  `LIBRARY_DIR/.store/<document id>/book.json` is the copy of it that the store keeps beside the book's files, so that
+  a book's folder there is a complete export of it and a lost database can be taken back from its library. So every
+  state of a book that the database holds reaches its `book.json`, a state that a later change adds included: a new
+  column of a document, a page or a reading, or a new row that belongs to a book, is described there in the same
+  change. Only what the database computes from the rest stays out, such as the layout of a document, which the api
+  computes again from what `book.json` holds, and what describes the running api rather than the book, such as the
+  generation of a page. `book.json` is written from the database, after the commit of the change it describes, never
+  from the change's own values nor before it, so that it never says a state that the database did not keep. Its format
+  is versioned: an addition raises its version by one and keeps every earlier version readable, each version keeping
+  an example file in the api's tests that every later reader reads, a field is never removed nor given another
+  meaning, and a reader refuses a file of a newer version than its own, since an older api that skipped the fields it
+  does not know would drop them for good at its next write.
 
 ## SOLID
 

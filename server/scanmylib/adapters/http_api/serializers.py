@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...domain.readings import EngineIdentity
+from ...domain.readings import EngineIdentity, ReadingsSummary
 from ...domain.records import DocumentRecord, PageRecord
 
 _OCR_FIELDS = ("engine", "duration_s", "at", "images", "chars")
@@ -71,3 +71,14 @@ def page_json(page: PageRecord) -> dict[str, object]:
 
 def _engine_identity_json(identity: EngineIdentity) -> dict[str, object]:
     return {"name": identity.name, "model": identity.model, "pipeline_version": identity.pipeline_version}
+
+
+def readings_json(summary: ReadingsSummary) -> dict[str, object]:
+    return {
+        "current_engine": None if summary.current_engine is None else _engine_identity_json(summary.current_engine),
+        "engines": [
+            {"engine": _engine_identity_json(entry.engine), "pages": entry.page_count, "current": entry.is_current}
+            for entry in summary.engines
+        ],
+        "stale_pages": summary.stale_page_count,
+    }

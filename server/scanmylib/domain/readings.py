@@ -1,11 +1,13 @@
 """A reading's rules: its id, the identity of the engine that made it and the page numbers it detected, as its OCR
-result declares them, whether the store still keeps its files as they were recorded, and, for the OCR output of a page
-that has no reading, whether it is whole and which folder of the store already holds it."""
+result declares them, how many pages of a document each identity read against the current engine's, whether the
+store still keeps its files as they were recorded, and, for the OCR output of a page that has no reading, whether it
+is whole and which folder of the store already holds it."""
 
 from __future__ import annotations
 
 import itertools
 import re
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
@@ -48,6 +50,64 @@ def clean_detected_numbers(declared: Iterable[str]) -> tuple[str, ...]:
     browser: so each is kept short, and a page keeps a few."""
     cut_numbers = (number.strip()[:MAX_DETECTED_NUMBER_LENGTH].strip() for number in declared)
     return tuple(itertools.islice((number for number in cut_numbers if number), MAX_DETECTED_NUMBERS))
+
+
+@dataclass(frozen=True)
+class EngineReadings:
+    engine: EngineIdentity
+    page_count: int
+    #: None while the current engine is unknown.
+    is_current: bool | None
+
+
+@dataclass(frozen=True)
+class ReadingsSummary:
+    #: None while it is unknown: the sandbox does not answer, or names no engine.
+    current_engine: EngineIdentity | None
+    engines: tuple[EngineReadings, ...]
+    #: The pages whose current reading another identity made, None while the current engine is unknown.
+    stale_page_count: int | None
+
+
+def summarize_readings(
+    reading_engines: Iterable[EngineIdentity | None], current_engine: EngineIdentity | None
+) -> ReadingsSummary:
+    known_current_engine = current_engine if current_engine is not None and _names_an_engine(current_engine) else None
+    page_counts = Counter(engine for engine in reading_engines if engine is not None)
+    engines = tuple(
+        EngineReadings(
+            engine=engine,
+            page_count=page_count,
+            is_current=None if known_current_engine is None else engine == known_current_engine,
+        )
+        for engine, page_count in sorted(page_counts.items(), key=_order_engine_readings)
+    )
+    stale_page_count = (
+        None
+        if known_current_engine is None
+        else sum(entry.page_count for entry in engines if entry.engine != known_current_engine)
+    )
+    return ReadingsSummary(current_engine=known_current_engine, engines=engines, stale_page_count=stale_page_count)
+
+
+def _names_an_engine(identity: EngineIdentity) -> bool:
+    return any(part is not None for part in (identity.name, identity.model, identity.pipeline_version))
+
+
+def _order_engine_readings(
+    counted_engine: tuple[EngineIdentity, int],
+) -> tuple[int, tuple[bool, str], tuple[bool, str], tuple[bool, str]]:
+    engine, page_count = counted_engine
+    return (
+        -page_count,
+        _order_unknown_last(engine.name),
+        _order_unknown_last(engine.model),
+        _order_unknown_last(engine.pipeline_version),
+    )
+
+
+def _order_unknown_last(identifier: str | None) -> tuple[bool, str]:
+    return identifier is None, identifier or ""
 
 
 def find_files_not_as_recorded(

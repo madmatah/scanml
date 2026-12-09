@@ -3,8 +3,10 @@ sandbox on a Unix socket."""
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import hashlib
+import json
 import os
 import sqlite3
 import threading
@@ -12,15 +14,19 @@ from collections.abc import Callable, Collection, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path, PurePath
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from scanmylib.adapters.filesystem.library_files import FilesystemLibrary
+from scanmylib.adapters.ocr_sandbox.engine import SandboxOcrEngine
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
+from scanmylib.application import document_readings
 from scanmylib.application.catalog import NewReading
 from scanmylib.application.library import LibraryService
+from scanmylib.application.ocr_engine import EngineStatus
 from scanmylib.config import Settings
 from scanmylib.domain.pages import MAX_OCR_RETRIES
 from scanmylib.domain.readings import EngineIdentity
@@ -30,6 +36,7 @@ from support import (
     create_document,
     page_image,
     running_api,
+    select_reading_order,
     upload,
     wait_for,
     wait_until_assembled,
@@ -44,6 +51,43 @@ READING_FOLDERS = ("images", "ocr", "pages")
 ATTEMPT_COUNT = MAX_OCR_RETRIES + 1
 QUARTER_TURN_DEGREES = 90
 SOMEONE_S_NOTES = b"notes that someone keeps beside the page"
+FAKE_ENGINE_JSON = {"name": "fake-ocr", "model": "FakeOCR", "pipeline_version": "0"}
+SECOND_MODEL = "FakeOCR-2"
+SECOND_PIPELINE_VERSION = "1"
+SECOND_ENGINE_JSON = {"name": "fake-ocr", "model": SECOND_MODEL, "pipeline_version": SECOND_PIPELINE_VERSION}
+ENGINE_THAT_NAMES_NOTHING_JSON = {"name": None, "model": None, "pipeline_version": None}
+FIRST_ENGINE_PAGE_NUMBERS = (1, 2)
+SECOND_ENGINE_PAGE_NUMBERS = (3,)
+FORGOTTEN_ENGINE_PAGE_COUNT = 1
+FIRST_ENGINE_PAGE_COUNT_ONCE_ONE_IS_FORGOTTEN = len(FIRST_ENGINE_PAGE_NUMBERS) - FORGOTTEN_ENGINE_PAGE_COUNT
+NAME_WITH_MARKUP = "<b onclick=alert(1)>fake-ocr</b>"
+MODEL_WITH_A_URL_IN_MARKUP = "<img src=https://evil.example/p.png>"
+PIPELINE_VERSION_WITH_TERMINAL_CONTROLS = "v1\N{ESCAPE}[31m\N{BELL}"
+HOSTILE_HEALTH = json.dumps(
+    {
+        "engine": {
+            "name": NAME_WITH_MARKUP,
+            "model": MODEL_WITH_A_URL_IN_MARKUP,
+            "pipeline_version": PIPELINE_VERSION_WITH_TERMINAL_CONTROLS,
+            "state": "ready",
+        }
+    }
+).encode()
+CLEANED_HOSTILE_ENGINE_JSON = {
+    "name": "b onclickalert1fake-ocrb",
+    "model": "img srchttpsevil.examplep.png",
+    "pipeline_version": "v131m",
+}
+
+#: Short enough that the book's routes answer at once, long enough to let a health that answers in time through.
+SHORT_DEADLINE_SECONDS = 0.05
+#: A health that keeps answering, slowly, well past the deadline.
+SLOW_HEALTH_SECONDS = 5.0
+READINGS_WHILE_THE_CURRENT_ENGINE_IS_UNKNOWN = {
+    "current_engine": None,
+    "engines": [{"engine": FAKE_ENGINE_JSON, "pages": len(FIRST_ENGINE_PAGE_NUMBERS), "current": None}],
+    "stale_pages": None,
+}
 
 FileIdentities = dict[str, tuple[int, int]]
 
@@ -294,6 +338,122 @@ def select_outside(files: FileIdentities, prefix: str) -> FileIdentities:
 
 def count_readings(stored_page: FileIdentities) -> int:
     return len({PurePath(path).parts[3] for path in stored_page if PurePath(path).parts[2] == "readings"})
+
+
+def read_document(client: TestClient, document_id: str) -> dict[str, Any]:
+    document: dict[str, Any] = client.get(f"/api/documents/{document_id}", headers=AUTH).json()
+    return document
+
+
+def upload_pages_and_wait_until_read(client: TestClient, document_id: str, page_numbers: Sequence[int]) -> None:
+    for page_number in page_numbers:
+        upload(client, document_id, page_image(page_number)).raise_for_status()
+    wait_until_processed(client, document_id)
+
+
+def forget_the_engine_of_the_reading(settings: Settings, page_id: str) -> None:
+    with closing(sqlite3.connect(settings.db_path)) as connection, connection:
+        connection.execute(
+            "UPDATE readings SET engine_name = NULL, engine_model = NULL, engine_pipeline_version = NULL"
+            " WHERE id = (SELECT reading_id FROM pages WHERE id = ?)",
+            (page_id,),
+        )
+
+
+@dataclass(frozen=True)
+class BookWhoseSettingsChanged:
+    readings_before: dict[str, Any]
+    readings_once_changed: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def book_whose_settings_changed(tmp_path_factory: pytest.TempPathFactory) -> BookWhoseSettingsChanged:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        document_id = create_document(api.client, kind="book")
+        upload_pages_and_wait_until_read(api.client, document_id, FIRST_ENGINE_PAGE_NUMBERS)
+        readings_before = read_document(api.client, document_id)["readings"]
+        is_unwarped = read_document(api.client, document_id)["unwarp"]
+        api.client.patch(
+            f"/api/documents/{document_id}", json={"unwarp": not is_unwarped}, headers=AUTH
+        ).raise_for_status()
+        readings_once_changed = read_document(api.client, document_id)["readings"]
+    return BookWhoseSettingsChanged(readings_before=readings_before, readings_once_changed=readings_once_changed)
+
+
+@dataclass(frozen=True)
+class BookReadByTwoEngines:
+    document: dict[str, Any]
+    readings_of_the_order_set: dict[str, Any]
+    readings_of_the_order_cleared: dict[str, Any]
+    readings_under_a_hostile_health: dict[str, Any]
+    document_once_a_reading_names_nothing: dict[str, Any]
+    readings_once_the_sandbox_stopped: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def book_read_by_two_engines(tmp_path_factory: pytest.TempPathFactory) -> BookReadByTwoEngines:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        document_id = create_document(api.client, kind="book")
+        upload_pages_and_wait_until_read(api.client, document_id, FIRST_ENGINE_PAGE_NUMBERS)
+        api.fake_ocr.model, api.fake_ocr.pipeline_version = SECOND_MODEL, SECOND_PIPELINE_VERSION
+        upload_pages_and_wait_until_read(api.client, document_id, SECOND_ENGINE_PAGE_NUMBERS)
+        document = read_document(api.client, document_id)
+        reading_order = [page["id"] for page in select_reading_order(document)]
+        order_set = api.client.put(
+            f"/api/documents/{document_id}/order", json={"page_ids": reading_order}, headers=AUTH
+        ).json()
+        order_cleared = api.client.delete(f"/api/documents/{document_id}/order", headers=AUTH).json()
+        api.fake_ocr.status_body = HOSTILE_HEALTH
+        readings_under_a_hostile_health = read_document(api.client, document_id)["readings"]
+        api.fake_ocr.status_body = None
+        forget_the_engine_of_the_reading(api.settings, reading_order[0])
+        document_once_a_reading_names_nothing = read_document(api.client, document_id)
+        api.fake_ocr.stop()
+        readings_once_the_sandbox_stopped = read_document(api.client, document_id)["readings"]
+    return BookReadByTwoEngines(
+        document=document,
+        readings_of_the_order_set=order_set["readings"],
+        readings_of_the_order_cleared=order_cleared["readings"],
+        readings_under_a_hostile_health=readings_under_a_hostile_health,
+        document_once_a_reading_names_nothing=document_once_a_reading_names_nothing,
+        readings_once_the_sandbox_stopped=readings_once_the_sandbox_stopped,
+    )
+
+
+@dataclass(frozen=True)
+class BookOfASlowSandbox:
+    readings_of_the_book: dict[str, Any]
+    readings_of_the_order_set: dict[str, Any]
+    readings_of_the_order_cleared: dict[str, Any]
+
+
+def answer_the_health_slowly(read_status: Callable[[SandboxOcrEngine], Any]) -> Callable[..., Any]:
+    async def read_status_slowly(engine: SandboxOcrEngine) -> EngineStatus:
+        await asyncio.sleep(SLOW_HEALTH_SECONDS)
+        status: EngineStatus = await read_status(engine)
+        return status
+
+    return read_status_slowly
+
+
+@pytest.fixture(scope="module")
+def book_of_a_slow_sandbox(tmp_path_factory: pytest.TempPathFactory) -> BookOfASlowSandbox:
+    with running_api(tmp_path_factory.mktemp("api")) as api, pytest.MonkeyPatch.context() as monkeypatch:
+        document_id = create_document(api.client, kind="book")
+        upload_pages_and_wait_until_read(api.client, document_id, FIRST_ENGINE_PAGE_NUMBERS)
+        reading_order = [page["id"] for page in select_reading_order(read_document(api.client, document_id))]
+        monkeypatch.setattr(document_readings, "CURRENT_ENGINE_DEADLINE_SECONDS", SHORT_DEADLINE_SECONDS)
+        monkeypatch.setattr(SandboxOcrEngine, "read_status", answer_the_health_slowly(SandboxOcrEngine.read_status))
+        readings_of_the_book = read_document(api.client, document_id)["readings"]
+        order_set = api.client.put(
+            f"/api/documents/{document_id}/order", json={"page_ids": reading_order}, headers=AUTH
+        ).json()
+        order_cleared = api.client.delete(f"/api/documents/{document_id}/order", headers=AUTH).json()
+    return BookOfASlowSandbox(
+        readings_of_the_book=readings_of_the_book,
+        readings_of_the_order_set=order_set["readings"],
+        readings_of_the_order_cleared=order_cleared["readings"],
+    )
 
 
 class TestAPageThatIsRead:
@@ -908,3 +1068,119 @@ class TestAPageThenItsBookThatAreDeleted:
                     if name.endswith(deletions.page_trash_suffix)
                 }
                 assert trashed_pages == deletions.trashed_once_the_page_is_deleted
+
+
+class TestABookWhoseReadingSettingsChange:
+    class TestWhenItsPagesWereAllReadByTheCurrentEngine:
+        def test_should_find_none_of_its_pages_stale_before_the_change(
+            self, book_whose_settings_changed: BookWhoseSettingsChanged
+        ) -> None:
+            assert book_whose_settings_changed.readings_before["stale_pages"] == 0
+
+        def test_should_still_find_none_of_its_pages_stale_since_the_settings_are_no_part_of_an_engine_s_identity(
+            self, book_whose_settings_changed: BookWhoseSettingsChanged
+        ) -> None:
+            assert book_whose_settings_changed.readings_once_changed["stale_pages"] == 0
+
+
+class TestABookReadByTwoEngines:
+    class TestWhenItIsRead:
+        def test_should_count_the_pages_of_each_engine_and_say_which_is_the_current_one(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            assert book_read_by_two_engines.document["readings"]["engines"] == [
+                {"engine": FAKE_ENGINE_JSON, "pages": len(FIRST_ENGINE_PAGE_NUMBERS), "current": False},
+                {"engine": SECOND_ENGINE_JSON, "pages": len(SECOND_ENGINE_PAGE_NUMBERS), "current": True},
+            ]
+
+        def test_should_name_the_engine_that_reads_pages_now(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            assert book_read_by_two_engines.document["readings"]["current_engine"] == SECOND_ENGINE_JSON
+
+        def test_should_count_as_stale_the_pages_that_the_other_engine_read(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            assert book_read_by_two_engines.document["readings"]["stale_pages"] == len(FIRST_ENGINE_PAGE_NUMBERS)
+
+        def test_should_give_each_page_the_engine_of_its_current_reading(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            assert [page["reading_engine"] for page in book_read_by_two_engines.document["pages"]] == [
+                FAKE_ENGINE_JSON
+            ] * len(FIRST_ENGINE_PAGE_NUMBERS) + [SECOND_ENGINE_JSON] * len(SECOND_ENGINE_PAGE_NUMBERS)
+
+    class TestWhenItsOrderIsSetThenCleared:
+        def test_should_answer_both_with_the_readings_of_its_pages_as_the_book_gives_them(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            readings = book_read_by_two_engines.document["readings"]
+            assert (
+                book_read_by_two_engines.readings_of_the_order_set,
+                book_read_by_two_engines.readings_of_the_order_cleared,
+            ) == (readings, readings)
+
+    class TestWhenTheSandboxDeclaresAHostileIdentity:
+        def test_should_name_the_current_engine_only_with_short_identifiers_of_plain_characters(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            assert book_read_by_two_engines.readings_under_a_hostile_health["current_engine"] == (
+                CLEANED_HOSTILE_ENGINE_JSON
+            )
+
+    class TestWhenTheEngineOfOneOfItsReadingsIsUnknown:
+        def test_should_give_that_page_an_engine_that_names_nothing(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            pages = book_read_by_two_engines.document_once_a_reading_names_nothing["pages"]
+            assert pages[0]["reading_engine"] == ENGINE_THAT_NAMES_NOTHING_JSON
+
+        def test_should_count_that_page_on_an_entry_of_its_own_that_is_not_the_current_engine(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            readings = book_read_by_two_engines.document_once_a_reading_names_nothing["readings"]
+            assert readings["engines"] == [
+                {
+                    "engine": FAKE_ENGINE_JSON,
+                    "pages": FIRST_ENGINE_PAGE_COUNT_ONCE_ONE_IS_FORGOTTEN,
+                    "current": False,
+                },
+                {"engine": SECOND_ENGINE_JSON, "pages": len(SECOND_ENGINE_PAGE_NUMBERS), "current": True},
+                {"engine": ENGINE_THAT_NAMES_NOTHING_JSON, "pages": FORGOTTEN_ENGINE_PAGE_COUNT, "current": False},
+            ]
+
+        def test_should_count_that_page_as_stale(self, book_read_by_two_engines: BookReadByTwoEngines) -> None:
+            readings = book_read_by_two_engines.document_once_a_reading_names_nothing["readings"]
+            assert readings["stale_pages"] == len(FIRST_ENGINE_PAGE_NUMBERS)
+
+        class TestWhenTheSandboxStops:
+            def test_should_still_count_the_pages_of_each_engine_without_saying_which_is_current(
+                self, book_read_by_two_engines: BookReadByTwoEngines
+            ) -> None:
+                assert book_read_by_two_engines.readings_once_the_sandbox_stopped["engines"] == [
+                    {
+                        "engine": FAKE_ENGINE_JSON,
+                        "pages": FIRST_ENGINE_PAGE_COUNT_ONCE_ONE_IS_FORGOTTEN,
+                        "current": None,
+                    },
+                    {"engine": SECOND_ENGINE_JSON, "pages": len(SECOND_ENGINE_PAGE_NUMBERS), "current": None},
+                    {"engine": ENGINE_THAT_NAMES_NOTHING_JSON, "pages": FORGOTTEN_ENGINE_PAGE_COUNT, "current": None},
+                ]
+
+            def test_should_give_the_current_engine_and_the_count_of_stale_pages_as_unknown_rather_than_zero(
+                self, book_read_by_two_engines: BookReadByTwoEngines
+            ) -> None:
+                readings = book_read_by_two_engines.readings_once_the_sandbox_stopped
+                assert (readings["current_engine"], readings["stale_pages"]) == (None, None)
+
+
+class TestABookWhoseSandboxIsSlowToAnswerItsHealth:
+    class TestWhenItIsReadAndItsOrderSetThenCleared:
+        def test_should_answer_each_with_the_counts_once_the_deadline_passes_and_the_current_engine_unknown(
+            self, book_of_a_slow_sandbox: BookOfASlowSandbox
+        ) -> None:
+            assert (
+                book_of_a_slow_sandbox.readings_of_the_book,
+                book_of_a_slow_sandbox.readings_of_the_order_set,
+                book_of_a_slow_sandbox.readings_of_the_order_cleared,
+            ) == (READINGS_WHILE_THE_CURRENT_ENGINE_IS_UNKNOWN,) * 3

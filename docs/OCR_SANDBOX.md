@@ -41,6 +41,8 @@ Always answers immediately (never blocks on a running job).
   "status": "ok",
   "engine": {
     "name": "paddleocr-vl",
+    "model": "PaddleOCR-VL-1.8",
+    "pipeline_version": "v1.8",
     "state": "idle",            // idle | starting | ready | stopping | error
     "backend": "vllm",
     "since": "2026-10-12T20:00:00+00:00",
@@ -54,6 +56,13 @@ Always answers immediately (never blocks on a running job).
   "gpu": { "name": "NVIDIA GeForce RTX 3090", "memory_used_mb": 5120, "memory_total_mb": 24576 }  // or null
 }
 ```
+
+`engine.name`, `engine.model` and `engine.pipeline_version` are the engine's
+**reading identity**: the same three values as the `engine` object of every
+parse result, which every engine declares, whatever its state, so that the api
+can tell which pages another engine read. They change with the engine, its
+model or its pipeline, and never with a dependency or security update of the
+engine, nor with a reading setting (the query parameters of `/v1/parse`).
 
 `gpu` is the whole device (all processes, also outside the sandbox). When
 `/health` is polled often, the reading may be up to 30 s old (refreshed in the
@@ -225,9 +234,10 @@ container_init (python3, stdlib)      process 1: passes on the stop signals, rea
 An engine is a file of `ocr/scanmylib_ocr/engines/` registered in its
 `__init__.py`. It provides an `EngineSpec` (stdlib only, read by the
 supervisor: worker command, model-specific `vllm serve` arguments, the
-`engine` object of results) and a `PageEngine` (worker side:
-`import_libraries()`, `load()`, `parse(image_path, options)` returning the
-response fields above). Its worker command accepts `--check`: it then imports
+`engine` object of results, whose `name`, `model` and `pipeline_version`,
+its reading identity, `GET /health` declares too) and a `PageEngine` (worker
+side: `import_libraries()`, `load()`, `parse(image_path, options)` returning
+the response fields above). Its worker command accepts `--check`: it then imports
 the engine's libraries with `import_libraries()`, without loading a model or
 opening the protocol's pipes, and exits 0. Another vLLM-served OCR model is
 added by writing such a file, installing its weights with

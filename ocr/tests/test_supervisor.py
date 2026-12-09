@@ -40,6 +40,7 @@ from scanmylib_ocr.supervisor import MAX_BODY_BYTES, Supervisor, UnixHTTPServer,
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 MANIFEST = {"model": {"repo": "PaddlePaddle/PaddleOCR-VL-1.8", "revision": "test"}}
+READING_IDENTITY_KEYS = ("name", "model", "pipeline_version")
 TAG_BYTES = 8
 IDLE_UNLOAD_SECONDS = 60.0
 REQUEST_TIMEOUT_SECONDS = 10.0
@@ -646,11 +647,14 @@ class TheParseRouteWhenTheEngineFailsToStart(unittest.TestCase):
 class TheHealthRouteWhenNoPageWasSentYet(unittest.TestCase):
     status: ClassVar[int]
     health: ClassVar[dict[str, Any]]
+    engine_description: ClassVar[dict[str, Any]]
 
     @classmethod
     def setUpClass(cls) -> None:
         supervisor = start_supervisor(cls.addClassCleanup)
         cls.status, cls.health = send_request(supervisor.socket_path, "GET", "/health")
+        settings = Settings.from_env({})
+        cls.engine_description = get_spec(settings.engine).describe(settings)
 
     def test_should_answer_200(self) -> None:
         self.assertEqual(self.status, 200)
@@ -658,8 +662,32 @@ class TheHealthRouteWhenNoPageWasSentYet(unittest.TestCase):
     def test_should_report_the_engine_idle_since_it_starts_only_for_a_page(self) -> None:
         self.assertEqual(self.health["engine"]["state"], "idle")
 
+    def test_should_declare_the_reading_identity_that_its_parse_results_carry_for_the_api_to_compare(self) -> None:
+        declared_identity = {key: self.health["engine"].get(key) for key in READING_IDENTITY_KEYS}
+        described_identity = {key: self.engine_description[key] for key in READING_IDENTITY_KEYS}
+        self.assertEqual(declared_identity, described_identity)
+
     def test_should_report_the_versions_of_the_manifest_of_the_sandbox(self) -> None:
         self.assertEqual(self.health["versions"], MANIFEST)
+
+
+class TheHealthRouteWhenTheEngineDescribesOnlyItsName(unittest.TestCase):
+    status: ClassVar[int]
+    health: ClassVar[dict[str, Any]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        supervisor = start_supervisor(cls.addClassCleanup)
+        spec = get_spec(Settings.from_env({}).engine)
+        with mock.patch.object(spec, "describe", return_value={"name": spec.name}):
+            cls.status, cls.health = send_request(supervisor.socket_path, "GET", "/health")
+
+    def test_should_answer_200_so_that_the_api_still_learns_the_state_of_the_engine(self) -> None:
+        self.assertEqual(self.status, 200)
+
+    def test_should_declare_no_model_and_no_pipeline_version_which_the_api_reads_as_unknown(self) -> None:
+        undeclared_identity = {key: self.health["engine"].get(key, "missing") for key in ("model", "pipeline_version")}
+        self.assertEqual(undeclared_identity, {"model": None, "pipeline_version": None})
 
 
 class TheHealthRouteWhenTheEngineIsReadingAPage(unittest.TestCase):

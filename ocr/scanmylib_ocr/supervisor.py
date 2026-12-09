@@ -94,10 +94,13 @@ class Supervisor:
     def health(self) -> dict[str, Any]:
         engine = self.manager.snapshot()
         idle_unload_s = self.settings.idle_unload_s
+        description = self.spec.describe(self.settings)
         return {
             "status": "ok",
             "engine": {
-                "name": self.spec.name,
+                "name": description["name"],
+                "model": description.get("model"),
+                "pipeline_version": description.get("pipeline_version"),
                 "state": engine["state"],
                 "backend": self.settings.backend,
                 "since": engine["since"],

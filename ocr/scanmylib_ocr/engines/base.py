@@ -121,7 +121,8 @@ class EngineSpec(abc.ABC):
 
     @abc.abstractmethod
     def describe(self, settings: Settings) -> dict[str, Any]:
-        """The ``engine`` object of parse results."""
+        """The ``engine`` object of parse results, whose ``name``, ``model`` and ``pipeline_version``, the engine's
+        reading identity, ``/health`` declares too."""
 
     @abc.abstractmethod
     def create_engine(self, settings: Settings) -> PageEngine:

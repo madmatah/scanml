@@ -30,7 +30,7 @@ def clean_engine_identifier(declared: object) -> str | None:
     not get through."""
     if not isinstance(declared, str):
         return None
-    cleaned = _NOT_IDENTIFIER.sub("", declared).strip()[:_MAX_IDENTIFIER_LENGTH]
+    cleaned = _NOT_IDENTIFIER.sub("", declared).strip()[:_MAX_IDENTIFIER_LENGTH].strip()
     return cleaned or None
 
 
@@ -46,7 +46,7 @@ def read_engine_identity(declared_engine: object) -> EngineIdentity:
 def clean_detected_numbers(declared: Iterable[str]) -> tuple[str, ...]:
     """The page numbers that a reading detected come from the sandbox, untrusted, and reach the database and the
     browser: so each is kept short, and a page keeps a few."""
-    cut_numbers = (number.strip()[:MAX_DETECTED_NUMBER_LENGTH] for number in declared)
+    cut_numbers = (number.strip()[:MAX_DETECTED_NUMBER_LENGTH].strip() for number in declared)
     return tuple(itertools.islice((number for number in cut_numbers if number), MAX_DETECTED_NUMBERS))
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from typing import NamedTuple
 
 import pytest
 
@@ -24,6 +25,7 @@ MAX_IDENTIFIER_LENGTH = 64
 MAX_DETECTED_NUMBER_LENGTH = 32
 MAX_DETECTED_NUMBERS = 8
 MORE_NUMBERS_THAN_A_PAGE_KEEPS = tuple(str(number) for number in range(1, MAX_DETECTED_NUMBERS + 3))
+NUMBER_CUT_JUST_AFTER_A_SPACE = "4" * (MAX_DETECTED_NUMBER_LENGTH - 1) + " 2"
 RANDOM_BYTES = bytes(range(0xF0, 0x100))
 TOO_FEW_RANDOM_BYTES = RANDOM_BYTES[:15]
 RAW_RESULT_PATH = "ocr/example-page.json"
@@ -42,6 +44,11 @@ WHOLE_FOLDER = "4a000000-0000-4000-8000-000000000000"
 PARTIAL_FOLDER = "4b000000-0000-4000-8000-000000000000"
 EMPTY_FOLDER = "4c000000-0000-4000-8000-000000000000"
 OTHER_FOLDER = "4d000000-0000-4000-8000-000000000000"
+
+
+class Cleanings[Cleaned](NamedTuple):
+    cleaned_once: Cleaned
+    cleaned_twice: Cleaned
 
 
 class TestTheReadings:
@@ -95,6 +102,38 @@ class TestTheReadings:
 
             def test_should_cut_it_to_64_characters(self, identifier: str | None) -> None:
                 assert identifier == "x" * MAX_IDENTIFIER_LENGTH
+
+        class TestWhenTheCutFallsJustAfterASpace:
+            @pytest.fixture
+            def identifier(self) -> str | None:
+                return clean_engine_identifier("x" * (MAX_IDENTIFIER_LENGTH - 1) + " y")
+
+            def test_should_leave_no_space_at_its_end(self, identifier: str | None) -> None:
+                assert identifier == "x" * (MAX_IDENTIFIER_LENGTH - 1)
+
+        class TestWhenTheIdentifierIsCleanedAgain:
+            @pytest.fixture(
+                params=[
+                    "x" * (MAX_IDENTIFIER_LENGTH - 1) + " y",
+                    "  Example OCR  ",
+                    "   ",
+                    "",
+                    "<img src=https://evil.example/p.png>",
+                ],
+                ids=[
+                    "a cut that falls just after a space",
+                    "an identifier surrounded by spaces",
+                    "a string of spaces",
+                    "an empty string",
+                    "markup",
+                ],
+            )
+            def identifiers(self, request: pytest.FixtureRequest) -> Cleanings[str | None]:
+                cleaned_once = clean_engine_identifier(request.param)
+                return Cleanings(cleaned_once, clean_engine_identifier(cleaned_once))
+
+            def test_should_give_back_what_it_cleaned_the_first_time(self, identifiers: Cleanings[str | None]) -> None:
+                assert identifiers.cleaned_twice == identifiers.cleaned_once
 
         class TestWhenNothingIsLeftOfTheDeclaredValue:
             @pytest.fixture
@@ -169,6 +208,38 @@ class TestTheReadings:
 
             def test_should_cut_it_to_32_characters(self, numbers: tuple[str, ...]) -> None:
                 assert numbers == ("4" * MAX_DETECTED_NUMBER_LENGTH,)
+
+        class TestWhenTheCutFallsJustAfterASpace:
+            @pytest.fixture
+            def numbers(self) -> tuple[str, ...]:
+                return clean_detected_numbers([NUMBER_CUT_JUST_AFTER_A_SPACE])
+
+            def test_should_leave_no_space_at_its_end(self, numbers: tuple[str, ...]) -> None:
+                assert numbers == ("4" * (MAX_DETECTED_NUMBER_LENGTH - 1),)
+
+        class TestWhenTheNumbersAreCleanedAgain:
+            @pytest.fixture(
+                params=[
+                    [NUMBER_CUT_JUST_AFTER_A_SPACE],
+                    ["  42  ", "xii"],
+                    ["   "],
+                    [""],
+                    list(MORE_NUMBERS_THAN_A_PAGE_KEEPS),
+                ],
+                ids=[
+                    "a cut that falls just after a space",
+                    "numbers surrounded by spaces",
+                    "a string of spaces",
+                    "an empty string",
+                    "more numbers than a page keeps",
+                ],
+            )
+            def numbers(self, request: pytest.FixtureRequest) -> Cleanings[tuple[str, ...]]:
+                cleaned_once = clean_detected_numbers(request.param)
+                return Cleanings(cleaned_once, clean_detected_numbers(cleaned_once))
+
+            def test_should_give_back_what_it_cleaned_the_first_time(self, numbers: Cleanings[tuple[str, ...]]) -> None:
+                assert numbers.cleaned_twice == numbers.cleaned_once
 
         class TestWhenANumberIsBlank:
             @pytest.fixture

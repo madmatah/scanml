@@ -1,7 +1,7 @@
 """A page image is a JPEG. A page's output is already validated and sanitized, and its illustrations are JPEGs named
 after the page's key. A reading's elapsed time runs from the request to the engine's answer. A status relays only typed
-and bounded fields of the engine's own report, and an engine that does not answer is "unreachable", with the reason as
-its last error.
+and bounded fields of the engine's own report, its reading identity cleaned as a reading's is, and an engine that does
+not answer is "unreachable", with the reason as its last error and no identity.
 """
 
 from __future__ import annotations
@@ -104,6 +104,7 @@ class EngineStatus:
     backend: str | None
     last_error: str | None
     gpu: GpuStatus | None
+    identity: EngineIdentity | None
 
 
 class OcrEngine(Protocol):

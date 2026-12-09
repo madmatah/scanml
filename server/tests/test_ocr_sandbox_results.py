@@ -10,6 +10,7 @@ from collections.abc import Callable
 import pytest
 from PIL import Image
 
+from scanmylib.adapters.ocr_sandbox import results as sandbox_results
 from scanmylib.adapters.ocr_sandbox.results import (
     MAX_BLOCK_CONTENT,
     MAX_BLOCKS_TEXT,
@@ -24,6 +25,8 @@ from support import CORRUPT_PNGS
 KEY = "20261012-201530_1a2b3c4d"
 ILLUSTRATION_NAME = "img_in_image_box_120_340_980_900.png"
 PAGE_WITH_A_NUMBER_BLOCK_WIDTH_PIXELS = 1200
+MAX_DETECTED_NUMBER_LENGTH = 32
+LONE_LOW_SURROGATE = "\udc00"
 
 
 def compute_the_height_pixels_of_page(number: int) -> int:
@@ -424,6 +427,35 @@ class TestTheOcrSandboxResults:
 
             def test_should_replace_them_in_the_page_numbers(self, page_output: PageOcrOutput) -> None:
                 assert page_output.detected_numbers == ("4?2",)
+
+        class TestWhenAReportedPageNumberFarLongerThanAPageKeepsHoldsALoneSurrogateWithinItsCut:
+            @pytest.fixture
+            def repaired_texts(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+                texts: list[str] = []
+                repair = sandbox_results._valid_text
+
+                def record_then_repair(text: str) -> str:
+                    texts.append(text)
+                    return repair(text)
+
+                monkeypatch.setattr(sandbox_results, "_valid_text", record_then_repair)
+                return texts
+
+            @pytest.fixture(autouse=True)
+            def page_output(self, repaired_texts: list[str]) -> PageOcrOutput:
+                response = make_page_42()
+                response["page_numbers"] = ["4" + LONE_LOW_SURROGATE + "2" + "x" * 1_000_000]
+                return build_page_output(response, KEY)
+
+            def test_should_report_it_cut_with_the_surrogate_replaced(self, page_output: PageOcrOutput) -> None:
+                assert page_output.detected_numbers == ("4?2" + "x" * (MAX_DETECTED_NUMBER_LENGTH - 3),)
+
+            def test_should_repair_only_what_a_page_keeps_of_it_so_that_a_huge_response_is_never_copied_whole(
+                self, repaired_texts: list[str]
+            ) -> None:
+                assert [len(text) for text in repaired_texts if LONE_LOW_SURROGATE in text] == [
+                    MAX_DETECTED_NUMBER_LENGTH
+                ]
 
         class TestWhenTheDataOfAnIllustrationIsOversized:
             @pytest.fixture

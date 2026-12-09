@@ -17,11 +17,11 @@ Everything runs in Docker; nothing is installed on the host.
 | `application/reconciliation.py` | the store reconciled with the documents' folders at each start, in the background, before the OCR loop runs: the scans of a library written before the store adopted into it, and the OCR output of each of its pages as the page's first reading, the scan and the current reading of each page published again where a folder lacks them, nothing sent to the trash, the folders of the store that no row names counted and left, and one line of the log that sums it up |
 | `application/status.py` | the status of the OCR: its engine's, and how many pages of its queue are in each status |
 | `domain/ordering.py` | page numbers (arabic, roman, spreads), inference, duplicates, placement and reading order, positions for a manual order, coverage |
-| `domain/documents.py` | a document's rules: what a new one takes, the slug of its folder, the summary of its layout |
-| `domain/pages.py` | a page's rules: its key, its OCR attempts and the summary of its OCR, the orientation the sandbox detects, and the rotation and the moment that the OCR output of an older library is recorded under |
+| `domain/documents.py` | a document's rules: what a new one takes, the lengths of its texts, the slug of its folder, the summary of its layout |
+| `domain/pages.py` | a page's rules: its key, the range of its numbers and of its seq, its OCR attempts and the summary of its OCR, the orientation the sandbox detects, and the rotation and the moment that the OCR output of an older library is recorded under |
 | `domain/readings.py` | a reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, cleaned, whether the store still keeps its files as they were recorded, and, for the OCR output of an older library, whether it is whole and which folder of the store already holds it |
 | `domain/assemble.py`, `application/publisher.py` | `document.md`, with the text of each page as the store keeps it, `document.json`, `INDEX.md`, `library.json`; the names that the pages of a document lost in its folder, put back before the document is written; the sections and page Markdown of a document's preview |
-| `domain/text.py` | user-entered text, slugs, collation |
+| `domain/text.py` | user-entered text, the shape of an id, slugs, collation |
 | `domain/timestamps.py` | moments written as text, in the API and in the names of keys and folders |
 | `domain/web_sessions.py` | a web session's rules: how long it lasts |
 | `application/clock.py`, `adapters/system_clock.py` | the clock the application reads, and the wall clock behind it, in the container's `TZ` |

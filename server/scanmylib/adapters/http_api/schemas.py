@@ -6,9 +6,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...domain.documents import MAX_AUTHOR_LENGTH, MAX_NOTES_LENGTH, MAX_TITLE_LENGTH
+from ...domain.pages import MAX_PAGE_NUMBER, MIN_PAGE_NUMBER
 from ...domain.records import UNCHANGED, DocumentChanges, PageChanges
-from ...domain.text import multi_line, single_line
-from .dependencies import UUID_PATTERN
+from ...domain.text import UUID_PATTERN, multi_line, single_line
 
 
 class SessionBody(BaseModel):
@@ -20,10 +21,10 @@ class DocumentBody(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    title: str | None = Field(None, max_length=300)
-    author: str | None = Field(None, max_length=300)
+    title: str | None = Field(None, max_length=MAX_TITLE_LENGTH)
+    author: str | None = Field(None, max_length=MAX_AUTHOR_LENGTH)
     kind: Literal["book", "document"] | None = None
-    notes: str | None = Field(None, max_length=20_000)
+    notes: str | None = Field(None, max_length=MAX_NOTES_LENGTH)
     unwarp: bool | None = None
 
     def changes(self) -> DocumentChanges:
@@ -39,7 +40,7 @@ class DocumentBody(BaseModel):
 class PagePatchBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    manual_number: int | None = Field(None, ge=1, le=9999)
+    manual_number: int | None = Field(None, ge=MIN_PAGE_NUMBER, le=MAX_PAGE_NUMBER)
     excluded: bool | None = None
     rotation: Literal[0, 90, 180, 270] | None = None
 

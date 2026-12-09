@@ -1,10 +1,12 @@
-"""Small text helpers: user-entered strings, slugs, collation."""
+"""Small text helpers: user-entered strings, the shape of an id, slugs, collation."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
 
+UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_UUID = re.compile(UUID_PATTERN)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
 _SLUG_MAX_LENGTH = 60
@@ -19,6 +21,11 @@ def multi_line(value: str) -> str:
     """Trimmed multi-line text: LF line endings, other control characters removed."""
     value = value.replace("\r\n", "\n").replace("\r", "\n")
     return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]", "", value).strip()
+
+
+def is_uuid(value: str) -> bool:
+    """The one shape of an id, which builds the paths of the library and of its store: lowercase and hyphenated."""
+    return bool(_UUID.fullmatch(value))
 
 
 def _strip_accents(value: str) -> str:

@@ -148,7 +148,11 @@ planned, and none is planned yet for the OCR sandbox.
   output that fed itself would carry a mistake on from one assembly to the next, where the next change of a document
   repairs a file lost, replaced or edited in its folder. The rule that keeps the api from cleaning the output protects
   a library in real use: a folder swept of what the api does not know would lose files the day the api is wrong about
-  whose they are.
+  whose they are. The library also keeps a regular copy of the database, written aside then named, without the web
+  sessions, so that the library folder alone holds everything that restoring a copy (planned) will bring back: one
+  folder to back up or to move, where the database alone lives in the state directory. When a copy is due and how it
+  is kept are the application's, and only the copy itself is the engine's, behind a port, so that the policy survives
+  a change of database.
 - **The phone works offline first.** It keeps every page until the PC has it, retries on its own, and makes the ids of
   what it creates, so that a retry never duplicates a page.
 
@@ -204,10 +208,13 @@ them. The last row lists the scripts that the skills keep, which belong to no un
 | api | `domain/readings` | A reading's rules: its id, the identity of the engine that made it and the page numbers it detected, as its OCR result declares them, cleaned, how many pages of a document each identity read and which of them are stale against the current engine's, compared and never ranked, whether the store still keeps its files as they were recorded, and, for the OCR output of an older library, whether it is whole and which folder of the store already holds it | Domain |
 | api | `domain/records`, `domain/text` | Typed records and the inputs of library operations; the shape of an id, slugs and collation | Domain |
 | api | `domain/timestamps` | Moments written as text, in the API and in the names of keys and folders | Domain |
+| api | `domain/database_copy_schedule` | The schedule of the checks for a copy of the database: the wait before the next check, and the five minutes within which a change reaches a copy while a check takes less than what the interval leaves of them | Domain |
 | api | `domain/web_sessions` | A web session's rules: how long it lasts | Domain |
+| api | `domain/database_copies` | The rules of the database's copies: when a copy is due | Domain |
 | api | `application/library`, `application/reconciliation`, `application/ocr_loop`, `application/publisher`, `application/debounce`, `application/status`, `application/document_readings` | Documents and pages kept in sync with the library; the store reconciled with the documents' folders at each start, before the OCR loop runs; the single OCR loop; publication of the library files, and the sections of a document's preview; the status of the OCR, its engine's and its queue's; how a document's pages were read against the current engine, which it waits three seconds at most to learn | Application |
 | api | `application/clock`, `application/scan_images`, `application/ocr_engine`, `application/library_files`, `application/store`, `application/thumbnails`, `application/catalog`, `application/web_sessions`, `application/database_copier`, `application/database_copy_folder` | The ports of the clock, of the images of the scans, of the OCR engine, of the library's files, of the store that keeps each page's scan and readings, with the guard on a page whose stored files are not as recorded, of the pages' thumbnails, of the catalog of documents, pages and readings, of the web sessions, of the database's copy of itself and of the folder of its copies in the library | Application |
 | api | `application/access` | Who may use the api: the token, compared in constant time, and the web sessions opened with it | Application |
+| api | `application/database_copies` | The copies of the database in the library, refreshed in the background: a check every interval, a copy when one is due, written aside then kept, a failure logged and tried again, and a last copy at the stop | Application |
 | api | `domain/assemble` | Rendering of the library files | Domain |
 | api | `adapters/http_api/preview` | The HTML previews: their rendering, one at a time in a worker thread, and the URL of a document's files | Adapters |
 | api | `adapters/sqlite/database`, `adapters/sqlite/rows`, `adapters/sqlite/catalog`, `adapters/sqlite/web_sessions`, `adapters/sqlite/database_copier` | SQLite state, its rows read into records, the summary of a document's layout written as JSON, the catalog of documents, pages and readings and the web sessions over them, and the consistent copy of the database without its web sessions, built in a scratch file of the state directory | Adapters |

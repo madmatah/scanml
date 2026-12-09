@@ -84,6 +84,8 @@ ROOM_FOR_A_NEW_SANDBOX = MappingProxyType(
 REPLACED_MANIFEST = '{"sandbox": "replaced"}'
 NEW_MANIFEST = '{"sandbox": "new"}'
 INSTALLATION_LOG = "the installation's log\n"
+#: The scratch file in which the api builds the library's copy of the database, and SQLite's side files of it.
+SCRATCH_FILES_OF_A_COPY = tuple(f"scanmylib.db.copy-scratch{suffix}" for suffix in ("", "-journal", "-wal", "-shm"))
 #: The options of the ocr service's own settings that the check takes from compose.yaml.
 SERVICE_SETTINGS_OF_THE_CHECK = ("--env=HOME=/tmp/home", "--env=HF_HUB_OFFLINE=1", "--memory=17179869184",
                                  "--pids-limit=4096")  # fmt: skip
@@ -398,6 +400,8 @@ class WhenTheReleaseIsDeployedWithTheApp(InstallationTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         installation = make_installation(cls)
+        for name in SCRATCH_FILES_OF_A_COPY:
+            (installation.production_data / "state" / name).write_bytes(b"a copy being built")
         start_fake_api(cls, installation.production_api_port)
         cls.temporary_directory = installation.directory
         cls.production_checkout = installation.production_checkout
@@ -552,6 +556,12 @@ class WhenTheReleaseIsDeployedWithTheApp(InstallationTestCase):
 
     def test_should_back_up_the_database_and_the_token_not_the_thumbnails(self) -> None:
         self.assertEqual(self.backed_up_files[self.backups[0]], ["scanmylib.db", "token"])
+
+    def test_should_leave_out_the_scratch_files_of_a_copy_which_the_api_removes_while_the_backup_lists_the_state(
+        self,
+    ) -> None:
+        backed_up_scratch_files = set(self.backed_up_files[self.backups[0]]) & set(SCRATCH_FILES_OF_A_COPY)
+        self.assertEqual(backed_up_scratch_files, set())
 
     def test_should_back_up_the_documents_of_the_database(self) -> None:
         self.assertEqual(self.backed_up_documents[self.backups[0]], [("d1",)])

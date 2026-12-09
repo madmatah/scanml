@@ -7,11 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
+from ...application.document_readings import summarize_document_readings
 from ...domain.records import DocumentRecord
 from ..zip_archives import iter_zip
 from .dependencies import Services, ServicesDep, require_auth, require_uuid
 from .schemas import DocumentBody, PageOrderBody
-from .serializers import document_json, page_json
+from .serializers import document_json, page_json, readings_json
 
 router = APIRouter(prefix="/api/documents", dependencies=[Depends(require_auth)])
 
@@ -28,10 +29,13 @@ def _document(services: Services, document_id: str) -> DocumentRecord:
     return services.library.require_document(document_id)
 
 
-def _document_with_pages(services: Services, document: DocumentRecord) -> dict[str, object]:
+async def _document_with_pages(services: Services, document: DocumentRecord) -> dict[str, object]:
+    pages = services.library.list_pages(document.id)
+    readings = await summarize_document_readings(services.ocr, pages)
     return {
         **document_json(document, services.settings.library_host_path),
-        "pages": [page_json(page) for page in services.library.list_pages(document.id)],
+        "pages": [page_json(page) for page in pages],
+        "readings": readings_json(readings),
     }
 
 
@@ -54,7 +58,7 @@ async def put_document(
 
 @router.get("/{document_id}")
 async def get_document(document_id: str, services: ServicesDep) -> dict[str, object]:
-    return _document_with_pages(services, _document(services, document_id))
+    return await _document_with_pages(services, _document(services, document_id))
 
 
 @router.patch("/{document_id}")
@@ -73,13 +77,13 @@ async def delete_document(document_id: str, services: ServicesDep) -> Response:
 @router.put("/{document_id}/order")
 async def put_page_order(document_id: str, body: PageOrderBody, services: ServicesDep) -> dict[str, object]:
     """Reading order chosen by the user; 409 if `page_ids` is not exactly the current reading order."""
-    return _document_with_pages(services, services.library.reorder_pages(document_id, body.page_ids))
+    return await _document_with_pages(services, services.library.reorder_pages(document_id, body.page_ids))
 
 
 @router.delete("/{document_id}/order")
 async def delete_page_order(document_id: str, services: ServicesDep) -> dict[str, object]:
     """Back to the automatic order (page numbers, scanning sessions)."""
-    return _document_with_pages(services, services.library.clear_page_order(document_id))
+    return await _document_with_pages(services, services.library.clear_page_order(document_id))
 
 
 @router.get("/{document_id}/markdown")

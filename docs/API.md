@@ -94,11 +94,11 @@ Document object:
 |---|---|---|---|
 | GET | `/api/documents` | – | `{"documents": [Document…]}` sorted by `updated_at` desc |
 | PUT | `/api/documents/{id}` | `{"title", "author"?, "kind"?, "notes"?, "unwarp"?}` | upsert: `201` created / `200` updated → Document. `title` required on create. Slug is derived from the title at creation and never changes. |
-| GET | `/api/documents/{id}` | – | Document + `"pages": [Page…]` in reading order (see below) |
+| GET | `/api/documents/{id}` | – | Document + `"pages": [Page…]` in reading order (see below) + `"readings"` (see [Readings](#readings)) |
 | PATCH | `/api/documents/{id}` | any of `title, author, kind, notes, unwarp` | Document |
 | DELETE | `/api/documents/{id}` | – | `204`; folder moved to `LIBRARY/.trash/<slug>-<timestamp>`, and the folder that the store keeps for the document, with the scan and every reading of its pages, inside it, under `store/<document id>/`, or, where a symbolic link or a file, not a folder, stands at the document's name, or where its folder already holds an entry `store`, in a trash folder of its own, `LIBRARY/.trash/<slug>-<timestamp>-store`, under the same `store/<document id>/` |
-| PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
-| DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"`: every `position` cleared, automatic order |
+| PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` + `"readings"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
+| DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"` + `"readings"`: every `position` cleared, automatic order |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
 | GET | `/api/documents/{id}/html` | – | `{"html": "<sanitized HTML of the whole document>"}` |
 | GET | `/api/documents/{id}/export.zip?scans=0` | – | zip of the document folder (`scans=1` includes original photos); every entry has the permissions that the api gives the files it writes, whatever those of the file |
@@ -123,6 +123,47 @@ own words and in the user's language. Formulas are `<div class="math-display">` 
 reading view (`#/documents/<id>/read`) is built on this: it links each page
 marker to the page (found by `key` in `GET /api/documents/{id}`), lists the
 pages and gaps in its page menu, and typesets the formulas with KaTeX.
+
+### Readings
+
+`readings`, in `GET /api/documents/{id}` and the answers of the two order
+routes, counts the document's pages per **reading identity**, the
+`reading_engine` of each page (see [Pages](#pages)), and compares each
+identity with the current engine's, which the api reads from the sandbox's
+health (`docs/OCR_SANDBOX.md` > `GET /health`) on each of these requests,
+waiting three seconds at most, however slowly the health comes in:
+
+```json
+"readings": {
+  "current_engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
+  "engines": [
+    { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" }, "pages": 212, "current": false },
+    { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" }, "pages": 30, "current": true }
+  ],
+  "stale_pages": 212
+}
+```
+
+- `engines` holds one entry per identity that read the current reading of at
+  least one page, excluded pages and duplicates included; a page without a
+  reading counts nowhere. The entries come by number of pages, the most first,
+  then by name, model and pipeline version, a null part last: identities are
+  compared, never ranked, so no entry is "newer" than another.
+- A page is **stale** when the identity of its current reading differs from
+  the current engine's, going back to an older engine included: `stale_pages`
+  counts them, and the entry with `current: true` holds the others. A reading
+  whose identity names nothing (each part null) is never the current engine's.
+  The reading settings, such as `unwarp`, are no part of an identity: changing
+  them makes no page stale.
+- `current_engine` is null when the current engine is **unknown**, not only
+  when the sandbox is stopped: when it does not answer within those three
+  seconds, or answers without naming its engine. Each `current` and
+  `stale_pages` are then null too, rather than false and 0, while the counts
+  stay.
+
+The identities are the engine's own words, cleaned (see [Pages](#pages)) and
+trusted only as labels: a sandbox that declares another identity changes
+which pages are stale, and nothing else.
 
 ## Pages
 
@@ -173,11 +214,12 @@ Page object:
 `ocr.engine` is the model of the reading that finished, lowercased, for
 display, and is null unless the page is `done`. `reading_engine` is the
 reading identity of the page's current reading, its engine's name, model and
-pipeline version as the engine declared them in its result (each
-cleaned to at most 64 characters of `A–Z a–z 0–9 . _ + -` and space, or null
-when the result declared none: an adopted reading may name nothing). It stays
-as it is while the page is queued again, until a new reading replaces it, and
-is null only while the page has no reading.
+pipeline version as the engine declared them in its result (each cleaned to
+at most 64 characters of `A–Z a–z 0–9 . _ + -` and space, or null when the
+result declared none: an adopted reading may name nothing). It is the identity
+that the document's `readings` compare with the current engine's
+([Readings](#readings)), stays as it is while the page is queued again, until
+a new reading replaces it, and is null only while the page has no reading.
 
 ## Page order
 
@@ -255,7 +297,8 @@ stops after about a second of work (very large documents): the pages not
 examined keep a position at their place. Sending the current order again
 changes nothing; sending the pages in the order of their numbers clears the
 positions of the numbered pages. The response is the document with its pages
-in the new order; `document.md` follows.
+in the new order and its `readings`, as `GET /api/documents/{id}` gives them;
+`document.md` follows.
 
 Example: pages 1–5 scanned first, then 2 unnumbered pages (title page,
 preface) in a session of their own (`unplaced`, at the end). Moving them
@@ -284,7 +327,7 @@ Content-Type: application/json
 Page 6, scanned later, is placed at 6, after page 5. Moving page 5 between
 pages 1 and 2 instead gives page 5 `position: 1.5` and nothing else.
 `DELETE /api/documents/{id}/order` clears every position of the document and
-returns the document in the automatic order.
+returns the document in the automatic order, with its `readings`.
 
 Example 2: 20 unnumbered pages (title page, preface…), pages 1–10 and a plate
 after page 5, scanned in one session: the 20 pages are placed by their

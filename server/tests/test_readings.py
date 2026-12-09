@@ -10,7 +10,9 @@ import pytest
 
 from scanmylib.domain.readings import (
     EngineIdentity,
+    EngineReadings,
     FileIdentity,
+    ReadingsSummary,
     build_reading_id,
     choose_folder_to_adopt,
     clean_detected_numbers,
@@ -19,6 +21,7 @@ from scanmylib.domain.readings import (
     holds_whole_output,
     is_scan_as_recorded,
     read_engine_identity,
+    summarize_readings,
 )
 
 MAX_IDENTIFIER_LENGTH = 64
@@ -256,6 +259,195 @@ class TestTheReadings:
 
             def test_should_keep_the_first_eight_that_are_not_blank(self, numbers: tuple[str, ...]) -> None:
                 assert numbers == MORE_NUMBERS_THAN_A_PAGE_KEEPS[:MAX_DETECTED_NUMBERS]
+
+    class TestTheSummarizeReadingsFunction:
+        OLDER_ENGINE = EngineIdentity(name="example-ocr", model="Example-OCR-1.6", pipeline_version="v1.6")
+        NEWER_ENGINE = EngineIdentity(name="example-ocr", model="Example-OCR-1.8", pipeline_version="v1.8")
+        UNKNOWN_ENGINE = EngineIdentity(name=None, model=None, pipeline_version=None)
+        OLDER_ENGINE_PAGE_COUNT = 3
+        NEWER_ENGINE_PAGE_COUNT = 2
+        UNREAD_PAGE_COUNT = 1
+        UNKNOWN_ENGINE_PAGE_COUNT = 1
+        READING_ENGINES_OF_TWO_IDENTITIES = (
+            [OLDER_ENGINE] * OLDER_ENGINE_PAGE_COUNT
+            + [None] * UNREAD_PAGE_COUNT
+            + [NEWER_ENGINE] * NEWER_ENGINE_PAGE_COUNT
+        )
+
+        class TestWhenPagesWereReadUnderTwoIdentitiesAndTheCurrentEngineIsTheNewerOne:
+            @pytest.fixture
+            def summary(self) -> ReadingsSummary:
+                return summarize_readings(
+                    TestTheReadings.TestTheSummarizeReadingsFunction.READING_ENGINES_OF_TWO_IDENTITIES,
+                    TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE,
+                )
+
+            def test_should_count_the_pages_of_each_identity_the_most_read_first_and_mark_the_current_one(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert summary.engines == (
+                    EngineReadings(
+                        TestTheReadings.TestTheSummarizeReadingsFunction.OLDER_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.OLDER_ENGINE_PAGE_COUNT,
+                        is_current=False,
+                    ),
+                    EngineReadings(
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE_PAGE_COUNT,
+                        is_current=True,
+                    ),
+                )
+
+            def test_should_count_as_stale_the_pages_that_another_identity_read(self, summary: ReadingsSummary) -> None:
+                assert (
+                    summary.stale_page_count == TestTheReadings.TestTheSummarizeReadingsFunction.OLDER_ENGINE_PAGE_COUNT
+                )
+
+            def test_should_give_the_current_engine(self, summary: ReadingsSummary) -> None:
+                assert summary.current_engine == TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE
+
+            def test_should_count_nowhere_the_pages_that_have_no_reading(self, summary: ReadingsSummary) -> None:
+                assert sum(entry.page_count for entry in summary.engines) == (
+                    len(TestTheReadings.TestTheSummarizeReadingsFunction.READING_ENGINES_OF_TWO_IDENTITIES)
+                    - TestTheReadings.TestTheSummarizeReadingsFunction.UNREAD_PAGE_COUNT
+                )
+
+        class TestWhenTheCurrentEngineIsTheOlderOneAgain:
+            @pytest.fixture
+            def summary(self) -> ReadingsSummary:
+                return summarize_readings(
+                    TestTheReadings.TestTheSummarizeReadingsFunction.READING_ENGINES_OF_TWO_IDENTITIES,
+                    TestTheReadings.TestTheSummarizeReadingsFunction.OLDER_ENGINE,
+                )
+
+            def test_should_count_as_stale_the_pages_of_the_newer_one_since_identities_are_compared_never_ranked(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert (
+                    summary.stale_page_count == TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE_PAGE_COUNT
+                )
+
+        class TestWhenTheCurrentEngineIsUnknown:
+            @pytest.fixture
+            def summary(self) -> ReadingsSummary:
+                return summarize_readings(
+                    TestTheReadings.TestTheSummarizeReadingsFunction.READING_ENGINES_OF_TWO_IDENTITIES, None
+                )
+
+            def test_should_still_count_the_pages_of_each_identity_without_saying_which_is_current(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert summary.engines == (
+                    EngineReadings(
+                        TestTheReadings.TestTheSummarizeReadingsFunction.OLDER_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.OLDER_ENGINE_PAGE_COUNT,
+                        is_current=None,
+                    ),
+                    EngineReadings(
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE_PAGE_COUNT,
+                        is_current=None,
+                    ),
+                )
+
+            def test_should_give_the_count_of_stale_pages_as_unknown_rather_than_zero(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert summary.stale_page_count is None
+
+            def test_should_give_no_current_engine(self, summary: ReadingsSummary) -> None:
+                assert summary.current_engine is None
+
+        class TestWhenSomePagesWereReadUnderAnIdentityThatNamesNothing:
+            @pytest.fixture
+            def summary(self) -> ReadingsSummary:
+                return summarize_readings(
+                    [TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE]
+                    * TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE_PAGE_COUNT
+                    + [TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE]
+                    * TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE_PAGE_COUNT,
+                    TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE,
+                )
+
+            def test_should_count_them_on_an_entry_of_their_own_that_is_not_the_current_one(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert summary.engines == (
+                    EngineReadings(
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE_PAGE_COUNT,
+                        is_current=True,
+                    ),
+                    EngineReadings(
+                        TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE_PAGE_COUNT,
+                        is_current=False,
+                    ),
+                )
+
+            def test_should_count_them_as_stale(self, summary: ReadingsSummary) -> None:
+                assert (
+                    summary.stale_page_count
+                    == TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE_PAGE_COUNT
+                )
+
+        class TestWhenTheCurrentEngineNamesNothing:
+            @pytest.fixture
+            def summary(self) -> ReadingsSummary:
+                return summarize_readings(
+                    [
+                        TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE,
+                        TestTheReadings.TestTheSummarizeReadingsFunction.NEWER_ENGINE,
+                    ],
+                    TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE,
+                )
+
+            def test_should_take_the_current_engine_for_unknown_so_that_pages_that_name_nothing_never_show_as_current(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert (summary.current_engine, [entry.is_current for entry in summary.engines]) == (None, [None, None])
+
+            def test_should_give_the_count_of_stale_pages_as_unknown(self, summary: ReadingsSummary) -> None:
+                assert summary.stale_page_count is None
+
+        class TestWhenIdentitiesReadAsManyPages:
+            SECOND_OCR_IDENTITY = EngineIdentity(name="second-ocr", model="Example-OCR-1.0", pipeline_version="1")
+            FIRST_OCR_FIRST_MODEL_IDENTITY = EngineIdentity(
+                name="first-ocr", model="Example-OCR-1.0", pipeline_version="2"
+            )
+            FIRST_OCR_SECOND_MODEL_FIRST_PIPELINE_IDENTITY = EngineIdentity(
+                name="first-ocr", model="Example-OCR-2.0", pipeline_version="1"
+            )
+            FIRST_OCR_SECOND_MODEL_SECOND_PIPELINE_IDENTITY = EngineIdentity(
+                name="first-ocr", model="Example-OCR-2.0", pipeline_version="2"
+            )
+            FIRST_OCR_WITHOUT_MODEL_IDENTITY = EngineIdentity(name="first-ocr", model=None, pipeline_version="1")
+
+            @pytest.fixture
+            def summary(self) -> ReadingsSummary:
+                return summarize_readings(
+                    [
+                        TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE,
+                        self.SECOND_OCR_IDENTITY,
+                        self.FIRST_OCR_WITHOUT_MODEL_IDENTITY,
+                        self.FIRST_OCR_SECOND_MODEL_SECOND_PIPELINE_IDENTITY,
+                        self.FIRST_OCR_SECOND_MODEL_FIRST_PIPELINE_IDENTITY,
+                        self.FIRST_OCR_FIRST_MODEL_IDENTITY,
+                    ],
+                    self.SECOND_OCR_IDENTITY,
+                )
+
+            def test_should_order_them_by_name_then_model_then_pipeline_version_with_what_is_unknown_last(
+                self, summary: ReadingsSummary
+            ) -> None:
+                assert [entry.engine for entry in summary.engines] == [
+                    self.FIRST_OCR_FIRST_MODEL_IDENTITY,
+                    self.FIRST_OCR_SECOND_MODEL_FIRST_PIPELINE_IDENTITY,
+                    self.FIRST_OCR_SECOND_MODEL_SECOND_PIPELINE_IDENTITY,
+                    self.FIRST_OCR_WITHOUT_MODEL_IDENTITY,
+                    self.SECOND_OCR_IDENTITY,
+                    TestTheReadings.TestTheSummarizeReadingsFunction.UNKNOWN_ENGINE,
+                ]
 
     class TestTheFindFilesNotAsRecordedFunction:
         class TestWhenTheStoreKeepsEachRecordedFileUnderItsRecordedSize:

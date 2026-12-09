@@ -6,7 +6,16 @@ import { sampleDocumentReadings, sampleEngine } from '../../../domain/reading-en
 import type { DocumentReadings } from '../../../domain/reading-engines.ts';
 import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
-import { engineLabelText, type ReadingLine, readingLines, readingsNotice } from './readings-text.ts';
+import {
+  engineLabelText,
+  type PageFilterButton,
+  pageFilterButtons,
+  type ReadingLine,
+  readingLines,
+  readingsNotice,
+  type StalePageMarkText,
+  stalePageMarkText,
+} from './readings-text.ts';
 
 const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
 const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
@@ -271,6 +280,82 @@ describe('The readings text', () => {
 
       it('should say nothing', () => {
         assert.equal(notice, null);
+      });
+    });
+  });
+
+  describe('The stalePageMarkText() function', () => {
+    describe('When the mark shows the version of the older engine', () => {
+      let markText: StalePageMarkText;
+      beforeEach(() => {
+        markText = stalePageMarkText(englishT, {
+          version: '1.6',
+          label: { engineName: 'PaddleOCR-VL 1.6', details: [] },
+        });
+      });
+
+      it('should show the version, and name the whole engine in its title', () => {
+        assert.deepEqual(markText, { text: '1.6', title: 'Read by PaddleOCR-VL 1.6, an older engine' });
+      });
+    });
+
+    describe('When the mark shows the whole label of the older engine', () => {
+      let markText: StalePageMarkText;
+      beforeEach(() => {
+        markText = stalePageMarkText(englishT, { version: null, label: { engineName: 'FakeOCR', details: ['0'] } });
+      });
+
+      it('should show the label as the card names it', () => {
+        assert.deepEqual(markText, { text: 'FakeOCR (0)', title: 'Read by FakeOCR (0), an older engine' });
+      });
+    });
+
+    describe('When the older engine declared nothing', () => {
+      let markText: StalePageMarkText;
+      beforeEach(() => {
+        markText = stalePageMarkText(englishT, { version: null, label: { engineName: null, details: [] } });
+      });
+
+      it('should call it an unknown engine', () => {
+        assert.deepEqual(markText, { text: '[unknown engine]', title: 'Read by [unknown engine], an older engine' });
+      });
+    });
+  });
+
+  describe('The pageFilterButtons() function', () => {
+    describe('When the document has stale pages', () => {
+      let buttons: PageFilterButton[];
+      beforeEach(() => {
+        buttons = pageFilterButtons(englishT, readingsWithCurrent());
+      });
+
+      it('should offer all the pages, and the pages an older engine read with their count', () => {
+        assert.deepEqual(buttons, [
+          { filter: 'all', label: 'All' },
+          { filter: 'stale', label: 'Read by an older engine · 212' },
+        ]);
+      });
+    });
+
+    describe('When the document has no stale page', () => {
+      let buttons: PageFilterButton[];
+      beforeEach(() => {
+        buttons = pageFilterButtons(englishT, sampleDocumentReadings({ stalePageCount: 0 }));
+      });
+
+      it('should offer no filter, rather than one of no page', () => {
+        assert.deepEqual(buttons, []);
+      });
+    });
+
+    describe('When the current engine is unknown', () => {
+      let buttons: PageFilterButton[];
+      beforeEach(() => {
+        buttons = pageFilterButtons(englishT, readingsWithoutCurrent());
+      });
+
+      it('should offer no filter, since which pages are stale is unknown', () => {
+        assert.deepEqual(buttons, []);
       });
     });
   });

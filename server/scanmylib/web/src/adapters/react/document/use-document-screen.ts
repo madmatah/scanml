@@ -13,6 +13,7 @@ import { watchQueueMoves } from '../../../application/queue-moves.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
 import { type UploadQueue, watchSentUploads } from '../../../application/upload-queue.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../../domain/document-details.ts';
+import { type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
 import type { ReadingOrder } from '../../../domain/reading-order.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { errorMessage } from '../shell/error-message.ts';
@@ -39,6 +40,7 @@ export interface DocumentScreenState {
   readonly archiveUrl: string;
   readonly heading: RefObject<HTMLHeadingElement | null>;
   readonly organizeButton: RefObject<HTMLButtonElement | null>;
+  readonly pageFilter: PageFilter;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
   readonly onSaveDetails: (fields: DocumentFields) => Promise<DocumentDetails>;
@@ -51,6 +53,7 @@ export interface DocumentScreenState {
   readonly onDoneOrganizing: () => void;
   readonly onIncludesScansChange: (includesScans: boolean) => void;
   readonly onCopyFolder: (folder: string) => void;
+  readonly onPageFilterChange: (pageFilter: PageFilter) => void;
 }
 
 export const useDocumentScreen = (
@@ -63,6 +66,7 @@ export const useDocumentScreen = (
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
   const [isOrganizing, setOrganizing] = useState(false);
   const [includesScans, setIncludesScans] = useState(false);
+  const [chosenPageFilter, setChosenPageFilter] = useState<PageFilter>('all');
   const loader = useRef<DocumentLoader | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const organizeButton = useRef<HTMLButtonElement>(null);
@@ -166,6 +170,7 @@ export const useDocumentScreen = (
     archiveUrl: store.archiveUrl(documentId, includesScans),
     heading,
     organizeButton,
+    pageFilter: load.phase === 'loaded' ? pageFilterInEffect(chosenPageFilter, load.document.readings) : 'all',
     onEdit: () => setOpenDialog('edit'),
     onDelete: () => setOpenDialog('delete'),
     onSaveDetails: (fields) => store.updateDocument(documentId, fields),
@@ -181,5 +186,6 @@ export const useDocumentScreen = (
       // copyFolder tells its outcome in a toast, and the clipboard's copy never rejects.
       void copyFolder(folder);
     },
+    onPageFilterChange: setChosenPageFilter,
   };
 };

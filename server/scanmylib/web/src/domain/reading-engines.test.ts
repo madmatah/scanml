@@ -2,18 +2,58 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { sampleDocumentReadings, sampleEngine } from './reading-engines.test-support.ts';
 import {
+  canFilterStalePages,
+  type DocumentReadings,
   type EngineIdentity,
   type EngineLabel,
   type EngineName,
   engineIdentityKey,
   engineNameOf,
+  filterPages,
   hasReadings,
   labelEngineReadings,
+  markStalePages,
+  type PageFilter,
+  pageFilterInEffect,
+  type ReadPage,
+  type StalePageMark,
+  stalePageMarkOf,
 } from './reading-engines.ts';
+
+interface SamplePage extends ReadPage {
+  readonly id: string;
+}
 
 const ENGINE_NAME = 'example-engine';
 const PIPELINE_VERSION = '1';
 const PAGE_COUNT = 3;
+const STALE_PAGE_COUNT = 212;
+const CURRENT_PAGE_COUNT = 30;
+const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
+const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
+const UNKNOWN_ENGINE = sampleEngine({ name: null, model: null, pipelineVersion: null });
+
+const readingsAgainstCurrent = (olderEngine: EngineIdentity, currentEngine: EngineIdentity): DocumentReadings => {
+  return sampleDocumentReadings({
+    currentEngine,
+    engines: [
+      { engine: olderEngine, pageCount: STALE_PAGE_COUNT, isCurrent: false },
+      { engine: currentEngine, pageCount: CURRENT_PAGE_COUNT, isCurrent: true },
+    ],
+    stalePageCount: STALE_PAGE_COUNT,
+  });
+};
+
+const readingsWithoutCurrent = (olderEngine: EngineIdentity, currentEngine: EngineIdentity): DocumentReadings => {
+  return sampleDocumentReadings({
+    currentEngine: null,
+    engines: [
+      { engine: olderEngine, pageCount: STALE_PAGE_COUNT, isCurrent: null },
+      { engine: currentEngine, pageCount: CURRENT_PAGE_COUNT, isCurrent: null },
+    ],
+    stalePageCount: null,
+  });
+};
 
 const labelsOf = (engines: readonly EngineIdentity[]): EngineLabel[] => {
   return labelEngineReadings(engines.map((engine) => ({ engine, pageCount: PAGE_COUNT, isCurrent: null }))).map(
@@ -300,6 +340,244 @@ describe('The reading engines', () => {
 
       it('should say that the document has readings to show', () => {
         assert.equal(isRead, true);
+      });
+    });
+  });
+
+  describe('The stalePageMarkOf() function', () => {
+    const rows: {
+      situation: string;
+      olderEngine: EngineIdentity;
+      currentEngine: EngineIdentity;
+      expected: StalePageMark;
+    }[] = [
+      {
+        situation: 'When the older engine is of the current engine’s family, both with a version',
+        olderEngine: OLDER_ENGINE,
+        currentEngine: CURRENT_ENGINE,
+        expected: { version: '1.6', label: { engineName: 'PaddleOCR-VL 1.6', details: [] } },
+      },
+      {
+        situation: 'When the older engine is of another family',
+        olderEngine: sampleEngine({ model: 'FakeOCR-2' }),
+        currentEngine: CURRENT_ENGINE,
+        expected: { version: null, label: { engineName: 'FakeOCR 2', details: [] } },
+      },
+      {
+        situation: 'When the families differ only in their case',
+        olderEngine: sampleEngine({ model: 'paddleocr-vl-1.6' }),
+        currentEngine: CURRENT_ENGINE,
+        expected: { version: null, label: { engineName: 'paddleocr-vl 1.6', details: [] } },
+      },
+      {
+        situation: 'When the older engine has no version',
+        olderEngine: sampleEngine({ model: 'FakeOCR' }),
+        currentEngine: sampleEngine({ model: 'FakeOCR-2' }),
+        expected: { version: null, label: { engineName: 'FakeOCR', details: [] } },
+      },
+      {
+        situation: 'When the current engine has no version',
+        olderEngine: sampleEngine({ model: 'FakeOCR-2' }),
+        currentEngine: sampleEngine({ model: 'FakeOCR' }),
+        expected: { version: null, label: { engineName: 'FakeOCR 2', details: [] } },
+      },
+      {
+        situation: 'When the older engine’s model is only a version, with no family',
+        olderEngine: sampleEngine({ model: '1.6' }),
+        currentEngine: sampleEngine({ model: '1.8' }),
+        expected: { version: null, label: { engineName: '1.6', details: [] } },
+      },
+      {
+        situation: 'When the older engine declared nothing',
+        olderEngine: UNKNOWN_ENGINE,
+        currentEngine: CURRENT_ENGINE,
+        expected: { version: null, label: { engineName: null, details: [] } },
+      },
+      {
+        situation: 'When the older engine has the current engine’s family and version, and another pipeline version',
+        olderEngine: sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.7' }),
+        currentEngine: CURRENT_ENGINE,
+        expected: { version: null, label: { engineName: 'PaddleOCR-VL 1.8', details: ['v1.7'] } },
+      },
+      {
+        situation: 'When the older engine has the current engine’s family and version, and another name',
+        olderEngine: sampleEngine({ name: ENGINE_NAME, model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' }),
+        currentEngine: CURRENT_ENGINE,
+        expected: { version: null, label: { engineName: 'PaddleOCR-VL 1.8', details: [ENGINE_NAME, 'v1.8'] } },
+      },
+      {
+        situation: 'When the older engine shares the current engine’s label',
+        olderEngine: sampleEngine({ model: 'FakeOCR', pipelineVersion: '0' }),
+        currentEngine: sampleEngine({ model: 'FakeOCR', pipelineVersion: PIPELINE_VERSION }),
+        expected: { version: null, label: { engineName: 'FakeOCR', details: ['0'] } },
+      },
+    ];
+
+    for (const { situation, olderEngine, currentEngine, expected } of rows) {
+      describe(situation, () => {
+        let mark: StalePageMark | null;
+        beforeEach(() => {
+          const marks = markStalePages(readingsAgainstCurrent(olderEngine, currentEngine));
+          mark = stalePageMarkOf({ readingEngine: olderEngine }, marks);
+        });
+
+        it('should show the version alone only beside a current engine of the same family and another version, and the label otherwise', () => {
+          assert.deepEqual(mark, expected);
+        });
+      });
+    }
+
+    describe('When the current engine read the page', () => {
+      let mark: StalePageMark | null;
+      beforeEach(() => {
+        const marks = markStalePages(readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+        mark = stalePageMarkOf({ readingEngine: CURRENT_ENGINE }, marks);
+      });
+
+      it('should give no mark', () => {
+        assert.equal(mark, null);
+      });
+    });
+
+    describe('When the page has no reading', () => {
+      let mark: StalePageMark | null;
+      beforeEach(() => {
+        const marks = markStalePages(readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+        mark = stalePageMarkOf({ readingEngine: null }, marks);
+      });
+
+      it('should give no mark', () => {
+        assert.equal(mark, null);
+      });
+    });
+
+    describe('When the current engine is unknown', () => {
+      let mark: StalePageMark | null;
+      beforeEach(() => {
+        const marks = markStalePages(readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+        mark = stalePageMarkOf({ readingEngine: OLDER_ENGINE }, marks);
+      });
+
+      it('should give no mark, since no page is known to be stale', () => {
+        assert.equal(mark, null);
+      });
+    });
+  });
+
+  describe('The canFilterStalePages() function', () => {
+    describe('When the document has stale pages', () => {
+      let canFilter: boolean;
+      beforeEach(() => {
+        canFilter = canFilterStalePages(readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+      });
+
+      it('should allow the filter', () => {
+        assert.equal(canFilter, true);
+      });
+    });
+
+    describe('When the document has no stale page', () => {
+      let canFilter: boolean;
+      beforeEach(() => {
+        canFilter = canFilterStalePages(sampleDocumentReadings({ stalePageCount: 0 }));
+      });
+
+      it('should not allow the filter, which would show an empty grid', () => {
+        assert.equal(canFilter, false);
+      });
+    });
+
+    describe('When the number of stale pages is unknown', () => {
+      let canFilter: boolean;
+      beforeEach(() => {
+        canFilter = canFilterStalePages(readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+      });
+
+      it('should not allow the filter while the engine cannot be reached', () => {
+        assert.equal(canFilter, false);
+      });
+    });
+  });
+
+  describe('The pageFilterInEffect() function', () => {
+    describe('When the stale pages are chosen and the document has some', () => {
+      let filter: PageFilter;
+      beforeEach(() => {
+        filter = pageFilterInEffect('stale', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+      });
+
+      it('should show the stale pages', () => {
+        assert.equal(filter, 'stale');
+      });
+    });
+
+    describe('When the stale pages are chosen and a reload left none', () => {
+      let filter: PageFilter;
+      beforeEach(() => {
+        filter = pageFilterInEffect('stale', sampleDocumentReadings({ stalePageCount: 0 }));
+      });
+
+      it('should show all the pages, so that the grid is never left empty', () => {
+        assert.equal(filter, 'all');
+      });
+    });
+
+    describe('When the stale pages are chosen and the engine can no longer be reached', () => {
+      let filter: PageFilter;
+      beforeEach(() => {
+        filter = pageFilterInEffect('stale', readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+      });
+
+      it('should show all the pages', () => {
+        assert.equal(filter, 'all');
+      });
+    });
+
+    describe('When all the pages are chosen', () => {
+      let filter: PageFilter;
+      beforeEach(() => {
+        filter = pageFilterInEffect('all', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+      });
+
+      it('should show all the pages', () => {
+        assert.equal(filter, 'all');
+      });
+    });
+  });
+
+  describe('The filterPages() function', () => {
+    const pages: SamplePage[] = [
+      { id: 'read-by-the-current-engine', readingEngine: CURRENT_ENGINE },
+      { id: 'first-read-by-an-older-engine', readingEngine: OLDER_ENGINE },
+      { id: 'without-a-reading', readingEngine: null },
+      { id: 'second-read-by-an-older-engine', readingEngine: OLDER_ENGINE },
+    ];
+    const staleMarks = markStalePages(readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+
+    describe('When all the pages are chosen', () => {
+      let shownPageIds: string[];
+      beforeEach(() => {
+        shownPageIds = filterPages(pages, 'all', staleMarks).map(({ id }) => id);
+      });
+
+      it('should keep every page in its order', () => {
+        assert.deepEqual(shownPageIds, [
+          'read-by-the-current-engine',
+          'first-read-by-an-older-engine',
+          'without-a-reading',
+          'second-read-by-an-older-engine',
+        ]);
+      });
+    });
+
+    describe('When the stale pages are chosen', () => {
+      let shownPageIds: string[];
+      beforeEach(() => {
+        shownPageIds = filterPages(pages, 'stale', staleMarks).map(({ id }) => id);
+      });
+
+      it('should keep only the pages an older engine read, in their order', () => {
+        assert.deepEqual(shownPageIds, ['first-read-by-an-older-engine', 'second-read-by-an-older-engine']);
       });
     });
   });

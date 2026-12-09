@@ -11,7 +11,7 @@ import type { UploadQueue } from '../../../application/upload-queue.ts';
 import type { UuidSource } from '../../../application/uuid-source.ts';
 import { canOrganize, type DocumentWithPages } from '../../../domain/document-details.ts';
 import type { NumberFormatting } from '../../../domain/formatting.ts';
-import { hasReadings } from '../../../domain/reading-engines.ts';
+import { hasReadings, type PageFilter } from '../../../domain/reading-engines.ts';
 import { documentKindLabel } from '../../i18next/document-labels.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { ConfirmDialog } from '../dialogs/confirm-dialog.tsx';
@@ -28,6 +28,7 @@ import { useRouteId } from '../shell/use-route-id.ts';
 import { Uploader } from '../uploads/uploader.tsx';
 import { Coverage } from './coverage.tsx';
 import { type StatTone, statTiles } from './document-text.ts';
+import { PageFilterButtons } from './page-filter-buttons.tsx';
 import { PageGrid } from './page-grid.tsx';
 import { ReadingsCard } from './readings-card.tsx';
 import { useDocumentScreen } from './use-document-screen.ts';
@@ -78,6 +79,7 @@ const DocumentView: FC<DocumentViewProps> = ({
     archiveUrl,
     heading,
     organizeButton,
+    pageFilter,
     onEdit,
     onDelete,
     onSaveDetails,
@@ -90,6 +92,7 @@ const DocumentView: FC<DocumentViewProps> = ({
     onDoneOrganizing,
     onIncludesScansChange,
     onCopyFolder,
+    onPageFilterChange,
   } = useDocumentScreen(documentId, { store, engineStatus, scheduler, toasts, clipboard, uploads });
 
   if (load.phase === 'loading') {
@@ -172,6 +175,8 @@ const DocumentView: FC<DocumentViewProps> = ({
       <PagesSection
         document={shown}
         organizeButton={organizeButton}
+        pageFilter={pageFilter}
+        onPageFilterChange={onPageFilterChange}
         onOrganize={isOrganizing ? null : onOrganize}
         organizer={
           isOrganizing && (
@@ -314,38 +319,58 @@ const statClass = (count: number, tone: StatTone | null): string => {
 interface PagesSectionProps {
   readonly document: DocumentWithPages;
   readonly organizeButton: RefObject<HTMLButtonElement | null>;
+  readonly pageFilter: PageFilter;
+  readonly onPageFilterChange: (pageFilter: PageFilter) => void;
   readonly onOrganize: (() => void) | null;
   readonly organizer: ReactNode;
 }
 
-const PagesSection: FC<PagesSectionProps> = ({ document, organizeButton, onOrganize, organizer }) => {
+const PagesSection: FC<PagesSectionProps> = ({
+  document,
+  organizeButton,
+  pageFilter,
+  onPageFilterChange,
+  onOrganize,
+  organizer,
+}) => {
   const { t } = useTranslation();
-  const { pages } = document;
+  const { pages, readings } = document;
   return (
     <section className="pages-section" aria-labelledby="pages-title">
       <div className="section-header">
         <h2 id="pages-title" className="section-title">
           {t('Pages')} <span className="section-count">{pages.length > 0 ? `(${pages.length})` : ''}</span>
         </h2>
-        <button
-          ref={organizeButton}
-          type="button"
-          className="btn btn-small"
-          hidden={onOrganize === null || !canOrganize(pages)}
-          onClick={() => onOrganize?.()}
-        >
-          <Icon name="reorder" />
-          {t('Organize')}
-        </button>
+        <div className="section-actions">
+          {onOrganize !== null && (
+            <PageFilterButtons readings={readings} pageFilter={pageFilter} onPageFilterChange={onPageFilterChange} />
+          )}
+          <button
+            ref={organizeButton}
+            type="button"
+            className="btn btn-small"
+            hidden={onOrganize === null || !canOrganize(pages)}
+            onClick={() => onOrganize?.()}
+          >
+            <Icon name="reorder" />
+            {t('Organize')}
+          </button>
+        </div>
       </div>
-      {organizer || <PageGroups pages={pages} />}
+      {organizer || <PageGroups document={document} pageFilter={pageFilter} />}
     </section>
   );
 };
 
-const PageGroups: FC<{ readonly pages: DocumentWithPages['pages'] }> = ({ pages }) => {
+interface PageGroupsProps {
+  readonly document: DocumentWithPages;
+  readonly pageFilter: PageFilter;
+}
+
+const PageGroups: FC<PageGroupsProps> = ({ document, pageFilter }) => {
   const { t } = useTranslation();
-  if (pages.length > 0) return <PageGrid pages={pages} />;
+  const { pages, readings } = document;
+  if (pages.length > 0) return <PageGrid pages={pages} readings={readings} pageFilter={pageFilter} />;
   return (
     <div className="page-groups">
       <EmptyState

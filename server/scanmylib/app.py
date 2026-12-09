@@ -24,6 +24,7 @@ from .adapters.sqlite.database import Database
 from .adapters.sqlite.web_sessions import SqliteWebSessions
 from .adapters.system_clock import SystemClock
 from .application.access import Access
+from .application.catalog_rebuild import CatalogRebuild
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
 from .application.publisher import Publisher
@@ -57,6 +58,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         files = FilesystemLibrary(settings.library_dir, clock)
         thumbnails = FilesystemThumbnails(settings.thumbs_dir)
         book_files = FilesystemBookFiles(store)
+        try:
+            await CatalogRebuild(catalog, book_files).run()
+        except BaseException:
+            db.close()
+            raise
         library = LibraryService(
             catalog,
             files,

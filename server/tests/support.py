@@ -1,6 +1,6 @@
 """Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
-for the OCR loop, the logs of the store's reconciliation and of the publisher, a page's record and the identity of the
-library's files."""
+for the OCR loop, the logs of the store's reconciliation, of the publisher and of the rebuild of the database, a page's
+record, a book's record, the removal of the database and the identity of the library's files."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from scanmylib.adapters.sqlite.database import Database
 from scanmylib.app import create_app
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
+from scanmylib.domain.book_state import BookState
 from scanmylib.domain.records import PageRecord
 
 TOKEN = "test-token-0123456789abcdefghijklmnopqrstuvwxyz"
@@ -311,10 +312,15 @@ def wait_until_processed(client: TestClient, document_id: str, timeout_seconds: 
 
 RECONCILIATION_LOGGER = "scanmylib.application.reconciliation"
 PUBLISHER_LOGGER = "scanmylib.application.publisher"
+REBUILD_LOGGER = "scanmylib.application.catalog_rebuild"
 
 
 def capturing_the_reconciliation_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
     return _capturing_the_log_of(RECONCILIATION_LOGGER)
+
+
+def capturing_the_rebuild_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
+    return _capturing_the_log_of(REBUILD_LOGGER)
 
 
 def capturing_the_publisher_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
@@ -355,6 +361,21 @@ def read_page_record(settings: Settings, page_id: str) -> PageRecord:
     if page is None:
         raise LookupError(f"no page {page_id}")
     return page
+
+
+def describe_book_record(settings: Settings, document_id: str) -> BookState:
+    """All that the database holds of a book, its readings and its current ones included, which the HTTP API does not
+    show."""
+    with closing(Database(settings.db_path)) as database:
+        book = SqliteCatalog(database).describe_book(document_id)
+    if book is None:
+        raise LookupError(f"no book {document_id}")
+    return book
+
+
+def remove_database(settings: Settings) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        settings.db_path.with_name(settings.db_path.name + suffix).unlink(missing_ok=True)
 
 
 FileIdentities = dict[str, tuple[int, int]]

@@ -12,6 +12,11 @@ from .records import DocumentChanges, DocumentStats, InvalidRequest
 from .text import slugify
 
 DEFAULT_KIND = "document"
+DOCUMENT_KINDS = ("book", DEFAULT_KIND)
+#: Far above the 60 characters that slugify keeps, since the suffix that propose_slugs adds would need 67 digits to
+#: pass it, and low enough that the longest name built from a slug, a deleted page's trash folder, stays within the 255
+#: characters of a folder's name.
+MAX_SLUG_LENGTH = 128
 MAX_TITLE_LENGTH = 300
 MAX_AUTHOR_LENGTH = 300
 MAX_NOTES_LENGTH = 20_000

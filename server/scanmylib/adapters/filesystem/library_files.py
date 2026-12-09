@@ -344,7 +344,7 @@ def build_illustration_name_pattern(key: str) -> str:
     return rf"{re.escape(key)}_[0-9]+\.jpg"
 
 
-def _check_reading_paths(key: str, paths: Sequence[str]) -> None:
+def check_reading_paths(key: str, paths: Sequence[str]) -> None:
     if not re.fullmatch(PAGE_FILE_NAME, key):
         raise ReadingPathRefused(f"not the key of a page: {key!r}")
     escaped_key = re.escape(key)
@@ -453,7 +453,7 @@ class FilesystemLibrary:
     ) -> None:
         folder = self.document_dir(slug)
         markdown_path = f"pages/{key}.md"
-        _check_reading_paths(key, paths)
+        check_reading_paths(key, paths)
         replaced_names = _ReplacedNames(
             stored_files=_StoredFiles(Path(stored_page)),
             trash_folder=self._unique_trash_dir(f"{slug}-{timestamps.compact(self._clock.now())}-ocr-{key}"),
@@ -514,7 +514,7 @@ class FilesystemLibrary:
         self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
     ) -> Republication:
         folder = self.document_dir(slug)
-        _check_reading_paths(key, paths)
+        check_reading_paths(key, paths)
         restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root, should_replace_copies=True)
         _link_all_but_the_markdown(restored_names, folder, key, Path(stored_reading), paths)
         for name in self._list_standing_reading_names(slug, key):
@@ -527,7 +527,7 @@ class FilesystemLibrary:
         self, slug: str, key: str, stored_reading: PurePath, paths: Sequence[str], *, stored_page: PurePath
     ) -> tuple[str, ...]:
         folder = self.document_dir(slug)
-        _check_reading_paths(key, paths)
+        check_reading_paths(key, paths)
         restored_names = _RestoredNames(_StoredFiles(Path(stored_page)), self.root, should_replace_copies=False)
         _link_all_but_the_markdown(restored_names, folder, key, Path(stored_reading), paths)
         _link_the_markdown_last(restored_names, folder, key, Path(stored_reading), paths)

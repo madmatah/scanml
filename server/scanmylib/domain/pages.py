@@ -14,7 +14,13 @@ MIN_PAGE_NUMBER = 1
 MAX_PAGE_NUMBER = 9999
 MIN_SEQ = 0
 MAX_SEQ = 1_000_000
+PAGE_STATUSES = ("queued", "processing", "done", "error")
+PAGE_ROTATIONS_DEGREES = (0, 90, 180, 270)
 _PAGE_ID_PREFIX_LENGTHS = (8, 12, 16, 32)
+_COMPACT_MOMENT_LENGTH = len("YYYYMMDD-HHMMSS")
+#: The longest key that propose_page_keys makes: a longer one would make each publication of its document fail on a
+#: name longer than a filesystem takes.
+MAX_PAGE_KEY_LENGTH = _COMPACT_MOMENT_LENGTH + len("_") + max(_PAGE_ID_PREFIX_LENGTHS)
 
 
 @dataclass(frozen=True)

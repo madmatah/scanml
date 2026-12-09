@@ -271,6 +271,55 @@ class CurrentReadings:
     read_alone: list[ReadingRecord | None]
 
 
+#: Every row of a table that belongs to a book, by its primary key, each with every column of the table: a column that a
+#: later schema adds is read here without a change.
+ROWS_OF_A_BOOK_QUERIES = MappingProxyType(
+    {
+        "documents": "SELECT * FROM documents ORDER BY id",
+        "pages": "SELECT * FROM pages ORDER BY id",
+        "readings": "SELECT * FROM readings ORDER BY id",
+        "reading_files": "SELECT * FROM reading_files ORDER BY reading_id, path",
+    }
+)
+COLUMNS_LEFT_OUT_OF_A_BOOK = MappingProxyType(
+    {
+        "documents": frozenset({"layout"}),
+        "pages": frozenset(
+            {
+                "number",
+                "number_end",
+                "front_matter",
+                "number_source",
+                "page_label",
+                "duplicate_of",
+                "in_document",
+                "placement",
+                "rank",
+                "generation",
+            }
+        ),
+    }
+)
+
+
+def read_rows_kept_in_a_book(database: Database) -> dict[str, list[dict[str, object]]]:
+    return {
+        table: [
+            {column: row[column] for column in row.keys() if column not in COLUMNS_LEFT_OUT_OF_A_BOOK.get(table, ())}
+            for row in database.all(query)
+        ]
+        for table, query in ROWS_OF_A_BOOK_QUERIES.items()
+    }
+
+
+@dataclass(frozen=True)
+class RestoredBook:
+    described_rows: dict[str, list[dict[str, object]]]
+    restored_rows: dict[str, list[dict[str, object]]]
+    book: BookState
+    book_described_again: BookState | None
+
+
 class TestTheSqliteCatalog:
     class TestTheOpenTransactionMethod:
         class TestWhenItsBlockRaises:
@@ -1101,6 +1150,56 @@ class TestTheSqliteCatalog:
                     ),
                     (),
                 ]
+
+    class TestTheRestoreBookMethod:
+        class TestWhenTheBookThatADatabaseDescribesIsRestoredIntoAnother:
+            @pytest.fixture
+            def restored_book(self, tmp_path: Path) -> RestoredBook:
+                with contextlib.closing(Database(tmp_path / "described.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    add_example_page(catalog, FAILED_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+                    catalog.end_attempt(claim_the_next_page(catalog), FAILED_OUTCOME)
+                    insert_page(
+                        database,
+                        DOCUMENT_ID,
+                        UNREAD_PAGE_ID,
+                        status="queued",
+                        rank=0,
+                        captured_timestamp_seconds=LATER_CAPTURE_SECONDS,
+                    )
+                    catalog.update_page(FAILED_PAGE_ID, PageChanges(manual_number=MANUAL_NUMBER, excluded=True))
+                    catalog.update_page(NEW_PAGE_ID, PageChanges(rotation=QUARTER_TURN_DEGREES))
+                    catalog.set_page_positions({NEW_PAGE_ID: READ_PAGE_POSITION})
+                    catalog.touch_document(DOCUMENT_ID, LATER_MOMENT)
+                    described_rows = read_rows_kept_in_a_book(database)
+                    book = catalog.describe_book(DOCUMENT_ID)
+                if book is None:
+                    raise LookupError(f"no book {DOCUMENT_ID}")
+                with contextlib.closing(Database(tmp_path / "restored.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    catalog.restore_book(book)
+                    return RestoredBook(
+                        described_rows, read_rows_kept_in_a_book(database), book, catalog.describe_book(DOCUMENT_ID)
+                    )
+
+            def test_should_restore_each_row_but_layout_and_generation_so_that_a_column_missing_in_book_json_fails(
+                self, restored_book: RestoredBook
+            ) -> None:
+                row_counts = {table: len(rows) for table, rows in restored_book.described_rows.items()}
+                assert (row_counts, restored_book.restored_rows) == (
+                    {"documents": 1, "pages": 3, "readings": 2, "reading_files": 3},
+                    restored_book.described_rows,
+                )
+
+            def test_should_describe_the_restored_book_as_the_book_it_restored(
+                self, restored_book: RestoredBook
+            ) -> None:
+                assert restored_book.book_described_again == restored_book.book
 
     class TestWhenAClaimIsNoLongerCurrent:
         @pytest.fixture(params=CHANGES_UNDER_A_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_CLAIM])

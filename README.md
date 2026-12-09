@@ -240,8 +240,10 @@ It keeps the scan of each page and every result of its OCR, and the page's files
 are read-only, and so is any other name you linked one at: such a file is never edited in place. Each book's folder
 there, `.store/<document id>/`, also holds its `book.json`, which describes the book as the database holds it, its
 pages, their order, numbers and exclusions, and every result of their OCR, and names its files there by their hash:
-that folder is a complete export of the book. The api writes it again after each change of the book, and at each
-start where it is behind (`docs/ARCHITECTURE.md` > Each book's `book.json`). `document.md`
+that folder is a complete export of the book. The api writes it again after each change of the book, but a page's
+claim by the OCR and a failed attempt that it will retry, which wait for the next change of the book, and at each
+start where it is behind, and rebuilds a lost database from it ([Backup](#backup); `docs/ARCHITECTURE.md` > Each
+book's `book.json`). `document.md`
 takes the text of each page from `.store/`, not from the page's file in `pages/`: a file that you put in place of
 that one changes nothing of `document.md`, and the api moves it to the trash the next time it reads the page. A
 page's file that you delete from `scans/`, `pages/`, `images/` or `ocr/` comes back at the next change of its
@@ -277,7 +279,26 @@ hard links leaves it, becomes the hard link again, and so read-only. One line of
   whose text `.store/` lacks as `reading missing`, without a text, and the api's log names that page, until
   `.store/` is restored or the page is read again. The page's file in `pages/` stays as it is meanwhile.
 - `DATA_DIR/state`: the database (page order, manual settings) and the access token. Each deployment also copies it into
-  `DATA_DIR/backups/`.
+  `DATA_DIR/backups/`. A lost database is rebuilt from `.store/`: when the api starts on a database that holds no
+  document, it reads the `book.json` of each book there and restores every book, its pages, their order, numbers,
+  exclusions and rotations, and every result of their OCR, and the line `database rebuilt from the store in` of its
+  log counts what came back, the folders it refused and those without a `book.json`, each named with its reason in a
+  warning before it. A library whose folders hold no `book.json`, as a release from before it leaves them, comes back
+  empty, and that line is then a warning. It comes back at each start for as long as the database holds no document,
+  as after you delete every document of a library whose `.store/` keeps such folders: it says that none of them holds
+  a book to rebuild. Moving those folders out of the library, or adding a document, silences it. What a rebuild lacks:
+  - **the web sessions:** each browser signs in again, with the access token or a sign-in link. The token is not in
+    the database: a lost database leaves it, and the phone keeps working; a lost `DATA_DIR/state` loses it too, and
+    the phone is paired again;
+  - **the last moments before the loss:** a change that the api had not yet written into its book's `book.json`, a few
+    seconds' worth, or longer while that write fails, is missing; the files of such a page stay in `.store/`;
+  - **a refused `book.json`:** its book is left out. Once the file is repaired, or moved aside, stop the api, move the
+    database aside (`scanmylib.db`, with its `-wal` and `-shm`) and start it again, which rebuilds the whole library;
+    the api never rebuilds into a database that holds documents. A `book.json` of a newer version than the api reads
+    stops it at its start, with a message that names the file: run the release that wrote it, or move the file aside.
+
+  A database restored from a backup wins over every `book.json`: the api reads them only when its database holds no
+  document, and the next start writes each one again from the restored database.
 - `ANDROID_DIR/keystore`: the app's signing key. Without it, a new version of the app cannot update the installed one.
 
 Everything else can be downloaded again: the OCR sandbox by `ocr-setup` (`scripts/setup.sh` on a new installation,
@@ -373,7 +394,14 @@ of the pages' files. What then holds:
   newer release before the rollback keeps that newer text, with the page numbers and the rotation of the restored
   database, until it is read again.
 - **A page or a document deleted under the older release** keeps its scan and every result of its OCR in `.store/`,
-  which the database does not name either: emptying the trash does not free their place on the disk.
+  which the database does not name either: emptying the trash does not free their place on the disk. Should the
+  database be lost later, a document deleted so, whose folder of `.store/` keeps its `book.json`, comes back with the
+  rebuild, and is deleted again from the web UI.
+- **Each book's `book.json`** is not kept up to date while the older release runs, which writes none. The database
+  wins: the first start of a release that writes it writes every `book.json` of the documents that the database holds
+  again from it, and what a newer `book.json` said beyond it, such as the pages added after the backup that the
+  rollback put back, is replaced, while their files stay in `.store/`, which the database does not name. A document
+  created after that backup keeps its `book.json` as an export, and comes back only with a lost database's rebuild.
 - **To stay on the older release for good,** the files of `scans/`, `pages/`, `images/` and `ocr/` stay read-only
   until their owner changes their permission. `.store/` can be removed without touching a document's folder, since
   each file there keeps its content under its own name: what goes with `.store/` is the earlier results of the pages.

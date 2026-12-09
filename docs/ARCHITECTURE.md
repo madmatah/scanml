@@ -275,8 +275,9 @@ updated: 2026-10-12T20:00:00+02:00
 Each document's folder of the store holds a `book.json` that says all that the database holds of the document: its
 metadata, its pages with their state, the readings of each page with what they were read with, and which one is
 current. It names the store's files, by path, SHA-256 and size, and holds none of them, so that the store describes
-itself and a book's folder of the store, with its `book.json`, is a complete export of the book. No api reads it yet:
-rebuilding a lost database from it is planned. `server/tests/book_file_version_1.json` is an example of version 1.
+itself and a book's folder of the store, with its `book.json`, is a complete export of the book, from which a lost
+database is rebuilt ([The rebuild of a lost database](#the-rebuild-of-a-lost-database)).
+`server/tests/book_file_version_1.json` is an example of version 1.
 
 - **One JSON object,** UTF-8, indented by two spaces with a final line end, as `document.json` is, so that a person
   reads it. `format` (`scanmylib-book`) and `version` say what it is, wherever it is copied.
@@ -323,6 +324,45 @@ never removed nor given another meaning. A reader refuses a file of a newer vers
 that skipped the fields it does not know would drop them for good at its next write, and ignores a field it does not
 know in a file of its own version or an older one. Each version keeps its example in the api's tests, which every
 later reader reads.
+
+#### The rebuild of a lost database
+
+At its start, once the database is open and before anything reads it, the api rebuilds the database when it holds no
+document and the store holds a folder: a new library has none, and rebuilds and logs nothing. It reads every folder of
+`.store/` first, each `book.json` in a thread, then restores every book it takes in one transaction, so that a stop
+leaves an empty database, which the next start rebuilds again; the start then computes each document's layout,
+queues again a page that was being read, assembles every document and reconciles the store, as on any database. The
+files of the store are not hashed again: the guard on a page's stored files, which compares their sizes each time a
+name is published, applies to the rebuilt rows as to any other.
+
+A `book.json` lies in the library, which others write, so the api reads it as input from outside the program. It
+reads a regular file only, without following a link, of at most 128 MiB, standard JSON in UTF-8 (no `NaN`, no
+`Infinity`, no number beyond what a float holds), of format `scanmylib-book`; every field of the type that the format
+gives it; the ids lowercase hyphenated UUIDs, the document's its folder's name; the slug lowercase ASCII words joined
+by dashes, of at most 128 characters; the key one that the store names files after, of at most 48 characters; the
+scan's extension `jpg`, `png` or `webp`; each file of a reading one of the page's, whose name takes at most 255 bytes,
+once in its reading; each SHA-256 64 lowercase hexadecimal digits; the kind, the status and the rotations among their
+values; each key, page id and reading id once in the book; and the current reading one of the page's. A folder whose
+`book.json` fails any of these, or cannot be read or parsed, or whose name is not an id, is logged as a warning with
+its reason, left as it is, and counted as refused; a folder without a `book.json`, as a release from before it leaves
+one, is logged and counted too; the other books are rebuilt. A `book.json` of a newer version than the api reads
+stops the start before anything is restored, with a message that names the file and says to run the release that
+wrote it, or to move the file aside: an api that skipped what it does not know would rebuild without it, then write
+every `book.json` again without it.
+
+One line of the log sums it up, `database rebuilt from the store in <s> s: <n> document(s), <n> page(s), <n>
+reading(s), <n> folder(s) refused, <n> folder(s) without a book.json`, a warning when no document was rebuilt. To
+rebuild again once a refused file is repaired, stop the api and move the database aside. A rebuilt database holds no
+web session, and every browser signs in again; the access token, which lies beside the database and not in it, is
+kept. A change committed after the last write of its `book.json`, in the assembly's delay or while a failed write waits
+for its retry, is not in the `book.json` that a rebuild reads; the files of such a page stay in the store, where no
+row names them.
+
+The database wins over `book.json`: `book.json` is read only when the database holds no document. A database put
+back from a backup, as a deployment's rollback puts it, or one that an older release changed, which writes no
+`book.json`, is the state that the next start writes into every `book.json` it holds, and a document that it does not
+hold, created after its backup, keeps its folder of the store and its `book.json` as they are, an export, counted
+among the folders that no row names. While an older release runs, `book.json` is not kept up to date.
 
 ## Page numbering & ordering (out-of-order, multi-session scanning)
 

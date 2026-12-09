@@ -308,10 +308,13 @@ class SqliteCatalog:
                 reading.created_at.timestamp(),
             ),
         )
-        for file in reading.files:
+        self._insert_reading_files(reading.id, reading.files)
+
+    def _insert_reading_files(self, reading_id: str, files: tuple[ReadingFile, ...]) -> None:
+        for file in files:
             self._database.execute(
                 "INSERT INTO reading_files (reading_id, path, sha256, size_bytes) VALUES (?, ?, ?, ?)",
-                (reading.id, file.path, file.sha256, file.size_bytes),
+                (reading_id, file.path, file.sha256, file.size_bytes),
             )
 
     def get_reading(self, reading_id: str) -> ReadingRecord | None:
@@ -378,6 +381,91 @@ class SqliteCatalog:
             document=_build_book_document(document_row),
             pages=tuple(_build_book_page(row, tuple(readings_by_page[row["id"]])) for row in page_rows),
         )
+
+    def restore_book(self, book: BookState) -> None:
+        with self._database.transaction():
+            self._restore_document(book.document)
+            for page in book.pages:
+                self._restore_page(book.document.id, page)
+            for page in book.pages:
+                for reading in page.readings:
+                    self._restore_reading(page.id, reading)
+            for page in book.pages:
+                if page.current_reading_id is not None:
+                    self._database.execute(
+                        "UPDATE pages SET reading_id = ? WHERE id = ?", (page.current_reading_id, page.id)
+                    )
+
+    def _restore_document(self, document: BookDocument) -> None:
+        self._database.execute(
+            "INSERT INTO documents (id, slug, title, author, kind, notes, unwarp,"
+            " created_at, updated_at, updated_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                document.id,
+                document.slug,
+                document.title,
+                document.author,
+                document.kind,
+                document.notes,
+                int(document.unwarp),
+                document.created_at,
+                document.updated_at,
+                document.updated_at_unix_seconds,
+            ),
+        )
+
+    def _restore_page(self, document_id: str, page: BookPage) -> None:
+        self._database.execute(
+            "INSERT INTO pages (id, document_id, key, scan_ext, session_id, seq, captured_at, captured_ts,"
+            " uploaded_at, uploaded_ts, width, height, status, error, attempts, rotation, excluded, hint_number,"
+            " manual_number, detected_numbers, ocr, position, scan_sha256, scan_size_bytes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                page.id,
+                document_id,
+                page.key,
+                page.scan_extension,
+                page.session_id,
+                page.seq,
+                page.captured_at,
+                page.captured_at_unix_seconds,
+                page.uploaded_at,
+                page.uploaded_at_unix_seconds,
+                page.width,
+                page.height,
+                page.status,
+                page.error,
+                page.attempts,
+                page.rotation,
+                int(page.excluded),
+                page.hint_number,
+                page.manual_number,
+                json.dumps(list(page.detected_numbers)),
+                _encode_summary(page.ocr),
+                page.position,
+                None if page.scan_record is None else page.scan_record.sha256,
+                None if page.scan_record is None else page.scan_record.size_bytes,
+            ),
+        )
+
+    def _restore_reading(self, page_id: str, reading: BookReading) -> None:
+        self._database.execute(
+            "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
+            " detected_numbers, summary, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                reading.id,
+                page_id,
+                reading.engine.name,
+                reading.engine.model,
+                reading.engine.pipeline_version,
+                reading.rotation,
+                json.dumps(list(reading.detected_numbers)),
+                _encode_summary(reading.summary),
+                reading.created_at,
+                reading.created_at_unix_seconds,
+            ),
+        )
+        self._insert_reading_files(reading.id, reading.files)
 
 
 def _build_book_document(row: sqlite3.Row) -> BookDocument:

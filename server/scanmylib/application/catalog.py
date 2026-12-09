@@ -26,12 +26,15 @@ for reading again, with its error and its attempts cleared, under a new generati
 current; it keeps its current reading. Describing a book gives all that the catalog holds of a document but what the
 layout computes from the rest and the generation of its pages, which only tells a claim of the running api from a
 later change: its pages in the order of the list of its pages, each with all its readings, by their moment of
-creation, then by id, and the files of each reading by their path; a document that does not exist describes as None. A
-transaction's changes take effect together when its block ends, or none of them when it raises, and a transaction
-opened inside another joins it. The catalog is called from the event loop's thread only, and nothing is awaited inside
-a transaction, so that a transaction is atomic for the other coroutines.
+creation, then by id, and the files of each reading by their path; a document that does not exist describes as None.
+Restoring a book records all that it describes, as it describes it, so that describing it again gives the same book:
+its pages, each under a new generation, and their readings with their files, each page with its current reading; what
+the layout computes from the rest is left to the next layout stored. A transaction's changes take effect together when
+its block ends, or none of them when it raises, and a transaction opened inside another joins it. The catalog is called
+from the event loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic for the
+other coroutines.
 
-Two ports share this contract, so that each holds only what its client calls.
+Three ports share this contract, so that each holds only what its client calls.
 """
 
 from __future__ import annotations
@@ -137,3 +140,9 @@ class ReconciledCatalog(Protocol):
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_reading_ids(self, page_id: str) -> list[str]: ...
     def describe_book(self, document_id: str) -> BookState | None: ...
+
+
+class RebuiltCatalog(Protocol):
+    def open_transaction(self) -> AbstractContextManager[None]: ...
+    def list_document_ids(self) -> list[str]: ...
+    def restore_book(self, book: BookState) -> None: ...

@@ -9,6 +9,7 @@ UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _UUID = re.compile(UUID_PATTERN)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _NON_SLUG = re.compile(r"[^a-z0-9]+")
+_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _SLUG_MAX_LENGTH = 60
 
 
@@ -42,6 +43,11 @@ def slugify(title: str) -> str:
     if len(slug) > _SLUG_MAX_LENGTH:
         slug = slug[:_SLUG_MAX_LENGTH].rsplit("-", 1)[0] or slug[:_SLUG_MAX_LENGTH]
     return slug or "document"
+
+
+def is_slug(value: str) -> bool:
+    """The shape of every slug that slugify makes and a suffix keeps: lowercase ASCII words joined by single dashes."""
+    return bool(_SLUG.fullmatch(value))
 
 
 def collation_key(value: str) -> str:

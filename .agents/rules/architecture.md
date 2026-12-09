@@ -93,6 +93,16 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
     takes the name between the last look at the copy and the rename is replaced. That moment is accepted, since
     closing it would leave the page's name missing for a moment, where this replacement never leaves the name without
     a file. So no other code compares contents to remove a name: a publication sends such a copy to the trash.
+
+  The api's own files in `LIBRARY_DIR/.database-copies/`, the folder of the database's copies, which holds no
+  document, go without the trash in two cases only, each matched by its exact name at the folder's top level and never
+  reached through a symbolic link, since the api wrote them and neither holds what no other file does:
+  - **the unfinished copy at its aside name, `unfinished-copy.partial`,** which a stopped api left there, or which a
+    copy that failed discards: it is no copy yet;
+  - **a copy that a newer copy replaces under the same name,** when both are taken within the same second: the newer
+    holds all the older held.
+
+  SQLite's own files never stand there, since the copy is built in the state directory, so the rule names none.
 - **The output of the library is derived from the store, and never a source.** The output is what agents read: each
   document's folder, `INDEX.md` and `library.json`. The api writes its own files there from the database and from the
   store, `LIBRARY_DIR/.store/`, and puts back the ones that are missing; no code builds what it writes in the output

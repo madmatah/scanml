@@ -14,7 +14,9 @@ Every mutation goes through `LibraryService`:
   debounced background batch (`schedule`), or immediately via `flush`;
 * each rewrite of a document first puts back the names that its pages lost
   in its folder, under the document's lock, except in a document one of whose
-  completions was canceled, whose names wait for the next start of the api.
+  completions was canceled, whose names wait for the next start of the api;
+* each rewrite of a document then writes its book.json from the catalog,
+  whatever its publication raised, so that neither keeps the other behind.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from ..domain.records import (
     PageUpload,
     ScanRecord,
 )
+from .book_files import BookFiles
 from .catalog import Catalog, NewPage, NewReading, QueueCounts
 from .clock import Clock
 from .debounce import DebouncedBatch
@@ -67,6 +70,7 @@ class LibraryService:
         catalog: Catalog,
         files: LibraryFiles,
         store: Store,
+        book_files: BookFiles,
         thumbnails: Thumbnails,
         publisher: Publisher,
         clock: Clock,
@@ -77,6 +81,7 @@ class LibraryService:
         self._catalog = catalog
         self._files = files
         self._store = store
+        self._book_files = book_files
         self._thumbnails = thumbnails
         self._clock = clock
         self._scan_images = scan_images
@@ -558,10 +563,29 @@ class LibraryService:
                 if document is None:  # deleted meanwhile: its folder is in the trash
                     continue
                 pages = self.list_pages(document_id)
-                if document_id in self._documents_with_a_canceled_completion:
-                    await asyncio.to_thread(self._publisher.write_document, document, pages)
-                else:
-                    current_readings = self._catalog.list_current_readings(document_id)
-                    await asyncio.to_thread(self._publisher.publish_document, document, pages, current_readings)
+                try:
+                    if document_id in self._documents_with_a_canceled_completion:
+                        await asyncio.to_thread(self._publisher.write_document, document, pages)
+                    else:
+                        current_readings = self._catalog.list_current_readings(document_id)
+                        await asyncio.to_thread(self._publisher.publish_document, document, pages, current_readings)
+                finally:
+                    # A canceled assembly schedules the next one rather than write the book.json: a failure of its
+                    # write would replace the cancellation, which a request that flushes the assembly awaits, and the
+                    # batch has already forgotten the document.
+                    if _is_being_canceled():
+                        self._assembly.schedule(document_id)
+                    else:
+                        await self._write_book(document_id)
         if index:
             await asyncio.to_thread(self._publisher.write_index, self.list_documents())
+
+    async def _write_book(self, document_id: str) -> None:
+        book = self._catalog.describe_book(document_id)
+        if book is not None:
+            await asyncio.to_thread(self._book_files.write_book, book)
+
+
+def _is_being_canceled() -> bool:
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0

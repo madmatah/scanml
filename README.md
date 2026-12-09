@@ -237,7 +237,11 @@ document. Keep your notes elsewhere.
 The library also holds `.store/`, a hidden folder that belongs to the api: do not edit, move or remove what it holds.
 It keeps the scan of each page and every result of its OCR, and the page's files in `scans/`, `pages/`, `images/` and
 `ocr/` are those same files under a second name (hard links), so each takes its place on the disk once. Both names
-are read-only, and so is any other name you linked one at: such a file is never edited in place. `document.md`
+are read-only, and so is any other name you linked one at: such a file is never edited in place. Each book's folder
+there, `.store/<document id>/`, also holds its `book.json`, which describes the book as the database holds it, its
+pages, their order, numbers and exclusions, and every result of their OCR, and names its files there by their hash:
+that folder is a complete export of the book. The api writes it again after each change of the book, and at each
+start where it is behind (`docs/ARCHITECTURE.md` > Each book's `book.json`). `document.md`
 takes the text of each page from `.store/`, not from the page's file in `pages/`: a file that you put in place of
 that one changes nothing of `document.md`, and the api moves it to the trash the next time it reads the page. A
 page's file that you delete from `scans/`, `pages/`, `images/` or `ocr/` comes back at the next change of its

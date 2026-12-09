@@ -52,9 +52,9 @@ compose with production's `.env` only.
 
 1. The phone captures pages from one of three sources: the ML Kit document scanner (auto-crop; retouching level set in the app: none / filters / full), the app's own camera (CameraX, one tap per page, original full-resolution JPEG, no processing), or photos imported from the gallery (system photo picker, ordered by EXIF capture time, uploaded untouched). Each page gets a client UUID (`page_id`), a `session_id` (one per scanner launch), a `seq` (order in the session), `captured_at`, and optionally a `page_number_hint`.
 2. Pages are stored in the app's private storage and uploaded by a WorkManager job when the PC is reachable (offline-first; retries with backoff; idempotent on `page_id`).
-3. The api writes the original into its store, at `.store/<document id>/<page id>/scan.<ext>`, read-only and synced to the disk, publishes it in `<doc>/scans/` as a hard link to that file, makes a thumbnail, then inserts a `queued` page row with the hash and the size of the scan: a row never names a file that is not there. The store never overwrites a file: a scan sent again keeps the file the store holds, and where the store holds another scan under the page's id, for a page that no row names, as a page deleted while an earlier release ran on the library and then sent again by the phone, the page's whole store folder moves to the trash first, as a deleted page's does (`.trash/<slug>-<timestamp>-page-<key>/store/<document id>/<page id>/`), and the scan is then written. The row's commit is synced to the disk too (SQLite's `synchronous = FULL`), so that a page whose receipt the phone got, and which the phone will not send again, survives a power loss.
+3. The api writes the original into its store, at `.store/<document id>/<page id>/scan.<ext>`, read-only and synced to the disk, publishes it in `<doc>/scans/` as a hard link to that file, makes a thumbnail, then inserts a `queued` page row with the hash and the size of the scan: a row never names a file that is not there. The store never overwrites a file but each document's `book.json` ([Each book's `book.json`](#each-books-bookjson)): a scan sent again keeps the file the store holds, and where the store holds another scan under the page's id, for a page that no row names, as a page deleted while an earlier release ran on the library and then sent again by the phone, the page's whole store folder moves to the trash first, as a deleted page's does (`.trash/<slug>-<timestamp>-page-<key>/store/<document id>/<page id>/`), and the scan is then written. The row's commit is synced to the disk too (SQLite's `synchronous = FULL`), so that a page whose receipt the phone got, and which the phone will not send again, survives a power loss.
 4. The api's single OCR loop sends the image (EXIF-transposed, rotated if requested, re-encoded, metadata stripped) to the sandbox over the Unix socket. The sandbox lazily starts vLLM + the pipeline worker on first use and unloads them (freeing VRAM) after `OCR_IDLE_UNLOAD_S` of inactivity.
-5. The api validates the result and keeps it as a reading of the page: it writes its files into the store, in a folder of their own, `.store/<document id>/<page id>/readings/<reading id>/`, read-only and synced to the disk, the Markdown last; publishes each in the document's folder as a hard link to the store's file (`images/<key>_<n>.jpg` and `ocr/<key>.json`, then, once it has removed the page's names that the reading lacks, such as an illustration it does not have, `pages/<key>.md`, last); then records, in one transaction, the reading with the hash and the size of each file, the name, the model and the pipeline version that the result declares of its engine, the rotation, the detected page numbers and the summary, and makes it the page's current reading. A row never names a reading that was not published. Reading a page again adds a reading and removes none: a name of the page that is a hard link to a file of the page's store folder, as an earlier reading's is, is replaced at once or removed without the trash, since the store keeps that file, and anything else found at one of the page's names, a copy of the same content and a symbolic link included, moves to the trash first, to one folder for the publication. On a page that has a current reading, the Markdown's name goes from that reading's file to the new one's at once, so that the page shows a text at every moment. On a page that has none, the api first takes away the Markdown found at the name, as a result dropped because the page changed meanwhile leaves one, so that the Markdown's presence means that the page's output is one whole reading. When the publication or that transaction fails on a page that has a reading, the api publishes that reading again before it reports the failure, so that the document's folder shows the reading the row names; it does not when the completion is canceled, as at a shutdown, since the canceled publication may still be writing, and for the same reason no assembly puts a name back in that document until the api stops. The folder of a failed attempt stays in the store, where no row names it, and so does that of a result dropped because the page changed meanwhile, whose files stay at the page's names until the next assembly of the document gives those names back to the page's current reading, or the page's next reading replaces them. The api then re-assembles the document: it puts back the names that the document's pages lost in its folder, then writes `document.md` and `document.json`, with the text of each page as the store keeps it, the Markdown of the page's current reading, and the library index (`INDEX.md`, `library.json`).
+5. The api validates the result and keeps it as a reading of the page: it writes its files into the store, in a folder of their own, `.store/<document id>/<page id>/readings/<reading id>/`, read-only and synced to the disk, the Markdown last; publishes each in the document's folder as a hard link to the store's file (`images/<key>_<n>.jpg` and `ocr/<key>.json`, then, once it has removed the page's names that the reading lacks, such as an illustration it does not have, `pages/<key>.md`, last); then records, in one transaction, the reading with the hash and the size of each file, the name, the model and the pipeline version that the result declares of its engine, the rotation, the detected page numbers and the summary, and makes it the page's current reading. A row never names a reading that was not published. Reading a page again adds a reading and removes none: a name of the page that is a hard link to a file of the page's store folder, as an earlier reading's is, is replaced at once or removed without the trash, since the store keeps that file, and anything else found at one of the page's names, a copy of the same content and a symbolic link included, moves to the trash first, to one folder for the publication. On a page that has a current reading, the Markdown's name goes from that reading's file to the new one's at once, so that the page shows a text at every moment. On a page that has none, the api first takes away the Markdown found at the name, as a result dropped because the page changed meanwhile leaves one, so that the Markdown's presence means that the page's output is one whole reading. When the publication or that transaction fails on a page that has a reading, the api publishes that reading again before it reports the failure, so that the document's folder shows the reading the row names; it does not when the completion is canceled, as at a shutdown, since the canceled publication may still be writing, and for the same reason no assembly puts a name back in that document until the api stops. The folder of a failed attempt stays in the store, where no row names it, and so does that of a result dropped because the page changed meanwhile, whose files stay at the page's names until the next assembly of the document gives those names back to the page's current reading, or the page's next reading replaces them. The api then re-assembles the document: it puts back the names that the document's pages lost in its folder, then writes `document.md` and `document.json`, with the text of each page as the store keeps it, the Markdown of the page's current reading, and the library index (`INDEX.md`, `library.json`). After that publication, and whatever it raised, it writes the document's `book.json` in its folder of the store from the database; an assembly canceled meanwhile, as by a request that awaited it and went away, leaves it to the next assembly of the document, which it schedules.
 
 ## Library layout (LIBRARY_DIR) — the deliverable for agents
 
@@ -69,13 +69,15 @@ ScanMyLib/
       store/<document-id>/
     <slug>-<time>-page-<key>/   # a deleted page: its files, under their paths in its document's folder
       store/<document-id>/<page-id>/  # and the folder that the store kept for it
-  .store/                       # the api's own: what it keeps of each page, under ids, read-only
-    <document-id>/<page-id>/
-      scan.<ext>                # the scan of the page, as received from the phone
-      readings/<reading-id>/    # one OCR result of the page, laid out as a document's folder is for one page
-        pages/<key>.md
-        images/<key>_<n>.jpg
-        ocr/<key>.json
+  .store/                       # the api's own: what it keeps of each book and each page, under ids
+    <document-id>/
+      book.json                 # all that the database holds of the book: its export, rewritten at each assembly
+      <page-id>/
+        scan.<ext>              # the scan of the page, as received from the phone, read-only
+        readings/<reading-id>/  # one OCR result of the page, laid out as a document's folder is for one page
+          pages/<key>.md        # read-only, as every file of a reading
+          images/<key>_<n>.jpg
+          ocr/<key>.json
   <slug>/                       # one folder per document, slug from title at creation (stable)
     document.md                 # assembled Markdown: YAML front matter + pages in reading order
     document.json               # metadata + ordered page list + coverage/gaps (+ per-page info)
@@ -263,6 +265,59 @@ updated: 2026-10-12T20:00:00+02:00
 <!-- scan … -->
 …
 ```
+
+### Each book's `book.json`
+
+Each document's folder of the store holds a `book.json` that says all that the database holds of the document: its
+metadata, its pages with their state, the readings of each page with what they were read with, and which one is
+current. It names the store's files, by path, SHA-256 and size, and holds none of them, so that the store describes
+itself and a book's folder of the store, with its `book.json`, is a complete export of the book. No api reads it yet:
+rebuilding a lost database from it is planned. `server/tests/book_file_version_1.json` is an example of version 1.
+
+- **One JSON object,** UTF-8, indented by two spaces with a final line end, as `document.json` is, so that a person
+  reads it. `format` (`scanmylib-book`) and `version` say what it is, wherever it is copied.
+- **`document`** holds the document's row; **`pages`** its pages in the database's order, the reading order first, each
+  with its scan (`extension`, and `sha256` and `size_bytes`, both null until the scan is in the store, as on a page of
+  a library written before it), its state, its detected numbers, its `ocr` summary, its `current_reading_id`, null
+  when it has none, and all its readings, the current one and the earlier ones, by their moment then by id. Each
+  reading holds the identity that its result declared of its engine, the rotation it was read at, null when unknown,
+  its detected numbers, its summary, and its files by path in the reading's folder, with their SHA-256 and size.
+- **The fields keep the names that the database and the HTTP API give them** (`width`, `height`, `rotation`,
+  `duration_s`), and a field that neither names carries its unit (`size_bytes`, `*_unix_seconds`). Each moment is
+  written as the database keeps it: the text that the API shows, and, where the database also keeps a number, that
+  number to the full precision of a float (`*_at_unix_seconds`), since it orders the library's list, the pages captured
+  in the same second and the OCR queue, which text to the second would change.
+- **What the database computes from the rest is left out:** the layout of the document, the columns of each page that
+  the reading order fills (its number, label, placement, rank and the like), which the api computes again at each
+  start, and the generation of a page, which only tells a claim of the running api from a later change of its page.
+- **The same state gives the same bytes:** the fields in a fixed order, the pages, the readings and their files in the
+  orders above.
+
+It is written from the database, after each change commits, but the states that a page only passes through in its OCR:
+its claim by the OCR loop and a failed attempt that the loop will retry commit no assembly, and reach its `book.json`
+with the next assembly of its document, so that a page rebuilt before then may get its retries again. The assembly of
+the document that follows every change of
+a book writes it after the document's output, and whatever that publication raised, so that neither keeps the other
+behind; a write that fails leaves the document to the assembly's retries, as a failed publication does. The order of
+writes is the files, then the row, then `book.json`. A start assembles every document, so a `book.json` that a stop
+between a commit and its write left behind, or that a release which writes none did not keep up, says the database's
+state again after the next start. The write compares bytes first: a `book.json` that already says the state is not
+written again, so a start rewrites nothing in a library that is up to date and no sync or backup tool reads every book
+again. Otherwise it is written aside, synced, renamed over the last one, and its folder synced: a reader finds the old
+file or the new one, and the new one survives a power loss. It is the one file of the store that is replaced, and it
+is not read-only, since no name of the output shares it. A name that cannot be read as a regular file, such as a file
+that another user copied in, counts as different and is replaced, and a symbolic link at the name is replaced, never
+followed. A stop between the write aside and the rename leaves a `.book.json.*.tmp` file beside it, which no listing
+of the store takes for a page. A document whose id the store builds no path from gets no `book.json`, and each
+assembly logs it. A deleted document's `book.json` goes to the trash with its folder of the store, as its last
+assembly wrote it.
+
+`version` is 1. A later addition to a book's state adds fields and raises the version by one, and its reader reads
+every earlier version, a field that an older file lacks being read as the state an api of that version had; a field is
+never removed nor given another meaning. A reader refuses a file of a newer version than its own, since an older api
+that skipped the fields it does not know would drop them for good at its next write, and ignores a field it does not
+know in a file of its own version or an older one. Each version keeps its example in the api's tests, which every
+later reader reads.
 
 ## Page numbering & ordering (out-of-order, multi-session scanning)
 

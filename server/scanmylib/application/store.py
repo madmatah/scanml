@@ -61,8 +61,10 @@ invalid bytes replaced, and None when the store keeps no regular file there.
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
 already holds raises StoreHoldsTheReading; each changes nothing. A file of the store is read-only, so that no write
-through another of its names changes it. Another failure of the disk raises OSError, and may leave a part of a reading
-in its folder.
+through another of its names changes it. The one exception is each document's book.json, beside the folders of its
+pages, which the book files replace (application/book_files.py): it has no second name, and holds nothing but what the
+database says. Listing the folders of the store never takes it for a page. Another failure of the disk raises OSError,
+and may leave a part of a reading in its folder.
 
 Four ports share this contract, each with what its client calls: Store, for the library that receives and reads the
 pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that

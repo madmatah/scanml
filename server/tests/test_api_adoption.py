@@ -31,6 +31,7 @@ from support import (
     select_messages,
     select_summaries,
     wait_for,
+    wait_until_assembled,
 )
 from version_2_library import (
     Version2Document,
@@ -346,8 +347,10 @@ def library_stopped_between_two_books(tmp_path_factory: pytest.TempPathFactory) 
             released.set()
     scans_once_stopped = [capture_scan(settings, document, page) for document, page in pages]
     reading_ids_once_stopped = [read_page_record(settings, page.id).reading_id for _, page in pages]
-    with capturing_the_reconciliation_s_log() as records, running_api(directory):
+    with capturing_the_reconciliation_s_log() as records, running_api(directory) as api:
         wait_for(lambda: select_summaries(records))
+        for document in TWO_BOOKS:
+            wait_until_assembled(api.client, document.id)
     return LibraryStoppedBetweenTwoBooks(
         scans_once_stopped=scans_once_stopped,
         scans_once_restarted=[capture_scan(settings, document, page) for document, page in pages],
@@ -701,18 +704,23 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
                     compute_scan_record(PAGE_OF_THE_SECOND_BOOK),
                 ]
 
-            def test_should_keep_one_scan_and_one_reading_for_each_page_in_the_store_and_nothing_else(
+            def test_should_keep_one_scan_and_one_reading_for_each_page_and_each_book_s_book_json_and_nothing_else(
                 self, library_stopped_between_two_books: LibraryStoppedBetweenTwoBooks
             ) -> None:
                 pages = [(document, page) for document in TWO_BOOKS for page in document.pages]
                 reading_ids = library_stopped_between_two_books.reading_ids_once_restarted
                 assert library_stopped_between_two_books.stored_paths_once_restarted == sorted(
-                    f"{document.id}/{page.id}/{stored_path}"
-                    for (document, page), reading_id in zip(pages, reading_ids, strict=True)
-                    for stored_path in (
-                        "scan.jpg",
-                        *(f"readings/{reading_id}/{path}" for path in page.files if path != page.scan_path),
-                    )
+                    [
+                        *(f"{document.id}/book.json" for document in TWO_BOOKS),
+                        *(
+                            f"{document.id}/{page.id}/{stored_path}"
+                            for (document, page), reading_id in zip(pages, reading_ids, strict=True)
+                            for stored_path in (
+                                "scan.jpg",
+                                *(f"readings/{reading_id}/{path}" for path in page.files if path != page.scan_path),
+                            )
+                        ),
+                    ]
                 )
 
             def test_should_keep_the_reading_of_the_first_book_as_recorded_before_the_stop(

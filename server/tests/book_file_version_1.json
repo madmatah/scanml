@@ -1,0 +1,145 @@
+{
+  "format": "scanmylib-book",
+  "version": 1,
+  "document": {
+    "id": "0a000000-0000-4000-8000-000000000000",
+    "slug": "sample-cafe-guide",
+    "title": "Sample Café Guide",
+    "author": "Jane Doe",
+    "kind": "book",
+    "notes": "Bought second-hand.\nThe cover is torn.",
+    "unwarp": true,
+    "created_at": "2026-12-09T10:00:00+01:00",
+    "updated_at": "2026-12-09T10:05:00+01:00",
+    "updated_at_unix_seconds": 1796807100.123456
+  },
+  "pages": [
+    {
+      "id": "1a000000-0000-4000-8000-000000000000",
+      "key": "20261209-100102_1a000000",
+      "scan": {
+        "extension": "jpg",
+        "sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "size_bytes": 123456
+      },
+      "width": 3000,
+      "height": 4000,
+      "session_id": "5e000000-0000-4000-8000-000000000000",
+      "seq": 0,
+      "captured_at": "2026-12-09T10:01:02+01:00",
+      "captured_at_unix_seconds": 1796806862.5,
+      "uploaded_at": "2026-12-09T10:01:10+01:00",
+      "uploaded_at_unix_seconds": 1796806870.25,
+      "status": "done",
+      "error": null,
+      "attempts": 0,
+      "rotation": 90,
+      "excluded": false,
+      "hint_number": 11,
+      "manual_number": 12,
+      "position": 12.5,
+      "detected_numbers": [
+        "12"
+      ],
+      "ocr": {
+        "engine": "example-ocr",
+        "model": "ExampleOCR-1",
+        "duration_s": 3.2,
+        "at": "2026-12-09T10:03:00+01:00",
+        "images": 1,
+        "chars": 1800
+      },
+      "current_reading_id": "4b000000-0000-4000-8000-000000000000",
+      "readings": [
+        {
+          "id": "4a000000-0000-4000-8000-000000000000",
+          "engine": {
+            "name": null,
+            "model": null,
+            "pipeline_version": null
+          },
+          "rotation": null,
+          "detected_numbers": [],
+          "summary": null,
+          "created_at": "2026-12-09T10:01:30+01:00",
+          "created_at_unix_seconds": 1796806890.0,
+          "files": [
+            {
+              "path": "pages/20261209-100102_1a000000.md",
+              "sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+              "size_bytes": 1500
+            }
+          ]
+        },
+        {
+          "id": "4b000000-0000-4000-8000-000000000000",
+          "engine": {
+            "name": "example-ocr",
+            "model": "ExampleOCR-1",
+            "pipeline_version": "1.0"
+          },
+          "rotation": 90,
+          "detected_numbers": [
+            "12"
+          ],
+          "summary": {
+            "engine": "example-ocr",
+            "model": "ExampleOCR-1",
+            "duration_s": 3.2,
+            "at": "2026-12-09T10:03:00+01:00",
+            "images": 1,
+            "chars": 1800
+          },
+          "created_at": "2026-12-09T10:03:00+01:00",
+          "created_at_unix_seconds": 1796806980.75,
+          "files": [
+            {
+              "path": "images/20261209-100102_1a000000_1.jpg",
+              "sha256": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+              "size_bytes": 20480
+            },
+            {
+              "path": "ocr/20261209-100102_1a000000.json",
+              "sha256": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+              "size_bytes": 4096
+            },
+            {
+              "path": "pages/20261209-100102_1a000000.md",
+              "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+              "size_bytes": 1800
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1b000000-0000-4000-8000-000000000000",
+      "key": "20261209-095800_1b000000",
+      "scan": {
+        "extension": "png",
+        "sha256": null,
+        "size_bytes": null
+      },
+      "width": 2480,
+      "height": 3508,
+      "session_id": null,
+      "seq": null,
+      "captured_at": "2026-12-09T09:58:00+01:00",
+      "captured_at_unix_seconds": 1796806680.0,
+      "uploaded_at": "2026-12-09T10:00:15+01:00",
+      "uploaded_at_unix_seconds": 1796806815.0,
+      "status": "error",
+      "error": "OCR failed: the sandbox did not answer in time",
+      "attempts": 3,
+      "rotation": 0,
+      "excluded": true,
+      "hint_number": null,
+      "manual_number": null,
+      "position": null,
+      "detected_numbers": [],
+      "ocr": null,
+      "current_reading_id": null,
+      "readings": []
+    }
+  ]
+}

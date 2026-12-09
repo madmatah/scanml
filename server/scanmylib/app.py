@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from .adapters.filesystem.book_files import FilesystemBookFiles
 from .adapters.filesystem.library_files import FilesystemLibrary
 from .adapters.filesystem.store import FilesystemStore
 from .adapters.filesystem.thumbnails import FilesystemThumbnails
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             catalog,
             files,
             store,
+            FilesystemBookFiles(store),
             thumbnails,
             Publisher(files, store, clock),
             clock,

@@ -9,7 +9,7 @@ import hashlib
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 
@@ -238,10 +238,14 @@ class TestAMigratedLibraryThatThePreviousApiWroteToAfterARollback:
                 pages_shown_from_elsewhere,
             ) == ([True, True, True, True], [])
 
-        def test_should_keep_every_file_that_the_store_held_before_the_rollback_byte_for_byte(
+        def test_should_keep_every_scan_and_reading_that_the_store_held_before_the_rollback_byte_for_byte(
             self, second_deploy: SecondDeploy
         ) -> None:
-            hashes_before = second_deploy.stored_hashes_before_the_rollback
+            hashes_before = {
+                path: file_hash
+                for path, file_hash in second_deploy.stored_hashes_before_the_rollback.items()
+                if PurePath(path).name != "book.json"
+            }
             hashes_of_the_same_paths = {
                 path: file_hash for path, file_hash in second_deploy.stored_hashes.items() if path in hashes_before
             }

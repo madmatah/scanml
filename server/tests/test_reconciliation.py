@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from scanmylib.adapters.filesystem.book_files import FilesystemBookFiles
 from scanmylib.adapters.filesystem.library_files import FilesystemLibrary
 from scanmylib.adapters.filesystem.store import FilesystemStore
 from scanmylib.adapters.filesystem.thumbnails import FilesystemThumbnails
@@ -43,6 +44,7 @@ def preparing_reconciliation(directory: Path) -> Iterator[StoreReconciliation]:
             catalog,
             files,
             store,
+            FilesystemBookFiles(store),
             FilesystemThumbnails(directory / "thumbnails"),
             Publisher(files, store, clock),
             clock,

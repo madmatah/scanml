@@ -13,10 +13,12 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import chain, repeat
 from pathlib import Path, PurePath
 
 import pytest
 
+from scanmylib.adapters.filesystem.book_files import FilesystemBookFiles
 from scanmylib.adapters.filesystem.library_files import FilesystemLibrary
 from scanmylib.adapters.filesystem.store import FilesystemStore
 from scanmylib.adapters.filesystem.thumbnails import FilesystemThumbnails
@@ -27,7 +29,14 @@ from scanmylib.application.library import LibraryService
 from scanmylib.application.ocr_engine import OutputImage, PageOcrOutput
 from scanmylib.application.publisher import Publisher
 from scanmylib.domain.readings import EngineIdentity
-from scanmylib.domain.records import DocumentChanges, DocumentRecord, PageClaim, PageUpload
+from scanmylib.domain.records import (
+    DocumentChanges,
+    DocumentRecord,
+    PageClaim,
+    PageRecord,
+    PageUpload,
+    ReadingRecord,
+)
 from support import FileIdentities, FixedClock, identify_files_under, jpeg, wait_for
 
 MOMENT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=2)))
@@ -92,6 +101,7 @@ def opening_library(directory: Path) -> Iterator[LibraryService]:
             SqliteCatalog(database),
             files,
             store,
+            FilesystemBookFiles(store),
             FilesystemThumbnails(directory / "thumbnails"),
             Publisher(files, store, clock),
             clock,
@@ -113,6 +123,10 @@ class HeldPublication:
             publish()
         finally:
             self.has_ended.set()
+
+
+def publish_at_once(publish: Callable[[], None]) -> None:
+    publish()
 
 
 def publish_then_fail(publish: Callable[[], None]) -> None:
@@ -142,6 +156,20 @@ def patch_publish_reading(patch: pytest.MonkeyPatch, steps: Iterator[Publication
     patch.setattr(FilesystemLibrary, "publish_reading", run_next_step)
 
 
+def patch_publish_document(patch: pytest.MonkeyPatch, steps: Iterator[PublicationStep]) -> None:
+    publish_document = Publisher.publish_document
+
+    def run_next_step(
+        self: Publisher,
+        document: DocumentRecord,
+        pages: Sequence[PageRecord],
+        current_readings: Sequence[ReadingRecord],
+    ) -> None:
+        next(steps)(lambda: publish_document(self, document, pages, current_readings))
+
+    patch.setattr(Publisher, "publish_document", run_next_step)
+
+
 @dataclass(frozen=True)
 class PageClaimedAgain:
     document: DocumentRecord
@@ -161,11 +189,11 @@ async def read_the_page_then_claim_it_again(library: LibraryService, directory: 
     return PageClaimedAgain(document, first_reading_folder.name, claim_the_page(library))
 
 
-async def cancel_once_held(completion: asyncio.Task[bool], publication: HeldPublication) -> None:
+async def cancel_once_held(task: asyncio.Task[object], publication: HeldPublication) -> None:
     await asyncio.to_thread(wait_for, publication.is_held.is_set)
-    completion.cancel()
+    task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
-        await completion
+        await task
 
 
 def locate_readings_folder(directory: Path) -> Path:
@@ -196,6 +224,18 @@ async def change_the_title_then_assemble(
         assembled_markdown=assembled_markdown,
         assembled_title=json.loads((document_folder / "document.json").read_text(encoding="utf-8"))["title"],
     )
+
+
+@dataclass(frozen=True)
+class BookTitlesAroundACanceledAssembly:
+    title_once_canceled: str
+    title_once_assembled_again: str
+
+
+def read_book_title(directory: Path) -> str:
+    book_file = directory / "library" / ".store" / DOCUMENT_ID / "book.json"
+    title: str = json.loads(book_file.read_bytes())["document"]["title"]
+    return title
 
 
 def list_canceled_attempts(assembly: AssemblyAfterACanceledCompletion) -> list[tuple[int, FileIdentities]]:
@@ -292,3 +332,43 @@ class TestTheLibraryService:
 
             def test_should_write_document_json_all_the_same(self, assembly: AssemblyAfterACanceledCompletion) -> None:
                 assert assembly.assembled_title == TITLE_ONCE_CHANGED
+
+    class TestWhenAnAssemblyIsCanceledWhileItPublishesItsDocument:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def book_titles(cls, tmp_path_factory: pytest.TempPathFactory) -> BookTitlesAroundACanceledAssembly:
+            directory = tmp_path_factory.mktemp("library")
+
+            async def cancel_an_assembly_then_assemble_again(
+                library: LibraryService, patch: pytest.MonkeyPatch
+            ) -> BookTitlesAroundACanceledAssembly:
+                try:
+                    document, _ = await library.put_document(DOCUMENT_ID, DocumentChanges(title=TITLE))
+                    await library.document_markdown(document)
+                    publication = HeldPublication()
+                    patch_publish_document(patch, chain([publication.hold_then_publish], repeat(publish_at_once)))
+                    library.update_document(DOCUMENT_ID, DocumentChanges(title=TITLE_ONCE_CHANGED))
+                    assembly = asyncio.create_task(library.document_markdown(document))
+                    try:
+                        await cancel_once_held(assembly, publication)
+                    finally:
+                        publication.is_released.set()
+                    await asyncio.to_thread(wait_for, publication.has_ended.is_set)
+                    title_once_canceled = read_book_title(directory)
+                    await library.document_markdown(document)
+                    return BookTitlesAroundACanceledAssembly(title_once_canceled, read_book_title(directory))
+                finally:
+                    await library.aclose()
+
+            with pytest.MonkeyPatch.context() as patch, opening_library(directory) as library:
+                return asyncio.run(cancel_an_assembly_then_assemble_again(library, patch))
+
+        def test_should_leave_the_book_json_as_it_was_so_that_a_failure_of_its_write_never_replaces_the_cancellation(
+            self, book_titles: BookTitlesAroundACanceledAssembly
+        ) -> None:
+            assert book_titles.title_once_canceled == TITLE
+
+        def test_should_write_the_book_json_at_the_next_assembly_so_that_it_never_stays_behind_the_database(
+            self, book_titles: BookTitlesAroundACanceledAssembly
+        ) -> None:
+            assert book_titles.title_once_assembled_again == TITLE_ONCE_CHANGED

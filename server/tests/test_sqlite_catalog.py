@@ -16,6 +16,7 @@ from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
 from scanmylib.application.catalog import NewPage, NewReading
 from scanmylib.application.scan_images import ScanInfo
+from scanmylib.domain.book_state import BookDocument, BookPage, BookReading, BookState
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
 from scanmylib.domain.readings import EngineIdentity
@@ -136,6 +137,8 @@ LATER_READING = NewReading(
 )
 FIRST_GENERATION = 0
 SECOND_GENERATION = 1
+FAILED_PAGE_ID = "1d000000-0000-4000-8000-000000000001"
+READ_PAGE_POSITION = 1.5
 
 
 @dataclass(frozen=True)
@@ -965,6 +968,139 @@ class TestTheSqliteCatalog:
                     [len(LATER_READING.files), len(NEW_READING.files)],
                     current_readings.read_alone,
                 )
+
+    class TestTheDescribeBookMethod:
+        class TestWhenTheDocumentDoesNotExist:
+            @pytest.fixture
+            def book(self, tmp_path: Path) -> BookState | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    return SqliteCatalog(database).describe_book(DOCUMENT_ID)
+
+            def test_should_return_none(self, book: BookState | None) -> None:
+                assert book is None
+
+        class TestWhenItsPagesWereReadTwiceRenumberedExcludedPlacedAndFailed:
+            @pytest.fixture
+            def book(self, tmp_path: Path) -> BookState:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    add_example_page(catalog, FAILED_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+                    catalog.end_attempt(claim_the_next_page(catalog), FAILED_OUTCOME)
+                    catalog.update_page(FAILED_PAGE_ID, PageChanges(manual_number=MANUAL_NUMBER, excluded=True))
+                    catalog.set_page_positions({NEW_PAGE_ID: READ_PAGE_POSITION})
+                    catalog.touch_document(DOCUMENT_ID, LATER_MOMENT)
+                    book = catalog.describe_book(DOCUMENT_ID)
+                if book is None:
+                    raise LookupError(f"no book {DOCUMENT_ID}")
+                return book
+
+            def test_should_describe_the_document_as_recorded_with_the_moment_of_its_last_update(
+                self, book: BookState
+            ) -> None:
+                assert book.document == BookDocument(
+                    id=DOCUMENT_ID,
+                    slug=f"{EXAMPLE_SLUG_PREFIX}{DOCUMENT_ID}",
+                    title=NEW_DOCUMENT.title,
+                    author=NEW_DOCUMENT.author,
+                    kind=NEW_DOCUMENT.kind,
+                    notes=NEW_DOCUMENT.notes,
+                    unwarp=NEW_DOCUMENT.unwarp,
+                    created_at=FIRST_MOMENT_TEXT,
+                    updated_at=LATER_MOMENT_TEXT,
+                    updated_at_unix_seconds=LATER_MOMENT.timestamp(),
+                )
+
+            def test_should_describe_each_page_as_recorded_in_the_order_of_the_list_of_its_pages(
+                self, book: BookState
+            ) -> None:
+                assert [replace(page, readings=()) for page in book.pages] == [
+                    BookPage(
+                        id=NEW_PAGE_ID,
+                        key=NEW_PAGE_ID,
+                        scan_extension=SCAN.ext,
+                        scan_record=SCAN_RECORD,
+                        width=SCAN.width,
+                        height=SCAN.height,
+                        session_id=SESSION_ID,
+                        seq=SEQ,
+                        captured_at=CAPTURED_MOMENT_TEXT,
+                        captured_at_unix_seconds=CAPTURED_TIMESTAMP_SECONDS,
+                        uploaded_at=UPLOADED_MOMENT_TEXT,
+                        uploaded_at_unix_seconds=UPLOADED_MOMENT.timestamp(),
+                        status="done",
+                        error=None,
+                        attempts=0,
+                        rotation=0,
+                        excluded=False,
+                        hint_number=HINT_NUMBER,
+                        manual_number=None,
+                        position=READ_PAGE_POSITION,
+                        detected_numbers=LATER_NUMBERS,
+                        ocr=LATER_READING.summary,
+                        current_reading_id=LATER_READING_ID,
+                        readings=(),
+                    ),
+                    BookPage(
+                        id=FAILED_PAGE_ID,
+                        key=FAILED_PAGE_ID,
+                        scan_extension=SCAN.ext,
+                        scan_record=SCAN_RECORD,
+                        width=SCAN.width,
+                        height=SCAN.height,
+                        session_id=SESSION_ID,
+                        seq=SEQ,
+                        captured_at=CAPTURED_MOMENT_TEXT,
+                        captured_at_unix_seconds=CAPTURED_TIMESTAMP_SECONDS,
+                        uploaded_at=LATER_UPLOAD_MOMENT.isoformat(),
+                        uploaded_at_unix_seconds=LATER_UPLOAD_MOMENT.timestamp(),
+                        status="error",
+                        error=FAILURE_MESSAGE,
+                        attempts=1,
+                        rotation=0,
+                        excluded=True,
+                        hint_number=HINT_NUMBER,
+                        manual_number=MANUAL_NUMBER,
+                        position=None,
+                        detected_numbers=(),
+                        ocr=None,
+                        current_reading_id=None,
+                        readings=(),
+                    ),
+                ]
+
+            def test_should_give_a_page_all_its_readings_by_their_moment_with_their_files_by_path(
+                self, book: BookState
+            ) -> None:
+                assert [page.readings for page in book.pages] == [
+                    (
+                        BookReading(
+                            id=READING_ID,
+                            engine=ENGINE_IDENTITY,
+                            rotation=QUARTER_TURN_DEGREES,
+                            detected_numbers=DETECTED_NUMBERS,
+                            summary=OCR_SUMMARY,
+                            created_at=READING_MOMENT_TEXT,
+                            created_at_unix_seconds=datetime.fromisoformat(READING_MOMENT_TEXT).timestamp(),
+                            files=READING_FILES,
+                        ),
+                        BookReading(
+                            id=LATER_READING_ID,
+                            engine=LATER_READING.engine,
+                            rotation=LATER_READING.rotation,
+                            detected_numbers=LATER_NUMBERS,
+                            summary=LATER_READING.summary,
+                            created_at=LATEST_MOMENT_TEXT,
+                            created_at_unix_seconds=LATEST_MOMENT.timestamp(),
+                            files=(),
+                        ),
+                    ),
+                    (),
+                ]
 
     class TestWhenAClaimIsNoLongerCurrent:
         @pytest.fixture(params=CHANGES_UNDER_A_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_CLAIM])

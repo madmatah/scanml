@@ -23,7 +23,10 @@ reads as None, a reading goes with its page, and the readings of a page are all 
 and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads alone,
 with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues it
 for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
-current; it keeps its current reading. A
+current; it keeps its current reading. Describing a book gives all that the catalog holds of a document but what the
+layout computes from the rest and the generation of its pages, which only tells a claim of the running api from a
+later change: its pages in the order of the list of its pages, each with all its readings, by their moment of
+creation, then by id, and the files of each reading by their path; a document that does not exist describes as None. A
 transaction's changes take effect together when its block ends, or none of them when it raises, and a transaction
 opened inside another joins it. The catalog is called from the event loop's thread only, and nothing is awaited inside
 a transaction, so that a transaction is atomic for the other coroutines.
@@ -39,6 +42,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from ..domain.book_state import BookState
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
@@ -118,6 +122,7 @@ class Catalog(Protocol):
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_current_readings(self, document_id: str) -> list[ReadingRecord]: ...
     def requeue_page(self, page_id: str) -> None: ...
+    def describe_book(self, document_id: str) -> BookState | None: ...
 
 
 class ReconciledCatalog(Protocol):
@@ -131,3 +136,4 @@ class ReconciledCatalog(Protocol):
     def adopt_reading(self, page_id: str, reading: NewReading) -> None: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_reading_ids(self, page_id: str) -> list[str]: ...
+    def describe_book(self, document_id: str) -> BookState | None: ...

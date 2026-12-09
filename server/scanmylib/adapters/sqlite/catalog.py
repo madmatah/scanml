@@ -10,9 +10,11 @@ from datetime import datetime
 
 from ...application.catalog import NewPage, NewReading, QueueCounts
 from ...domain import timestamps
+from ...domain.book_state import BookDocument, BookPage, BookReading, BookState
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
+from ...domain.readings import EngineIdentity
 from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
@@ -21,6 +23,7 @@ from ...domain.records import (
     PageChanges,
     PageClaim,
     PageRecord,
+    ReadingFile,
     ReadingRecord,
     ScanRecord,
 )
@@ -48,6 +51,11 @@ _LAYOUT_COLUMNS = (
 
 def _encode_summary(summary: OcrSummary | None) -> str | None:
     return None if summary is None else json.dumps(summary)
+
+
+def _decode_summary(encoded_summary: str | None) -> OcrSummary | None:
+    summary: OcrSummary | None = json.loads(encoded_summary) if encoded_summary else None
+    return summary
 
 
 class SqliteCatalog:
@@ -337,3 +345,98 @@ class SqliteCatalog:
             "UPDATE pages SET status = 'queued', error = NULL, attempts = 0, generation = generation + 1 WHERE id = ?",
             (page_id,),
         )
+
+    def describe_book(self, document_id: str) -> BookState | None:
+        document_row = self._database.one("SELECT * FROM documents WHERE id = ?", (document_id,))
+        if document_row is None:
+            return None
+        page_rows = self._database.all(
+            "SELECT * FROM pages WHERE document_id = ? ORDER BY rank, captured_ts, id", (document_id,)
+        )
+        reading_rows = self._database.all(
+            "SELECT r.* FROM readings r JOIN pages p ON p.id = r.page_id WHERE p.document_id = ?"
+            " ORDER BY r.created_ts, r.id",
+            (document_id,),
+        )
+        file_rows = self._database.all(
+            "SELECT f.reading_id, f.path, f.sha256, f.size_bytes FROM reading_files f"
+            " JOIN readings r ON r.id = f.reading_id JOIN pages p ON p.id = r.page_id WHERE p.document_id = ?"
+            " ORDER BY f.path",
+            (document_id,),
+        )
+        files_by_reading: dict[str, list[ReadingFile]] = {row["id"]: [] for row in reading_rows}
+        for file_row in file_rows:
+            files_by_reading[file_row["reading_id"]].append(
+                ReadingFile(path=file_row["path"], sha256=file_row["sha256"], size_bytes=file_row["size_bytes"])
+            )
+        readings_by_page: dict[str, list[BookReading]] = {row["id"]: [] for row in page_rows}
+        for reading_row in reading_rows:
+            readings_by_page[reading_row["page_id"]].append(
+                _build_book_reading(reading_row, tuple(files_by_reading[reading_row["id"]]))
+            )
+        return BookState(
+            document=_build_book_document(document_row),
+            pages=tuple(_build_book_page(row, tuple(readings_by_page[row["id"]])) for row in page_rows),
+        )
+
+
+def _build_book_document(row: sqlite3.Row) -> BookDocument:
+    return BookDocument(
+        id=row["id"],
+        slug=row["slug"],
+        title=row["title"],
+        author=row["author"],
+        kind=row["kind"],
+        notes=row["notes"],
+        unwarp=bool(row["unwarp"]),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        updated_at_unix_seconds=row["updated_ts"],
+    )
+
+
+def _build_book_page(row: sqlite3.Row, readings: tuple[BookReading, ...]) -> BookPage:
+    scan_record = None
+    if row["scan_sha256"] is not None:
+        scan_record = ScanRecord(sha256=row["scan_sha256"], size_bytes=row["scan_size_bytes"])
+    return BookPage(
+        id=row["id"],
+        key=row["key"],
+        scan_extension=row["scan_ext"],
+        scan_record=scan_record,
+        width=row["width"],
+        height=row["height"],
+        session_id=row["session_id"],
+        seq=row["seq"],
+        captured_at=row["captured_at"],
+        captured_at_unix_seconds=row["captured_ts"],
+        uploaded_at=row["uploaded_at"],
+        uploaded_at_unix_seconds=row["uploaded_ts"],
+        status=row["status"],
+        error=row["error"],
+        attempts=row["attempts"],
+        rotation=row["rotation"],
+        excluded=bool(row["excluded"]),
+        hint_number=row["hint_number"],
+        manual_number=row["manual_number"],
+        position=row["position"],
+        detected_numbers=tuple(json.loads(row["detected_numbers"])),
+        ocr=_decode_summary(row["ocr"]),
+        current_reading_id=row["reading_id"],
+        readings=readings,
+    )
+
+
+def _build_book_reading(row: sqlite3.Row, files: tuple[ReadingFile, ...]) -> BookReading:
+    return BookReading(
+        id=row["id"],
+        engine=EngineIdentity(
+            name=row["engine_name"], model=row["engine_model"], pipeline_version=row["engine_pipeline_version"]
+        ),
+        rotation=row["rotation"],
+        detected_numbers=tuple(json.loads(row["detected_numbers"])),
+        summary=_decode_summary(row["summary"]),
+        created_at=row["created_at"],
+        created_at_unix_seconds=row["created_ts"],
+        files=files,
+    )

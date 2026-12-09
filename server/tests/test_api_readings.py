@@ -838,6 +838,7 @@ def deletions(tmp_path_factory: pytest.TempPathFactory) -> DeletedPageThenBook:
             if PurePath(path).name.startswith(deleted_page["key"])
         }
         api.client.delete(f"/api/pages/{deleted_page['id']}", headers=AUTH).raise_for_status()
+        wait_until_assembled(api.client, document_id)
         trashed_once_the_page_is_deleted = identify_trashed_files(api.settings)
         stored_files_once_the_page_is_deleted = identify_files_under(store)
         api.client.delete(f"/api/documents/{document_id}", headers=AUTH).raise_for_status()
@@ -876,16 +877,19 @@ class TestAPageThenItsBookThatAreDeleted:
                 [select_outside(trashed, "store/") for trashed in trashed_folders],
             ) == (True, [deletions.names_of_the_deleted_page])
 
-        def test_should_leave_in_the_store_what_it_keeps_for_the_other_page_and_nothing_else(
+        def test_should_leave_in_the_store_what_it_keeps_for_the_other_page_and_the_book_s_book_json_and_nothing_else(
             self, deletions: DeletedPageThenBook
         ) -> None:
             stored_kept_page = select_under(
                 deletions.stored_files, f"{deletions.document_id}/{deletions.kept_page_id}/"
             )
-            assert (len(stored_kept_page) > 0, deletions.stored_files_once_the_page_is_deleted) == (
-                True,
-                stored_kept_page,
-            )
+            book_file = f"{deletions.document_id}/book.json"
+            stored_once_deleted = deletions.stored_files_once_the_page_is_deleted
+            assert (
+                len(stored_kept_page) > 0,
+                book_file in stored_once_deleted,
+                {path: identity for path, identity in stored_once_deleted.items() if path != book_file},
+            ) == (True, True, stored_kept_page)
 
         class TestWhenItsBookIsThenDeleted:
             def test_should_move_the_folder_of_the_store_of_the_book_into_the_trash_folder_of_the_book_under_its_id(

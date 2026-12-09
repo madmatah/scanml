@@ -62,6 +62,14 @@ const documentDetailsBody = (): Record<string, unknown> => {
   };
 };
 
+const documentWithoutPagesBody = (): Record<string, unknown> => {
+  return {
+    ...documentDetailsBody(),
+    pages: [],
+    readings: { current_engine: null, engines: [], stale_pages: null },
+  };
+};
+
 const documentBody = (): Record<string, unknown> => {
   return {
     id: DOCUMENT_ID,
@@ -432,7 +440,7 @@ describe('The api client', () => {
       let sent: Exchange;
       let document: DocumentWithPages;
       beforeEach(async () => {
-        sent = exchange(() => jsonResponse(OK, { ...documentDetailsBody(), pages: [] }));
+        sent = exchange(() => jsonResponse(OK, documentWithoutPagesBody()));
         document = await createApiClient(sent.fetchFromApi, ignoreUnauthorized).readDocument(
           DOCUMENT_ID,
           screen.signal,
@@ -548,7 +556,7 @@ describe('The api client', () => {
       let sent: Exchange;
       let document: DocumentWithPages;
       beforeEach(async () => {
-        sent = exchange(() => jsonResponse(OK, { ...documentDetailsBody(), pages: [] }));
+        sent = exchange(() => jsonResponse(OK, documentWithoutPagesBody()));
         document = await createApiClient(sent.fetchFromApi, ignoreUnauthorized).reorderPages(DOCUMENT_ID, pageIds);
       });
 
@@ -595,7 +603,7 @@ describe('The api client', () => {
       let sent: Exchange;
       let document: DocumentWithPages;
       beforeEach(async () => {
-        sent = exchange(() => jsonResponse(OK, { ...documentDetailsBody(), pages: [] }));
+        sent = exchange(() => jsonResponse(OK, documentWithoutPagesBody()));
         document = await createApiClient(sent.fetchFromApi, ignoreUnauthorized).resetPageOrder(DOCUMENT_ID);
       });
 

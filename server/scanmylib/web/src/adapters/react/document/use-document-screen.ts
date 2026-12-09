@@ -104,7 +104,8 @@ export const useDocumentScreen = (
   const edited = (saved: DocumentDetails | null): void => {
     setOpenDialog(null);
     if (saved === null || load.phase !== 'loaded') return;
-    loader.current?.replace({ ...saved, pages: load.document.pages });
+    // The api answers the saved details without the pages and their readings, which they leave as they were.
+    loader.current?.replace({ ...saved, pages: load.document.pages, readings: load.document.readings });
     toasts.show(t('Details saved.'), 'success');
   };
 

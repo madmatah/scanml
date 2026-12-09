@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import type { DocumentDetails, DocumentWithPages, PageSummary } from '../../domain/document-details.ts';
+import type { DocumentReadings, EngineIdentity } from '../../domain/reading-engines.ts';
 import { decodeDocumentDetails, decodeDocumentHtml, decodeDocumentWithPages } from './document-details-decoder.ts';
 
 const PAGE_ID = 'de215798-031a-4b20-a867-49c12e3baabe';
@@ -21,6 +22,23 @@ const documentBody = (): Record<string, unknown> => {
     coverage: { ranges: [[11, 11]], label: '11', gaps: [], min: 11, max: 11, unnumbered: 0 },
     cover_thumb_url: `/api/pages/${PAGE_ID}/thumb`,
     folder: '/data/USER/scanmylib/library/example-book',
+  };
+};
+
+const OLDER_ENGINE_BODY = { name: 'example-engine', model: 'ExampleOCR-1.6', pipeline_version: 'v1.6' };
+const CURRENT_ENGINE_BODY = { name: 'example-engine', model: 'ExampleOCR-1.8', pipeline_version: 'v1.8' };
+const OLDER_ENGINE: EngineIdentity = { name: 'example-engine', model: 'ExampleOCR-1.6', pipelineVersion: 'v1.6' };
+const CURRENT_ENGINE: EngineIdentity = { name: 'example-engine', model: 'ExampleOCR-1.8', pipelineVersion: 'v1.8' };
+
+// The readings of GET /api/documents/{id}, as docs/API.md gives them.
+const readingsBody = (): Record<string, unknown> => {
+  return {
+    current_engine: CURRENT_ENGINE_BODY,
+    engines: [
+      { engine: OLDER_ENGINE_BODY, pages: 212, current: false },
+      { engine: CURRENT_ENGINE_BODY, pages: 30, current: true },
+    ],
+    stale_pages: 212,
   };
 };
 
@@ -52,9 +70,14 @@ const pageBody = (): Record<string, unknown> => {
     width: 800,
     height: 1011,
     ocr: null,
+    reading_engine: OLDER_ENGINE_BODY,
     thumb_url: `/api/pages/${PAGE_ID}/thumb`,
     image_url: `/api/pages/${PAGE_ID}/image`,
   };
+};
+
+const documentWithPagesBody = (pages: unknown): Record<string, unknown> => {
+  return { ...documentBody(), pages, readings: readingsBody() };
 };
 
 const DECODED_PAGE: PageSummary = {
@@ -72,6 +95,7 @@ const DECODED_PAGE: PageSummary = {
   rotation: 90,
   thumbnailUrl: `/api/pages/${PAGE_ID}/thumb`,
   readAt: null,
+  readingEngine: OLDER_ENGINE,
 };
 
 describe('The document details decoder', () => {
@@ -130,11 +154,107 @@ describe('The document details decoder', () => {
     describe('When the answer has the documented shape', () => {
       let document: DocumentWithPages;
       beforeEach(() => {
-        document = decodeDocumentWithPages({ ...documentBody(), pages: [pageBody()] });
+        document = decodeDocumentWithPages(documentWithPagesBody([pageBody()]));
       });
 
       it('should give each field of a page that the document screen shows its value, and leave out the others', () => {
         assert.deepEqual(document.pages, [DECODED_PAGE]);
+      });
+
+      it('should count the pages of each engine, and say which one is the current engine', () => {
+        assert.deepEqual(document.readings, {
+          currentEngine: CURRENT_ENGINE,
+          engines: [
+            { engine: OLDER_ENGINE, pageCount: 212, isCurrent: false },
+            { engine: CURRENT_ENGINE, pageCount: 30, isCurrent: true },
+          ],
+          stalePageCount: 212,
+        });
+      });
+    });
+
+    describe('When the current engine is unknown', () => {
+      let readings: DocumentReadings;
+      beforeEach(() => {
+        const unknown = {
+          current_engine: null,
+          engines: [{ engine: OLDER_ENGINE_BODY, pages: 212, current: null }],
+          stale_pages: null,
+        };
+        readings = decodeDocumentWithPages({ ...documentWithPagesBody([]), readings: unknown }).readings;
+      });
+
+      it('should keep the counts, and leave which pages are stale unknown rather than none', () => {
+        assert.deepEqual(readings, {
+          currentEngine: null,
+          engines: [{ engine: OLDER_ENGINE, pageCount: 212, isCurrent: null }],
+          stalePageCount: null,
+        });
+      });
+    });
+
+    describe('When a page has no reading yet', () => {
+      let page: PageSummary | undefined;
+      beforeEach(() => {
+        page = decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), reading_engine: null }])).pages[0];
+      });
+
+      it('should give it no engine', () => {
+        assert.equal(page?.readingEngine, null);
+      });
+    });
+
+    describe('When the engine of a page names none of its parts', () => {
+      const unknownEngine = { name: null, model: null, pipeline_version: null };
+      let page: PageSummary | undefined;
+      beforeEach(() => {
+        page = decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), reading_engine: unknownEngine }]))
+          .pages[0];
+      });
+
+      it('should keep an engine whose parts are all missing, apart from a page that has no reading', () => {
+        assert.deepEqual(page?.readingEngine, { name: null, model: null, pipelineVersion: null });
+      });
+    });
+
+    describe('When the answer lacks the readings', () => {
+      let act: () => DocumentWithPages;
+      beforeEach(() => {
+        const { readings: _readings, ...body } = documentWithPagesBody([pageBody()]);
+        act = () => decodeDocumentWithPages(body);
+      });
+
+      it('should refuse it, naming the field', () => {
+        assert.throws(act, { name: 'ResponseShapeError', message: "The api's answer holds no valid readings" });
+      });
+    });
+
+    describe('When whether an engine is the current one has the wrong type', () => {
+      let act: () => DocumentWithPages;
+      beforeEach(() => {
+        const readings = { ...readingsBody(), engines: [{ engine: OLDER_ENGINE_BODY, pages: 212, current: 'no' }] };
+        act = () => decodeDocumentWithPages({ ...documentWithPagesBody([]), readings });
+      });
+
+      it('should refuse it, naming the field with its path', () => {
+        assert.throws(act, {
+          name: 'ResponseShapeError',
+          message: "The api's answer holds no valid readings.engines[0].current",
+        });
+      });
+    });
+
+    describe('When the engine of a page is not an object', () => {
+      let act: () => DocumentWithPages;
+      beforeEach(() => {
+        act = () => decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), reading_engine: 'ExampleOCR' }]));
+      });
+
+      it('should refuse it, naming the field with its path', () => {
+        assert.throws(act, {
+          name: 'ResponseShapeError',
+          message: "The api's answer holds no valid pages[0].reading_engine",
+        });
       });
     });
 
@@ -142,7 +262,7 @@ describe('The document details decoder', () => {
       let page: PageSummary | undefined;
       beforeEach(() => {
         const body = { ...pageBody(), page_label: null, number_source: null, placement: null, in_document: false };
-        page = decodeDocumentWithPages({ ...documentBody(), pages: [body] }).pages[0];
+        page = decodeDocumentWithPages(documentWithPagesBody([body])).pages[0];
       });
 
       it('should keep the absence of its label, of its source and of its place', () => {
@@ -157,7 +277,7 @@ describe('The document details decoder', () => {
       let page: PageSummary | undefined;
       beforeEach(() => {
         const body = { ...pageBody(), number: 11, number_end: 12, page_label: '11-12', position: null };
-        page = decodeDocumentWithPages({ ...documentBody(), pages: [body] }).pages[0];
+        page = decodeDocumentWithPages(documentWithPagesBody([body])).pages[0];
       });
 
       it('should keep its last number and the absence of a place chosen by hand', () => {
@@ -170,7 +290,7 @@ describe('The document details decoder', () => {
       let page: PageSummary | undefined;
       beforeEach(() => {
         const reading = { engine: 'example-engine', duration_s: 2.3, at: readAt, images: 1, chars: 1234 };
-        page = decodeDocumentWithPages({ ...documentBody(), pages: [{ ...pageBody(), ocr: reading }] }).pages[0];
+        page = decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), ocr: reading }])).pages[0];
       });
 
       it('should keep when it was read, which versions its illustrations', () => {
@@ -182,7 +302,7 @@ describe('The document details decoder', () => {
       let act: () => DocumentWithPages;
       beforeEach(() => {
         const { ocr: _ocr, ...body } = pageBody();
-        act = () => decodeDocumentWithPages({ ...documentBody(), pages: [body] });
+        act = () => decodeDocumentWithPages(documentWithPagesBody([body]));
       });
 
       it('should refuse it, naming the field with its path', () => {
@@ -193,7 +313,7 @@ describe('The document details decoder', () => {
     describe('When the place of a page has the wrong type', () => {
       let act: () => DocumentWithPages;
       beforeEach(() => {
-        act = () => decodeDocumentWithPages({ ...documentBody(), pages: [{ ...pageBody(), position: '0' }] });
+        act = () => decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), position: '0' }]));
       });
 
       it('should refuse it, naming the field with its path', () => {
@@ -207,7 +327,7 @@ describe('The document details decoder', () => {
     describe('When a page holds a field the client does not know', () => {
       let document: DocumentWithPages;
       beforeEach(() => {
-        document = decodeDocumentWithPages({ ...documentBody(), pages: [{ ...pageBody(), language: 'en' }] });
+        document = decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), language: 'en' }]));
       });
 
       it('should ignore it, so that the api can grow without breaking the UI', () => {
@@ -219,7 +339,7 @@ describe('The document details decoder', () => {
       let act: () => DocumentWithPages;
       beforeEach(() => {
         const { in_document: _inDocument, ...page } = pageBody();
-        act = () => decodeDocumentWithPages({ ...documentBody(), pages: [pageBody(), page] });
+        act = () => decodeDocumentWithPages(documentWithPagesBody([pageBody(), page]));
       });
 
       it('should refuse the document, naming the page by its place', () => {
@@ -233,7 +353,7 @@ describe('The document details decoder', () => {
     describe('When the rotation of a page has the wrong type', () => {
       let act: () => DocumentWithPages;
       beforeEach(() => {
-        act = () => decodeDocumentWithPages({ ...documentBody(), pages: [{ ...pageBody(), rotation: '90' }] });
+        act = () => decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), rotation: '90' }]));
       });
 
       it('should refuse it, naming the field with its path', () => {
@@ -248,7 +368,7 @@ describe('The document details decoder', () => {
       let act: () => DocumentWithPages;
       beforeEach(() => {
         const page = { ...pageBody(), thumb_url: 'https://example.invalid/thumb.png' };
-        act = () => decodeDocumentWithPages({ ...documentBody(), pages: [page] });
+        act = () => decodeDocumentWithPages(documentWithPagesBody([page]));
       });
 
       it('should refuse it, so that no image of the document loads from elsewhere', () => {
@@ -262,7 +382,7 @@ describe('The document details decoder', () => {
     describe('When the pages are not a list', () => {
       let act: () => DocumentWithPages;
       beforeEach(() => {
-        act = () => decodeDocumentWithPages({ ...documentBody(), pages: pageBody() });
+        act = () => decodeDocumentWithPages(documentWithPagesBody(pageBody()));
       });
 
       it('should refuse it', () => {

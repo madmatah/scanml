@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import { before, beforeEach, describe, it } from 'node:test';
+
+import type { TFunction } from 'i18next';
+import { sampleDocumentReadings, sampleEngine } from '../../../domain/reading-engines.test-support.ts';
+import type { DocumentReadings } from '../../../domain/reading-engines.ts';
+import { CATALOGS } from '../../i18next/catalogs.ts';
+import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
+import { engineLabelText, type ReadingLine, readingLines, readingsNotice } from './readings-text.ts';
+
+const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
+const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
+const UNKNOWN_ENGINE = sampleEngine({ name: null, model: null, pipelineVersion: null });
+const ENGINE_WITHOUT_MODEL = sampleEngine({ name: 'Foo', model: null, pipelineVersion: '1' });
+const ENGINE_WHOSE_MODEL_IS_ITS_NAME = sampleEngine({ name: 'Foo', model: 'Foo', pipelineVersion: '1' });
+
+const readingsWithCurrent = (): DocumentReadings => {
+  return sampleDocumentReadings({
+    currentEngine: CURRENT_ENGINE,
+    engines: [
+      { engine: OLDER_ENGINE, pageCount: 212, isCurrent: false },
+      { engine: CURRENT_ENGINE, pageCount: 30, isCurrent: true },
+    ],
+    stalePageCount: 212,
+  });
+};
+
+const readingsWithoutCurrent = (): DocumentReadings => {
+  return sampleDocumentReadings({
+    currentEngine: null,
+    engines: [
+      { engine: OLDER_ENGINE, pageCount: 212, isCurrent: null },
+      { engine: CURRENT_ENGINE, pageCount: 30, isCurrent: null },
+    ],
+    stalePageCount: null,
+  });
+};
+
+const shownLine = ({ label, tag, pageCountText }: ReadingLine): string => {
+  return [label, tag?.tone ?? '', tag?.text ?? '', pageCountText].join(' | ');
+};
+
+describe('The readings text', () => {
+  let englishT: TFunction;
+  before(async () => {
+    englishT = (await createLocalizationFor(['en-US'], CATALOGS)).i18next.t;
+  });
+
+  describe('The readingLines() function', () => {
+    describe('When pages were read by an older engine and by the current one', () => {
+      let lines: ReadingLine[];
+      beforeEach(() => {
+        lines = readingLines(englishT, readingsWithCurrent());
+      });
+
+      it('should name each engine, tag it older or current, and count its pages', () => {
+        assert.deepEqual(lines.map(shownLine), [
+          'PaddleOCR-VL 1.6 | older | older engine | 212 pages',
+          'PaddleOCR-VL 1.8 | current | current engine | 30 pages',
+        ]);
+      });
+
+      it('should key each line by its engine, so that two engines never share a key', () => {
+        assert.equal(new Set(lines.map(({ key }) => key)).size, 2);
+      });
+    });
+
+    describe('When the current engine is unknown', () => {
+      let lines: ReadingLine[];
+      beforeEach(() => {
+        lines = readingLines(englishT, readingsWithoutCurrent());
+      });
+
+      it('should still count the pages of each engine, and tag none', () => {
+        assert.deepEqual(lines.map(shownLine), [
+          'PaddleOCR-VL 1.6 |  |  | 212 pages',
+          'PaddleOCR-VL 1.8 |  |  | 30 pages',
+        ]);
+      });
+    });
+
+    describe('When one engine read a single page, and another declares neither its model nor its name', () => {
+      let lines: ReadingLine[];
+      beforeEach(() => {
+        lines = readingLines(
+          englishT,
+          sampleDocumentReadings({
+            currentEngine: CURRENT_ENGINE,
+            engines: [
+              { engine: UNKNOWN_ENGINE, pageCount: 4, isCurrent: false },
+              { engine: CURRENT_ENGINE, pageCount: 1, isCurrent: true },
+            ],
+            stalePageCount: 4,
+          }),
+        );
+      });
+
+      it('should call it an unknown engine, an older one, and count a single page in the singular', () => {
+        assert.deepEqual(lines.map(shownLine), [
+          '[unknown engine] | older | older engine | 4 pages',
+          'PaddleOCR-VL 1.8 | current | current engine | 1 page',
+        ]);
+      });
+    });
+
+    describe('When an engine declares no model and another declares its name as theirs, with the same pipeline version', () => {
+      let labels: string[];
+      beforeEach(() => {
+        labels = readingLines(
+          englishT,
+          sampleDocumentReadings({
+            engines: [
+              { engine: ENGINE_WITHOUT_MODEL, pageCount: 4, isCurrent: null },
+              { engine: ENGINE_WHOSE_MODEL_IS_ITS_NAME, pageCount: 2, isCurrent: null },
+            ],
+          }),
+        ).map(({ label }) => label);
+      });
+
+      it('should show labels that differ, so that a reader tells the two engines apart', () => {
+        assert.deepEqual(labels, ['[unknown model] (Foo, 1)', 'Foo (Foo, 1)']);
+      });
+    });
+
+    describe('When an engine declares no model and another declares the text of a missing model as theirs', () => {
+      const engineWithoutModel = sampleEngine({ name: 'Unknown model', model: null, pipelineVersion: '1' });
+      const engineWhoseModelReadsMissing = sampleEngine({
+        name: 'Unknown model',
+        model: 'Unknown model',
+        pipelineVersion: '1',
+      });
+      let labels: string[];
+      beforeEach(() => {
+        labels = readingLines(
+          englishT,
+          sampleDocumentReadings({
+            engines: [
+              { engine: engineWithoutModel, pageCount: 4, isCurrent: null },
+              { engine: engineWhoseModelReadsMissing, pageCount: 2, isCurrent: null },
+            ],
+          }),
+        ).map(({ label }) => label);
+      });
+
+      it('should show labels that differ, since no declared model reads as a missing one', () => {
+        assert.equal(new Set(labels).size, 2);
+      });
+    });
+
+    describe('When an engine declares neither its model nor its name and another declares the text of a missing engine as its model', () => {
+      const engineWhoseModelReadsMissing = sampleEngine({ name: null, model: 'Unknown engine', pipelineVersion: null });
+      let labels: string[];
+      beforeEach(() => {
+        labels = readingLines(
+          englishT,
+          sampleDocumentReadings({
+            engines: [
+              { engine: UNKNOWN_ENGINE, pageCount: 4, isCurrent: null },
+              { engine: engineWhoseModelReadsMissing, pageCount: 2, isCurrent: null },
+            ],
+          }),
+        ).map(({ label }) => label);
+      });
+
+      it('should show labels that differ, since no declared model reads as a missing engine', () => {
+        assert.equal(new Set(labels).size, 2);
+      });
+    });
+
+    describe('When engines declare no name and others declare the text of a missing name as theirs', () => {
+      const engines = [null, 'unknown name'].flatMap((name) =>
+        ['Foo-1.8', 'Foo_1.8'].map((model) => sampleEngine({ name, model, pipelineVersion: '1' })),
+      );
+      let labels: string[];
+      beforeEach(() => {
+        labels = readingLines(
+          englishT,
+          sampleDocumentReadings({ engines: engines.map((engine) => ({ engine, pageCount: 1, isCurrent: null })) }),
+        ).map(({ label }) => label);
+      });
+
+      it('should show labels that differ, since no declared name reads as a missing one', () => {
+        assert.equal(new Set(labels).size, engines.length);
+      });
+    });
+
+    describe('When engines declare no pipeline version and others declare the text of a missing one as theirs', () => {
+      const engines = [null, 'unknown pipeline version'].flatMap((pipelineVersion) =>
+        ['Foo-1.8', 'Foo_1.8'].map((model) => sampleEngine({ name: 'Foo', model, pipelineVersion })),
+      );
+      let labels: string[];
+      beforeEach(() => {
+        labels = readingLines(
+          englishT,
+          sampleDocumentReadings({ engines: engines.map((engine) => ({ engine, pageCount: 1, isCurrent: null })) }),
+        ).map(({ label }) => label);
+      });
+
+      it('should show labels that differ, since no declared pipeline version reads as a missing one', () => {
+        assert.equal(new Set(labels).size, engines.length);
+      });
+    });
+  });
+
+  describe('The engineLabelText() function', () => {
+    describe('When the label is an identity as declared, whose model is missing', () => {
+      let text: string;
+      beforeEach(() => {
+        text = engineLabelText(englishT, { declared: { name: 'Foo', model: null, pipelineVersion: '1' } });
+      });
+
+      it('should say that the model is unknown, then give the name and the pipeline version', () => {
+        assert.equal(text, '[unknown model] (Foo, 1)');
+      });
+    });
+
+    describe('When the label is an identity as declared, whose name and pipeline version are missing', () => {
+      let text: string;
+      beforeEach(() => {
+        text = engineLabelText(englishT, { declared: { name: null, model: 'Foo', pipelineVersion: null } });
+      });
+
+      it('should say which parts are unknown, each in its place', () => {
+        assert.equal(text, 'Foo ([unknown name], [unknown pipeline version])');
+      });
+    });
+
+    describe('When the label holds what tells it apart', () => {
+      let text: string;
+      beforeEach(() => {
+        text = engineLabelText(englishT, { engineName: 'FakeOCR', details: ['fake-ocr', '1'] });
+      });
+
+      it('should add it in parentheses', () => {
+        assert.equal(text, 'FakeOCR (fake-ocr, 1)');
+      });
+    });
+
+    describe('When an unknown engine is told apart by its pipeline version', () => {
+      let text: string;
+      beforeEach(() => {
+        text = engineLabelText(englishT, { engineName: null, details: ['1'] });
+      });
+
+      it('should add it to the unknown engine', () => {
+        assert.equal(text, '[unknown engine] (1)');
+      });
+    });
+  });
+
+  describe('The readingsNotice() function', () => {
+    describe('When the current engine is unknown', () => {
+      let notice: string | null;
+      beforeEach(() => {
+        notice = readingsNotice(englishT, readingsWithoutCurrent());
+      });
+
+      it('should say that which pages an older engine read is unknown, rather than none', () => {
+        assert.equal(
+          notice,
+          'The OCR engine cannot be reached, so which pages an older engine read is unknown for now.',
+        );
+      });
+    });
+
+    describe('When the current engine is known', () => {
+      let notice: string | null;
+      beforeEach(() => {
+        notice = readingsNotice(englishT, readingsWithCurrent());
+      });
+
+      it('should say nothing', () => {
+        assert.equal(notice, null);
+      });
+    });
+  });
+});

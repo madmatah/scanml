@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { samplePage } from '../domain/document-details.test-support.ts';
 import type { DocumentWithPages, PageSummary } from '../domain/document-details.ts';
 import { sampleDocument } from '../domain/document-summary.test-support.ts';
+import { sampleDocumentReadings } from '../domain/reading-engines.test-support.ts';
 import type { ReadingOrder } from '../domain/reading-order.ts';
 import { ApiError } from './api-errors.ts';
 import {
@@ -47,6 +48,7 @@ const documentWithOrder = (order: readonly string[], outside: readonly PageSumma
     unwarp: false,
     folder: '/data/USER/scanmylib/library/example-book',
     pages: [...order.map((pageId) => samplePage(pageId)), ...outside],
+    readings: sampleDocumentReadings(),
   };
 };
 

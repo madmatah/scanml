@@ -11,6 +11,7 @@ import type { UploadQueue } from '../../../application/upload-queue.ts';
 import type { UuidSource } from '../../../application/uuid-source.ts';
 import { canOrganize, type DocumentWithPages } from '../../../domain/document-details.ts';
 import type { NumberFormatting } from '../../../domain/formatting.ts';
+import { hasReadings } from '../../../domain/reading-engines.ts';
 import { documentKindLabel } from '../../i18next/document-labels.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { ConfirmDialog } from '../dialogs/confirm-dialog.tsx';
@@ -28,6 +29,7 @@ import { Uploader } from '../uploads/uploader.tsx';
 import { Coverage } from './coverage.tsx';
 import { type StatTone, statTiles } from './document-text.ts';
 import { PageGrid } from './page-grid.tsx';
+import { ReadingsCard } from './readings-card.tsx';
 import { useDocumentScreen } from './use-document-screen.ts';
 
 export interface DocumentScreenProps {
@@ -254,6 +256,7 @@ const DocumentOverview: FC<DocumentOverviewProps> = ({
         </dl>
       </section>
       <div className="doc-side">
+        {hasReadings(document.readings) && <ReadingsCard readings={document.readings} />}
         <section className="card" aria-labelledby="upload-title">
           <h2 id="upload-title" className="card-title">
             {t('Add pages')}

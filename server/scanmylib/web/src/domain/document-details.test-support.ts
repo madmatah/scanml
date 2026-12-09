@@ -16,6 +16,7 @@ export const samplePage = (id: string, changes: Partial<PageSummary> = {}): Page
     rotation: 0,
     thumbnailUrl: `/api/pages/${id}/thumb`,
     readAt: null,
+    readingEngine: null,
     ...changes,
   };
 };

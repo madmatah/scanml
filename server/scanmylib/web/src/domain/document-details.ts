@@ -1,4 +1,5 @@
 import type { DocumentStats, DocumentSummary } from './document-summary.ts';
+import type { DocumentReadings, EngineIdentity } from './reading-engines.ts';
 
 export interface DocumentDetails extends DocumentSummary {
   readonly slug: string;
@@ -23,12 +24,16 @@ export interface PageSummary {
   readonly thumbnailUrl: string;
   // When its text was last read, which rewrites its illustrations in place; null until it is read.
   readonly readAt: string | null;
+  // The engine that made its current reading, whatever its status, so that a page queued again still counts; null
+  // until the page has a reading.
+  readonly readingEngine: EngineIdentity | null;
 }
 
 // The api lists the pages in reading order (the placed pages, then those it could not place), then the pages waiting
 // for their text, the excluded ones and the duplicates.
 export interface DocumentWithPages extends DocumentDetails {
   readonly pages: readonly PageSummary[];
+  readonly readings: DocumentReadings;
 }
 
 export type PageGroupKind = 'placed' | 'unplaced' | 'pending' | 'excluded' | 'duplicate';

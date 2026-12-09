@@ -1,4 +1,5 @@
-"""A page's rules: its key, the range of its numbers and of its seq, its OCR attempts and the summary of its OCR, the
+"""A page's rules: its key, the range of its numbers and of its seq, its OCR attempts, the longest error that a rebuild
+takes, and the summary of its OCR, the
 orientation the sandbox detects, and the rotation and the moment of an OCR output that an older library holds."""
 
 from __future__ import annotations
@@ -21,6 +22,10 @@ _COMPACT_MOMENT_LENGTH = len("YYYYMMDD-HHMMSS")
 #: The longest key that propose_page_keys makes: a longer one would make each publication of its document fail on a
 #: name longer than a filesystem takes.
 MAX_PAGE_KEY_LENGTH = _COMPACT_MOMENT_LENGTH + len("_") + max(_PAGE_ID_PREFIX_LENGTHS)
+#: The longest page error that a rebuild takes from a book.json, so that a file that someone else wrote puts no
+#: unbounded text into a page that the HTTP API serves. A longer one is cut, not refused: the OCR loop records the text
+#: of an exception without a bound, so the api itself may have written it.
+MAX_PAGE_ERROR_LENGTH = 4096
 
 
 @dataclass(frozen=True)

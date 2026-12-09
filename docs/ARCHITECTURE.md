@@ -342,7 +342,17 @@ gives it; the ids lowercase hyphenated UUIDs, the document's its folder's name; 
 by dashes, of at most 128 characters; the key one that the store names files after, of at most 48 characters; the
 scan's extension `jpg`, `png` or `webp`; each file of a reading one of the page's, whose name takes at most 255 bytes,
 once in its reading; each SHA-256 64 lowercase hexadecimal digits; the kind, the status and the rotations among their
-values; each key, page id and reading id once in the book; and the current reading one of the page's. A folder whose
+values; each key, page id and reading id once in the book; and the current reading one of the page's. It holds what a
+person or the phone sent to the bounds of the HTTP API: a title of 1 to 300 characters, an author of at most 300,
+notes of at most 20,000, page numbers from 1 to 9999, a `seq` from 0 to 1,000,000, a session id that is a UUID; each
+moment's text in the one form the api writes, ISO 8601 to the second with its offset; a position of a magnitude of at
+most 2^53, which no reorder comes near; dimensions positive, sizes, attempts and a summary's counts not negative; a
+summary null or an object of its six keys; no lone surrogate in any text, and no integer beyond SQLite's 64 bits. It
+cleans the texts a person typed as the HTTP API cleans them, and what came from the sandbox, the detected numbers and
+the engine's identifiers, as the api cleans a result, and cuts a page's error longer than 4,096 characters to 4,096,
+rather than refuse its book, since the api bounds none that it records: a value that the api wrote comes back as it is,
+except such an error, and a detected number or an engine's identifier that a release from before `book.json` cut just
+after a space, which comes back without that space. A folder whose
 `book.json` fails any of these, or cannot be read or parsed, or whose name is not an id, is logged as a warning with
 its reason, left as it is, and counted as refused; a folder without a `book.json`, as a release from before it leaves
 one, is logged and counted too; the other books are rebuilt. A `book.json` of a newer version than the api reads

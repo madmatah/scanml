@@ -1,15 +1,8 @@
-"""Each book's book.json in its document's folder of the store (LIBRARY_DIR/.store/<document id>/book.json): the format
-of version 1, its write and its read.
+"""Each book's book.json in its document's folder of the store, in the format that docs/ARCHITECTURE.md > Each book's
+`book.json` describes.
 
-The format is one JSON object, UTF-8, indented by two spaces with a final line end, so that a person reads the export.
-It names its format and its version, then holds the document, then its pages in the catalog's order, each with its
-scan, named by its extension, SHA-256 and size, and its readings, each with its files, named by their path in the
-reading's folder, SHA-256 and size. The fields keep the names that the database and the HTTP API give them, and the
-order of the state given, so that the same state always gives the same bytes.
-
-The read takes the file as input from outside the program, since the library is a place that others write: it reads
-only a regular file, without following a link, parses standard JSON only, and holds what builds a path or a key of
-the database to the rules of the store and of the database before it gives a typed state.
+A book.json lies in the library, where others write, so its read takes it as input from outside the program. Each bound
+it holds a field to is one that the api has always kept, so that a rebuild never refuses a book that the api wrote.
 """
 
 from __future__ import annotations
@@ -27,12 +20,29 @@ from typing import NoReturn
 from ...application.book_files import BookFileRefused, BookFileTooNew
 from ...application.library_files import ReadingPathRefused
 from ...application.store import ReadingAddress, StorePathRefused
+from ...domain import timestamps
 from ...domain.book_state import BookDocument, BookPage, BookReading, BookState
-from ...domain.documents import DOCUMENT_KINDS, MAX_SLUG_LENGTH
-from ...domain.pages import MAX_PAGE_KEY_LENGTH, PAGE_ROTATIONS_DEGREES, PAGE_STATUSES
-from ...domain.readings import EngineIdentity
+from ...domain.documents import (
+    DOCUMENT_KINDS,
+    MAX_AUTHOR_LENGTH,
+    MAX_NOTES_LENGTH,
+    MAX_SLUG_LENGTH,
+    MAX_TITLE_LENGTH,
+)
+from ...domain.ordering import MAX_POSITION_MAGNITUDE
+from ...domain.pages import (
+    MAX_PAGE_ERROR_LENGTH,
+    MAX_PAGE_KEY_LENGTH,
+    MAX_PAGE_NUMBER,
+    MAX_SEQ,
+    MIN_PAGE_NUMBER,
+    MIN_SEQ,
+    PAGE_ROTATIONS_DEGREES,
+    PAGE_STATUSES,
+)
+from ...domain.readings import EngineIdentity, clean_detected_numbers, clean_engine_identifier
 from ...domain.records import OcrSummary, ReadingFile, ScanRecord
-from ...domain.text import is_slug
+from ...domain.text import is_slug, is_uuid, multi_line, single_line
 from .directory_sync import sync_directory
 from .library_files import atomic_write, check_reading_paths, create_synced_folder
 from .store import FilesystemStore
@@ -51,7 +61,12 @@ _MAX_BOOK_FILE_BYTES = 128 * 1024 * 1024
 #: NAME_MAX of ext4, XFS and Btrfs: every name that the api wrote or adopted exists on such a filesystem, and a longer
 #: one would make each publication of its document fail.
 _MAX_FILE_NAME_BYTES = 255
+#: The range of SQLite's integers: sqlite3 raises OverflowError on any other, in the middle of the rebuild's
+#: transaction.
+_MIN_STORED_INTEGER = -(2**63)
+_MAX_STORED_INTEGER = 2**63 - 1
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_LONE_SURROGATE = "a lone surrogate, which no text of the api holds"
 
 
 class _MalformedBook(ValueError):
@@ -289,16 +304,19 @@ def _decode_document(document: _Fields, folder_name: str) -> BookDocument:
     slug = document.read_string("slug")
     if not is_slug(slug) or len(slug) > MAX_SLUG_LENGTH:
         raise document.refuse("slug", f"not a slug of at most {MAX_SLUG_LENGTH} characters")
+    title = single_line(document.read_string_of_at_most("title", MAX_TITLE_LENGTH))
+    if not title:
+        raise document.refuse("title", "empty, where a document needs one")
     return BookDocument(
         id=document_id,
         slug=slug,
-        title=document.read_string("title"),
-        author=document.read_string("author"),
+        title=title,
+        author=single_line(document.read_string_of_at_most("author", MAX_AUTHOR_LENGTH)),
         kind=document.read_string_among("kind", DOCUMENT_KINDS),
-        notes=document.read_string("notes"),
+        notes=multi_line(document.read_string_of_at_most("notes", MAX_NOTES_LENGTH)),
         unwarp=document.read_boolean("unwarp"),
-        created_at=document.read_string("created_at"),
-        updated_at=document.read_string("updated_at"),
+        created_at=document.read_moment("created_at"),
+        updated_at=document.read_moment("updated_at"),
         updated_at_unix_seconds=document.read_number("updated_at_unix_seconds"),
     )
 
@@ -320,28 +338,31 @@ def _decode_page(page: _Fields, document_id: str, store: FilesystemStore) -> Boo
     current_reading_id = page.read_optional_string("current_reading_id")
     if current_reading_id is not None and current_reading_id not in {reading.id for reading in readings}:
         raise page.refuse("current_reading_id", "not one of the page's readings")
+    session_id = page.read_optional_string("session_id")
+    if session_id is not None and not is_uuid(session_id):
+        raise page.refuse("session_id", "not a lowercase hyphenated UUID")
     return BookPage(
         id=page_id,
         key=key,
         scan_extension=scan_extension,
         scan_record=_decode_scan_record(scan),
-        width=page.read_integer("width"),
-        height=page.read_integer("height"),
-        session_id=page.read_optional_string("session_id"),
-        seq=page.read_optional_integer("seq"),
-        captured_at=page.read_string("captured_at"),
+        width=page.read_integer_within("width", 1, _MAX_STORED_INTEGER),
+        height=page.read_integer_within("height", 1, _MAX_STORED_INTEGER),
+        session_id=session_id,
+        seq=page.read_optional_integer_within("seq", MIN_SEQ, MAX_SEQ),
+        captured_at=page.read_moment("captured_at"),
         captured_at_unix_seconds=page.read_number("captured_at_unix_seconds"),
-        uploaded_at=page.read_string("uploaded_at"),
+        uploaded_at=page.read_moment("uploaded_at"),
         uploaded_at_unix_seconds=page.read_number("uploaded_at_unix_seconds"),
         status=page.read_string_among("status", PAGE_STATUSES),
-        error=page.read_optional_string("error"),
-        attempts=page.read_integer("attempts"),
+        error=page.read_optional_string_cut_to("error", MAX_PAGE_ERROR_LENGTH),
+        attempts=page.read_integer_within("attempts", 0, _MAX_STORED_INTEGER),
         rotation=page.read_integer_among("rotation", PAGE_ROTATIONS_DEGREES),
         excluded=page.read_boolean("excluded"),
-        hint_number=page.read_optional_integer("hint_number"),
-        manual_number=page.read_optional_integer("manual_number"),
-        position=page.read_optional_number("position"),
-        detected_numbers=page.read_strings("detected_numbers"),
+        hint_number=page.read_optional_integer_within("hint_number", MIN_PAGE_NUMBER, MAX_PAGE_NUMBER),
+        manual_number=page.read_optional_integer_within("manual_number", MIN_PAGE_NUMBER, MAX_PAGE_NUMBER),
+        position=page.read_optional_number_within("position", MAX_POSITION_MAGNITUDE),
+        detected_numbers=clean_detected_numbers(page.read_strings("detected_numbers")),
         ocr=_decode_summary(page.read_optional_object("ocr")),
         current_reading_id=current_reading_id,
         readings=readings,
@@ -350,7 +371,7 @@ def _decode_page(page: _Fields, document_id: str, store: FilesystemStore) -> Boo
 
 def _decode_scan_record(scan: _Fields) -> ScanRecord | None:
     sha256 = scan.read_optional_sha256("sha256")
-    size_bytes = scan.read_optional_integer("size_bytes")
+    size_bytes = scan.read_optional_integer_within("size_bytes", 0, _MAX_STORED_INTEGER)
     if sha256 is None and size_bytes is None:
         return None
     if sha256 is None or size_bytes is None:
@@ -371,14 +392,14 @@ def _decode_reading(reading: _Fields, address: ReadingAddress, key: str, store: 
     return BookReading(
         id=address.reading_id,
         engine=EngineIdentity(
-            name=engine.read_optional_string("name"),
-            model=engine.read_optional_string("model"),
-            pipeline_version=engine.read_optional_string("pipeline_version"),
+            name=clean_engine_identifier(engine.read_optional_string("name")),
+            model=clean_engine_identifier(engine.read_optional_string("model")),
+            pipeline_version=clean_engine_identifier(engine.read_optional_string("pipeline_version")),
         ),
         rotation=reading.read_optional_integer_among("rotation", PAGE_ROTATIONS_DEGREES),
-        detected_numbers=reading.read_strings("detected_numbers"),
+        detected_numbers=clean_detected_numbers(reading.read_strings("detected_numbers")),
         summary=_decode_summary(reading.read_optional_object("summary")),
-        created_at=reading.read_string("created_at"),
+        created_at=reading.read_moment("created_at"),
         created_at_unix_seconds=reading.read_number("created_at_unix_seconds"),
         files=files,
     )
@@ -386,7 +407,9 @@ def _decode_reading(reading: _Fields, address: ReadingAddress, key: str, store: 
 
 def _decode_reading_file(file: _Fields) -> ReadingFile:
     return ReadingFile(
-        path=file.read_string("path"), sha256=file.read_sha256("sha256"), size_bytes=file.read_integer("size_bytes")
+        path=file.read_string("path"),
+        sha256=file.read_sha256("sha256"),
+        size_bytes=file.read_integer_within("size_bytes", 0, _MAX_STORED_INTEGER),
     )
 
 
@@ -394,13 +417,20 @@ def _decode_summary(summary: _Fields | None) -> OcrSummary | None:
     if summary is None:
         return None
     return {
-        "engine": summary.read_string("engine"),
-        "model": summary.read_string("model"),
+        "engine": _read_summary_identifier(summary, "engine"),
+        "model": _read_summary_identifier(summary, "model"),
         "duration_s": summary.read_number("duration_s"),
-        "at": summary.read_string("at"),
-        "images": summary.read_integer("images"),
-        "chars": summary.read_integer("chars"),
+        "at": summary.read_moment("at"),
+        "images": summary.read_integer_within("images", 0, _MAX_STORED_INTEGER),
+        "chars": summary.read_integer_within("chars", 0, _MAX_STORED_INTEGER),
     }
+
+
+def _read_summary_identifier(summary: _Fields, name: str) -> str:
+    identifier = clean_engine_identifier(summary.read_string(name))
+    if identifier is None:
+        raise summary.refuse(name, "no engine's identifier once cleaned, where a summary always names one")
+    return identifier
 
 
 def _check_unique(location: str, name: str, identifiers: list[str]) -> None:
@@ -409,6 +439,15 @@ def _check_unique(location: str, name: str, identifiers: list[str]) -> None:
         if identifier in seen_identifiers:
             raise _MalformedBook(f"{location}: the {name} {identifier} twice")
         seen_identifiers.add(identifier)
+
+
+def _holds_lone_surrogate(text: str) -> bool:
+    """JSON can carry a lone surrogate, which no UTF-8 text holds and SQLite cannot store."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 class _Fields:
@@ -436,10 +475,28 @@ class _Fields:
         field = self.take(name)
         if not isinstance(field, str):
             raise self.refuse(name, "not a string")
+        if _holds_lone_surrogate(field):
+            raise self.refuse(name, _LONE_SURROGATE)
         return field
 
     def read_optional_string(self, name: str) -> str | None:
         return None if self.take(name) is None else self.read_string(name)
+
+    def read_optional_string_cut_to(self, name: str, max_length: int) -> str | None:
+        field = self.read_optional_string(name)
+        return None if field is None else field[:max_length]
+
+    def read_string_of_at_most(self, name: str, max_length: int) -> str:
+        field = self.read_string(name)
+        if len(field) > max_length:
+            raise self.refuse(name, f"longer than {max_length} characters")
+        return field
+
+    def read_moment(self, name: str) -> str:
+        field = self.read_string(name)
+        if not timestamps.is_iso(field):
+            raise self.refuse(name, "not a moment in the form the api writes, such as 2026-12-09T10:00:00+01:00")
+        return field
 
     def read_string_among(self, name: str, choices: tuple[str, ...]) -> str:
         field = self.read_string(name)
@@ -460,10 +517,18 @@ class _Fields:
         field = self.take(name)
         if not isinstance(field, int) or isinstance(field, bool):
             raise self.refuse(name, "not an integer")
+        if not _MIN_STORED_INTEGER <= field <= _MAX_STORED_INTEGER:
+            raise self.refuse(name, "beyond the integers that the database stores")
         return field
 
-    def read_optional_integer(self, name: str) -> int | None:
-        return None if self.take(name) is None else self.read_integer(name)
+    def read_integer_within(self, name: str, minimum: int, maximum: int) -> int:
+        field = self.read_integer(name)
+        if not minimum <= field <= maximum:
+            raise self.refuse(name, f"not from {minimum} to {maximum}")
+        return field
+
+    def read_optional_integer_within(self, name: str, minimum: int, maximum: int) -> int | None:
+        return None if self.take(name) is None else self.read_integer_within(name, minimum, maximum)
 
     def read_integer_among(self, name: str, choices: tuple[int, ...]) -> int:
         field = self.read_integer(name)
@@ -475,16 +540,21 @@ class _Fields:
         return None if self.take(name) is None else self.read_integer_among(name, choices)
 
     def read_number(self, name: str) -> float:
+        return self._read_number_of_at_most(name, None)
+
+    def read_optional_number_within(self, name: str, max_magnitude: int) -> float | None:
+        return None if self.take(name) is None else self._read_number_of_at_most(name, max_magnitude)
+
+    def _read_number_of_at_most(self, name: str, max_magnitude: int | None) -> float:
         field = self.take(name)
         if not isinstance(field, int | float) or isinstance(field, bool):
             raise self.refuse(name, "not a number")
+        if max_magnitude is not None and abs(field) > max_magnitude:
+            raise self.refuse(name, f"of a magnitude beyond {max_magnitude}")
         try:
             return float(field)
         except OverflowError:
             raise self.refuse(name, "beyond what a float holds") from None
-
-    def read_optional_number(self, name: str) -> float | None:
-        return None if self.take(name) is None else self.read_number(name)
 
     def read_boolean(self, name: str) -> bool:
         field = self.take(name)
@@ -496,6 +566,8 @@ class _Fields:
         field = self.take(name)
         if not isinstance(field, list) or not all(isinstance(text, str) for text in field):
             raise self.refuse(name, "not a list of strings")
+        if any(_holds_lone_surrogate(text) for text in field):
+            raise self.refuse(name, _LONE_SURROGATE)
         return tuple(field)
 
     def read_object(self, name: str) -> _Fields:

@@ -17,7 +17,14 @@ file and the reason, and changes nothing: a folder whose name is not an id, anyt
 symbolic link included, a file larger than a book is, one that cannot be read, one that is not standard JSON in UTF-8,
 or not of this format, and a book whose document's id is not its folder's name, or that names what the store builds no
 path from or a file of a reading by another path than a reading's, or that holds a key, a page id, a reading id or a
-file's path twice where each is unique, or a current reading that is not one of its page's. A file of a newer version
+file's path twice where each is unique, or a current reading that is not one of its page's, or a value that the api
+would not have taken in: a text longer than the api takes, an empty title, a number out of its range, a moment's text
+in another form than the api writes, a summary of another shape, a lone surrogate, an integer that the database
+cannot store. What came from the OCR sandbox, the detected numbers and the engine's identifiers, comes back cleaned as
+the api cleans a result, and the texts that a person typed as the api cleans them when it takes them in, and a page's
+error longer than 4,096 characters comes back cut to 4,096, since the api bounds none that it records: a value that the
+api wrote comes back as it is, except such an error, and a detected number or an engine's identifier that a release
+from before book.json cut just after a space, which comes back without that space. A file of a newer version
 than the api reads raises BookFileTooNew, since an api that skipped what it does not know would drop it for good at its
 next write. A field that the api does not know, in a file of its own version, is ignored.
 """

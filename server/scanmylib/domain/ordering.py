@@ -54,6 +54,10 @@ SESSION_STEP = 1e-4
 #: without position, in pages laid out (pages × trial layouts): about a
 #: second. On a huge document, the pages not tried in time get a position.
 REORDER_BUDGET = 300_000
+#: The largest magnitude of a page's position. A reorder computes with the positions it finds, and one near the largest
+#: float would overflow to an infinity there, leaving the document unable to be reordered; reorders place pages near
+#: their numbers, so reaching 2^53 would take about 10^15 of them, and up to it each integer they make is exact.
+MAX_POSITION_MAGNITUDE = 2**53
 
 _ARABIC = re.compile(r"[0-9]{1,4}")
 # Canonical roman numerals up to 399: front matter never goes further, and

@@ -102,4 +102,7 @@ A change to the upload, the reading of the pages or what the api writes in the l
 `cd <worktree> && scripts/e2e_test.py IMAGE...` against the development stack, which it targets by default: start it
 first with `cd <worktree> && scripts/dev.sh up`, and stop it when you are done. Give it photos of invented pages, never
 a page of the user's library (`AGENTS.md` > Production). It also checks, in its test document's folder only, that a
-change of the document puts back a per-page file deleted from the output, and leaves a file that the api did not write.
+change of the document puts back a per-page file deleted from the output, and leaves a file that the api did not write;
+and that the document's `book.json` in the store describes it, names the pages that the API gives, in its order, and
+names for each page a current reading whose files the store holds at the size and the SHA-256 it gives. It cannot check
+the rebuild of a lost database, since it never touches a stack's database.

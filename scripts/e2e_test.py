@@ -20,6 +20,13 @@ It keeps these two folders open from that look on, and writes, deletes and
 reads back through them, so that a symbolic link put in their place afterwards
 leads it nowhere else.
 
+Last, it reads the test document's book.json in the store, .store/<document id>/,
+which must be a regular file of format scanmylib-book, version 1, that
+describes the test document, names the pages that the API gives, in its order,
+and names for each page a current reading whose files the store holds at the
+size and the SHA-256 that it gives. It reads the store without following a
+link, and only the names under the test document's folder of the store.
+
 Standard library only, so it runs with the system python3:
 
     scripts/e2e_test.py IMAGE [IMAGE...] [--api URL] [--token-file FILE] [--library DIR]
@@ -42,6 +49,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import mimetypes
 import os
@@ -371,6 +379,142 @@ def check_output_after_a_change(
         )
 
 
+STORE_FOLDER_NAME = ".store"
+READINGS_FOLDER_NAME = "readings"
+BOOK_FILE_NAME = "book.json"
+BOOK_FILE_FORMAT = "scanmylib-book"
+BOOK_FILE_VERSION = 1
+NAMES_THAT_LEAVE_A_FOLDER = frozenset({"", ".", ".."})
+
+
+def is_one_name_of_a_folder(name: object) -> bool:
+    return isinstance(name, str) and name not in NAMES_THAT_LEAVE_A_FOLDER and "/" not in name and "\0" not in name
+
+
+def open_file_of_the_store(library: Path, names: list[Any]) -> int | None:
+    # Each name comes from the book.json under test: one that is no single name of a folder, or a symbolic link on the
+    # way, could lead the test out of the store.
+    if not all(is_one_name_of_a_folder(name) for name in names):
+        return None
+    *folder_names, file_name = [STORE_FOLDER_NAME, *names]
+    with contextlib.ExitStack() as held_folders:
+        folder_descriptor = hold_folder(held_folders, library, FOLDER)
+        for folder_name in folder_names:
+            if folder_descriptor is None:
+                return None
+            folder_descriptor = hold_folder(held_folders, folder_name, FOLDER_AND_NO_LINK, folder_descriptor)
+        if folder_descriptor is None:
+            return None
+        # Without blocking: a named pipe put at that name would otherwise hold the open until something writes to it.
+        descriptor = try_to_open(file_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, folder_descriptor)
+    if descriptor is not None and not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+def read_book_file(library: Path, document_id: str) -> dict[str, Any] | None:
+    descriptor = open_file_of_the_store(library, [document_id, BOOK_FILE_NAME])
+    if descriptor is None:
+        return None
+    with os.fdopen(descriptor, "rb") as stream:
+        try:
+            book = json.loads(stream.read())
+        except ValueError:
+            return None
+    return book if isinstance(book, dict) else None
+
+
+def list_objects(container: object, key: str) -> list[dict[str, Any]]:
+    entries = container.get(key) if isinstance(container, dict) else None
+    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+
+
+def find_mismatch_of_a_stored_file(
+    library: Path, document_id: str, page_id: object, reading_id: object, described_file: dict[str, Any]
+) -> str | None:
+    path = described_file.get("path")
+    if not isinstance(path, str):
+        return f"page {page_id}: a file of its current reading has no path"
+    descriptor = open_file_of_the_store(
+        library, [document_id, page_id, READINGS_FOLDER_NAME, reading_id, *path.split("/")]
+    )
+    if descriptor is None:
+        return f"{path}: not a regular file of the reading {reading_id} in the store"
+    with os.fdopen(descriptor, "rb") as stream:
+        size_bytes = os.fstat(stream.fileno()).st_size
+        sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    if size_bytes != described_file.get("size_bytes"):
+        return f"{path}: {size_bytes} bytes in the store, {described_file.get('size_bytes')} in book.json"
+    if sha256 != described_file.get("sha256"):
+        return f"{path}: its SHA-256 in the store is not the one of book.json"
+    return None
+
+
+def list_mismatches_of_the_current_readings(
+    library: Path, document_id: str, described_pages: list[dict[str, Any]]
+) -> tuple[int, list[str]]:
+    checked_file_count = 0
+    mismatches: list[str] = []
+    for page in described_pages:
+        current_reading_id = page.get("current_reading_id")
+        current_reading = next(
+            (reading for reading in list_objects(page, "readings") if reading.get("id") == current_reading_id), None
+        )
+        if current_reading_id is None or current_reading is None:
+            mismatches.append(f"page {page.get('id')}: no current reading among its readings")
+            continue
+        for described_file in list_objects(current_reading, "files"):
+            checked_file_count += 1
+            mismatch = find_mismatch_of_a_stored_file(
+                library, document_id, page.get("id"), current_reading_id, described_file
+            )
+            if mismatch is not None:
+                mismatches.append(mismatch)
+    return checked_file_count, mismatches
+
+
+def check_book_file(api: Api, document_id: str, library: Path, failures: list[str]) -> None:
+    # Reading the Markdown through the API assembles the document first, which writes its book.json, so that the
+    # book.json read below says the state that the API then gives.
+    api.request("GET", f"/api/documents/{document_id}/markdown")
+    _, document = api.json("GET", f"/api/documents/{document_id}")
+    book = read_book_file(library, document_id)
+    check(
+        book is not None,
+        f"the store holds the document's book.json, a regular file of JSON"
+        f" ({library / STORE_FOLDER_NAME / document_id / BOOK_FILE_NAME})",
+        failures,
+    )
+    if book is None:
+        return
+    described_document = book.get("document")
+    described_document_id = described_document.get("id") if isinstance(described_document, dict) else None
+    check(
+        (book.get("format"), book.get("version"), described_document_id)
+        == (BOOK_FILE_FORMAT, BOOK_FILE_VERSION, document_id),
+        f"book.json is of format {BOOK_FILE_FORMAT}, version {BOOK_FILE_VERSION}, and describes the test document"
+        f" (format {book.get('format')!r}, version {book.get('version')!r}, document {described_document_id!r})",
+        failures,
+    )
+    api_page_ids = [page.get("id") for page in list_objects(document, "pages")]
+    described_pages = list_objects(book, "pages")
+    described_page_ids = [page.get("id") for page in described_pages]
+    check(
+        bool(api_page_ids) and described_page_ids == api_page_ids,
+        f"book.json names the {len(api_page_ids)} pages that the API gives, in its order"
+        f" ({len(described_page_ids)} in book.json)",
+        failures,
+    )
+    checked_file_count, mismatches = list_mismatches_of_the_current_readings(library, document_id, described_pages)
+    check(
+        checked_file_count > 0 and not mismatches,
+        f"{checked_file_count} files of the current readings of {len(described_pages)} pages are in the store at the"
+        f" size and the SHA-256 that book.json gives (mismatches: {mismatches[:3]})",
+        failures,
+    )
+
+
 def main() -> int:
     try:
         env = read_env(ROOT / ".env")
@@ -535,6 +679,9 @@ def main() -> int:
 
     print("== Output after a change of the document")
     check_output_after_a_change(api, doc_id, args.library, folder, store_folder, failures)
+
+    print("== The document's book.json in the store")
+    check_book_file(api, doc_id, args.library, failures)
 
     print(f"\n{'PASSED' if not failures else f'FAILED ({len(failures)})'} — document folder: {folder}")
     return 1 if failures else 0

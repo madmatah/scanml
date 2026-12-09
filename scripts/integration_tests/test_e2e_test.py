@@ -27,6 +27,7 @@ from fake_library_api import (
     Republication,
     keep_only_its_own_files,
     leave_missing_names_missing,
+    leave_out_the_first_page,
     leave_out_the_page_of_the_first_file,
     link_another_name_of_the_library_to_the_folder,
     link_pages_folder_out_of_the_document,
@@ -42,6 +43,8 @@ from installation_support import Installation, InstallationTestCase, ScriptRun, 
 PAGE_COUNT = 2
 #: A page's Markdown, raw OCR result, scan and illustration, as fake_library_api.py writes them.
 FILES_PER_PAGE = 4
+#: A page's Markdown, raw OCR result and illustration: the files of its one reading.
+FILES_PER_READING = 3
 STORE_CHECK = f"{PAGE_COUNT * FILES_PER_PAGE} per-page files and illustrations are hard links into "
 PUT_BACK_CHECK = "the per-page file deleted from the output is back as a hard link into the store "
 ASSEMBLED_PAGES_CHECK = f"document.md holds the same {PAGE_COUNT} pages with their text"
@@ -50,6 +53,11 @@ FILE_OF_SOMEONE_ELSE_CHECK = "the file of someone else is still in the document'
 FOLDER_OF_THE_LIBRARY_CHECK = "the slug names a folder of the library, where the test may write and delete "
 PAGES_FOLDER_CHECK = "the per-page Markdown files are in a folder of the document, which is no symbolic link "
 FREE_NAME_CHECK = "the name of the file that the test puts in the document's folder is free "
+BOOK_FILE_PAGES_CHECK = f"book.json names the {PAGE_COUNT} pages that the API gives, in its order "
+BOOK_FILE_READINGS_CHECK = (
+    f"{PAGE_COUNT * FILES_PER_READING} files of the current readings of {PAGE_COUNT} pages are in the store at the size"
+    " and the SHA-256 that book.json gives "
+)
 
 
 @dataclass(frozen=True)
@@ -150,6 +158,36 @@ class WhenEachFileOfAPageIsAHardLinkIntoTheStore(InstallationTestCase):
 
     def test_should_count_the_files_it_found_linked_so_that_an_empty_document_never_passes(self) -> None:
         self.assertIn(f"  ok    {STORE_CHECK}", self.end_to_end_run.stdout)
+
+
+class WhenTheBookJsonOfTheDocumentNamesItsPagesAndTheFilesOfTheirCurrentReadings(InstallationTestCase):
+    end_to_end_run: ClassVar[ScriptRun]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_run = run_end_to_end_test(cls, FakeLibrary())
+
+    def test_should_pass(self) -> None:
+        self.assertEqual((self.end_to_end_run.returncode, list_failed_checks(self.end_to_end_run)), (0, []))
+
+    def test_should_count_the_pages_it_found_in_the_api_s_order_so_that_an_empty_book_never_passes(self) -> None:
+        self.assertIn(f"  ok    {BOOK_FILE_PAGES_CHECK}", self.end_to_end_run.stdout)
+
+    def test_should_count_the_files_it_found_in_the_store_so_that_a_book_without_readings_never_passes(self) -> None:
+        self.assertIn(f"  ok    {BOOK_FILE_READINGS_CHECK}", self.end_to_end_run.stdout)
+
+
+class WhenTheBookJsonOfTheDocumentLacksAPage(InstallationTestCase):
+    end_to_end_run: ClassVar[ScriptRun]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.end_to_end_run = run_end_to_end_test(cls, FakeLibrary(select_described_page_ids=leave_out_the_first_page))
+
+    def test_should_fail_on_the_pages_of_book_json_alone_so_that_a_rebuild_never_loses_a_page_unseen(self) -> None:
+        expected_failure = f"  FAIL  {BOOK_FILE_PAGES_CHECK}"
+        started_failures = [check[: len(expected_failure)] for check in list_failed_checks(self.end_to_end_run)]
+        self.assertEqual((self.end_to_end_run.returncode, started_failures), (1, [expected_failure]))
 
 
 class WhenAChangeOfTheDocumentPutsADeletedFileBackAndLeavesTheFileOfSomeoneElse(InstallationTestCase):

@@ -9,16 +9,21 @@ A change of a document waits until its Markdown is read, as the api's assembly d
 document's folder again as the test says, and writes document.md, so that a test shows the end-to-end test an output
 whose deleted file does not come back, or one that lost the file that someone else put in it.
 
+It writes each document's book.json in the store at each assembly, as the api does, naming the document, its pages in
+the order it reports them and the files of each page's one reading, and leaves out of it the pages that the test says,
+so that a test shows the end-to-end test a book.json that lacks a page.
+
 It reports the slug of a document as the test says, so that a test shows the end-to-end test a slug that leads to the
 document's folder without naming a folder of the library. It arranges a new document's folder as the test says, so
 that a test shows it a symbolic link where it would write or delete, and it leaves out of document.md the pages that
 the test says, as the api leaves out a duplicate. It arranges that folder again as the test says while it answers the
-read of the Markdown of a document that did not change, so that a test shows the end-to-end test a folder swapped,
+first read of the Markdown of a document that did not change, so that a test shows the end-to-end test a folder swapped,
 between its look at it and its writes, for a symbolic link to a copy of it outside the library.
 """
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import json
 import os
@@ -36,6 +41,7 @@ Republication = Callable[[Path, Mapping[str, Path]], object]
 SlugReport = Callable[[str], str]
 FolderArrangement = Callable[[Path], object]
 AssembledKeySelection = Callable[[Sequence[str]], Sequence[str]]
+DescribedPageSelection = Callable[[Sequence[str]], Sequence[str]]
 
 _DOCUMENT_PATH = re.compile(r"^/api/documents/(?P<document_id>[0-9a-f-]{36})(?P<part>/pages|/markdown)?$")
 _PAGE_ID_FIELD = re.compile(rb'name="page_id"\r\n\r\n(?P<page_id>[0-9a-f-]{36})\r\n')
@@ -125,6 +131,20 @@ def leave_out_the_page_of_the_first_file(keys: Sequence[str]) -> Sequence[str]:
     return [key for key in keys if key != min(keys)]
 
 
+def describe_every_page(page_ids: Sequence[str]) -> Sequence[str]:
+    return page_ids
+
+
+def leave_out_the_first_page(page_ids: Sequence[str]) -> Sequence[str]:
+    return page_ids[1:]
+
+
+@dataclass(frozen=True)
+class StoredReading:
+    reading_id: str
+    stored_files: Mapping[str, Path]
+
+
 @dataclass(frozen=True)
 class FakeLibrary:
     publish_markdown: Publication = os.link
@@ -133,6 +153,7 @@ class FakeLibrary:
     arrange_folder: FolderArrangement = leave_folder_as_it_is
     rearrange_folder_while_its_markdown_is_read: FolderArrangement = leave_folder_as_it_is
     select_assembled_keys: AssembledKeySelection = assemble_every_page
+    select_described_page_ids: DescribedPageSelection = describe_every_page
 
 
 class FakeLibraryApi:
@@ -145,10 +166,13 @@ class FakeLibraryApi:
         self.arrange_folder = fake_library.arrange_folder
         self.rearrange_folder_while_its_markdown_is_read = fake_library.rearrange_folder_while_its_markdown_is_read
         self.select_assembled_keys = fake_library.select_assembled_keys
+        self.select_described_page_ids = fake_library.select_described_page_ids
         self.titles: dict[str, str] = {}
         self.page_ids: dict[str, list[str]] = {}
         self.stored_files: dict[str, dict[str, Path]] = {}
+        self.readings: dict[str, StoredReading] = {}
         self.changed_document_ids: set[str] = set()
+        self.rearranged_document_ids: set[str] = set()
         fake_api = self
 
         class PhoneRequestResponder(http.server.BaseHTTPRequestHandler):
@@ -257,13 +281,12 @@ class FakeLibraryApi:
     def add_page(self, document_id: str, page_id: str) -> None:
         key = _build_key(page_id)
         page_folder = self.library / ".store" / document_id / page_id
-        reading_folder = page_folder / "readings" / str(uuid.uuid4())
-        stored_files = {
-            f"scans/{key}.jpg": page_folder / "scan.jpg",
-            f"images/{key}_0.jpg": reading_folder / "images" / f"{key}_0.jpg",
-            f"ocr/{key}.json": reading_folder / "ocr" / f"{key}.json",
-            f"pages/{key}.md": reading_folder / "pages" / f"{key}.md",
+        reading_id = str(uuid.uuid4())
+        reading_folder = page_folder / "readings" / reading_id
+        stored_reading_files = {
+            path: reading_folder / path for path in (f"images/{key}_0.jpg", f"ocr/{key}.json", f"pages/{key}.md")
         }
+        stored_files = {f"scans/{key}.jpg": page_folder / "scan.jpg", **stored_reading_files}
         for published_name, stored_file in stored_files.items():
             stored_file.parent.mkdir(parents=True, exist_ok=True)
             stored_file.write_text(published_name)
@@ -272,6 +295,7 @@ class FakeLibraryApi:
             publish = self.publish_markdown if published_name.startswith("pages/") else os.link
             publish(stored_file, published_file)
         self.stored_files[document_id].update(stored_files)
+        self.readings[page_id] = StoredReading(reading_id, stored_reading_files)
         self.page_ids[document_id].append(page_id)
         self._assemble_document(document_id)
 
@@ -282,7 +306,9 @@ class FakeLibraryApi:
             self._assemble_document(document_id)
             return self._read_assembled_markdown(document_id)
         markdown = self._read_assembled_markdown(document_id)
-        self.rearrange_folder_while_its_markdown_is_read(self.library / _build_slug(document_id))
+        if document_id not in self.rearranged_document_ids:
+            self.rearranged_document_ids.add(document_id)
+            self.rearrange_folder_while_its_markdown_is_read(self.library / _build_slug(document_id))
         return markdown
 
     def _read_assembled_markdown(self, document_id: str) -> str:
@@ -296,6 +322,41 @@ class FakeLibraryApi:
         (self.library / _build_slug(document_id) / "document.md").write_text(
             f'---\ntitle: "{self.titles[document_id]}"\n---\n\n{pages}'
         )
+        self._write_book_file(document_id)
+
+    def _write_book_file(self, document_id: str) -> None:
+        book = {
+            "format": "scanmylib-book",
+            "version": 1,
+            "document": {"id": document_id, "slug": _build_slug(document_id), "title": self.titles[document_id]},
+            "pages": [
+                self._describe_page(page_id) for page_id in self.select_described_page_ids(self.page_ids[document_id])
+            ],
+        }
+        store_folder = self.library / ".store" / document_id
+        store_folder.mkdir(parents=True, exist_ok=True)
+        (store_folder / "book.json").write_text(json.dumps(book, indent=2) + "\n")
+
+    def _describe_page(self, page_id: str) -> dict[str, object]:
+        reading = self.readings[page_id]
+        return {
+            "id": page_id,
+            "key": _build_key(page_id),
+            "current_reading_id": reading.reading_id,
+            "readings": [
+                {
+                    "id": reading.reading_id,
+                    "files": [
+                        {
+                            "path": path,
+                            "sha256": hashlib.sha256(stored_file.read_bytes()).hexdigest(),
+                            "size_bytes": stored_file.stat().st_size,
+                        }
+                        for path, stored_file in sorted(reading.stored_files.items())
+                    ],
+                }
+            ],
+        }
 
 
 def _build_slug(document_id: str) -> str:

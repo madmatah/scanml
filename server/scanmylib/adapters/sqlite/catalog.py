@@ -44,6 +44,11 @@ _LAYOUT_COLUMNS = (
     "placement",
     "rank",
 )
+#: The readings table repeats some of the pages' column names, so that only its engine's columns are taken.
+_SELECT_PAGES = (
+    "SELECT pages.*, readings.engine_name, readings.engine_model, readings.engine_pipeline_version"
+    " FROM pages LEFT JOIN readings ON readings.id = pages.reading_id"
+)
 
 
 def _encode_summary(summary: OcrSummary | None) -> str | None:
@@ -73,13 +78,13 @@ class SqliteCatalog:
 
     def list_pages(self, document_id: str) -> list[PageRecord]:
         rows = self._database.all(
-            "SELECT * FROM pages WHERE document_id = ? ORDER BY rank, captured_ts, id",
+            f"{_SELECT_PAGES} WHERE pages.document_id = ? ORDER BY pages.rank, pages.captured_ts, pages.id",
             (document_id,),
         )
         return [build_page_record(row) for row in rows]
 
     def get_page(self, page_id: str) -> PageRecord | None:
-        row = self._database.one("SELECT * FROM pages WHERE id = ?", (page_id,))
+        row = self._database.one(f"{_SELECT_PAGES} WHERE pages.id = ?", (page_id,))
         return build_page_record(row) if row else None
 
     def list_page_ids(self, document_id: str) -> list[str]:

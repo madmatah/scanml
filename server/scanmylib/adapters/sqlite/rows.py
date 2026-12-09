@@ -89,6 +89,7 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
         scan_ext=row["scan_ext"],
         scan_record=scan_record,
         reading_id=row["reading_id"],
+        reading_engine=_build_reading_engine(row),
         session_id=row["session_id"],
         seq=row["seq"],
         captured_at=row["captured_at"],
@@ -116,13 +117,25 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
     )
 
 
+def _build_reading_engine(row: sqlite3.Row) -> EngineIdentity | None:
+    """The joined reading's three columns are null both for a page without a reading and for a reading whose engine
+    declared nothing: only the page's own reference to its reading tells the two apart."""
+    if row["reading_id"] is None:
+        return None
+    return _read_engine_columns(row)
+
+
+def _read_engine_columns(row: sqlite3.Row) -> EngineIdentity:
+    return EngineIdentity(
+        name=row["engine_name"], model=row["engine_model"], pipeline_version=row["engine_pipeline_version"]
+    )
+
+
 def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> ReadingRecord:
     return ReadingRecord(
         id=row["id"],
         page_id=row["page_id"],
-        engine=EngineIdentity(
-            name=row["engine_name"], model=row["engine_model"], pipeline_version=row["engine_pipeline_version"]
-        ),
+        engine=_read_engine_columns(row),
         rotation=row["rotation"],
         detected_numbers=tuple(json.loads(row["detected_numbers"])),
         summary=json.loads(row["summary"]) if row["summary"] else None,

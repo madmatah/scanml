@@ -103,6 +103,8 @@ class PageRecord:
     scan_record: ScanRecord | None
     #: The page's current reading, None until one is in the store.
     reading_id: str | None
+    #: What the engine of the page's current reading declared of itself, None until the page has a current reading.
+    reading_engine: EngineIdentity | None
     session_id: str | None
     seq: int | None
     captured_at: str

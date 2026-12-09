@@ -152,6 +152,7 @@ Page object:
   "rotation": 0,                  // 0 | 90 | 180 | 270, applied before OCR
   "width": 2480, "height": 3508,
   "ocr": { "engine": "paddleocr-vl-1.8", "duration_s": 2.3, "at": "…", "images": 2, "chars": 2345 },  // null until done
+  "reading_engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },  // null until the page has a reading
   "thumb_url": "/api/pages/1a2b…/thumb",
   "image_url": "/api/pages/1a2b…/image"
 }
@@ -167,6 +168,16 @@ Page object:
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
+
+`ocr.engine` and `reading_engine` both name an engine, for two uses.
+`ocr.engine` is the model of the reading that finished, lowercased, for
+display, and is null unless the page is `done`. `reading_engine` is the
+reading identity of the page's current reading, its engine's name, model and
+pipeline version as the engine declared them in its result (each
+cleaned to at most 64 characters of `A–Z a–z 0–9 . _ + -` and space, or null
+when the result declared none: an adopted reading may name nothing). It stays
+as it is while the page is queued again, until a new reading replaces it, and
+is null only while the page has no reading.
 
 ## Page order
 

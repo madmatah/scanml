@@ -252,6 +252,7 @@ class ChangedPage:
 @dataclass(frozen=True)
 class PageReadTwice:
     pages: list[PageRecord]
+    page_read_alone: PageRecord | None
     first_reading: ReadingRecord | None
     later_reading: ReadingRecord | None
 
@@ -533,6 +534,11 @@ class TestTheSqliteCatalog:
 
             def test_should_record_what_the_store_holds_of_its_scan(self, pages: list[PageRecord]) -> None:
                 assert [page.scan_record for page in pages] == [SCAN_RECORD]
+
+            def test_should_give_it_no_reading_engine_since_no_engine_has_read_it_yet(
+                self, pages: list[PageRecord]
+            ) -> None:
+                assert [page.reading_engine for page in pages] == [None]
 
         class TestWhenThePageComesFromALibraryWhoseScansAreNotInTheStore:
             @pytest.fixture
@@ -861,6 +867,11 @@ class TestTheSqliteCatalog:
             def test_should_make_that_reading_the_current_one_of_the_page(self, changed_page: ChangedPage) -> None:
                 assert [page.reading_id for page in changed_page.pages] == [READING_ID]
 
+            def test_should_give_the_page_the_identity_that_the_engine_of_that_reading_declared(
+                self, changed_page: ChangedPage
+            ) -> None:
+                assert [page.reading_engine for page in changed_page.pages] == [ENGINE_IDENTITY]
+
             class TestWhenThePageIsReadAgain:
                 @pytest.fixture
                 def page_read_twice(self, tmp_path: Path, changed_page: ChangedPage) -> PageReadTwice:
@@ -870,6 +881,7 @@ class TestTheSqliteCatalog:
                         catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
                         return PageReadTwice(
                             pages=catalog.list_pages(DOCUMENT_ID),
+                            page_read_alone=catalog.get_page(NEW_PAGE_ID),
                             first_reading=catalog.get_reading(READING_ID),
                             later_reading=catalog.get_reading(LATER_READING_ID),
                         )
@@ -892,6 +904,18 @@ class TestTheSqliteCatalog:
                     later_reading = page_read_twice.later_reading
                     assert later_reading is not None
                     assert later_reading.engine == EngineIdentity(None, None, None)
+
+                def test_should_give_the_page_the_later_reading_s_identity_that_names_nothing_rather_than_none(
+                    self, page_read_twice: PageReadTwice
+                ) -> None:
+                    assert [page.reading_engine for page in page_read_twice.pages] == [EngineIdentity(None, None, None)]
+
+                def test_should_give_it_the_same_identity_when_it_reads_the_page_alone(
+                    self, page_read_twice: PageReadTwice
+                ) -> None:
+                    page_read_alone = page_read_twice.page_read_alone
+                    assert page_read_alone is not None
+                    assert page_read_alone.reading_engine == EngineIdentity(None, None, None)
 
     class TestTheGetReadingMethod:
         class TestWhenNoReadingHasTheId:

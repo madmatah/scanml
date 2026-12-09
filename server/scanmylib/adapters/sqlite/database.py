@@ -20,6 +20,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 3
+BUSY_TIMEOUT_MILLISECONDS = 5000
 
 _SCHEMA = """
 CREATE TABLE documents (
@@ -177,12 +178,20 @@ class Database:
         # phone already got, and the phone would never send that page again.
         self._conn.execute("PRAGMA synchronous = FULL")
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MILLISECONDS}")
         try:
             self._migrate()
         except BaseException:
             self._conn.close()
             raise
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def change_count(self) -> int:
+        return self._conn.total_changes
 
     def _migrate(self) -> None:
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]

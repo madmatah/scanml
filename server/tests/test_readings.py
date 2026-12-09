@@ -12,6 +12,7 @@ from scanmylib.domain.readings import (
     FileIdentity,
     build_reading_id,
     choose_folder_to_adopt,
+    clean_detected_numbers,
     clean_engine_identifier,
     find_files_not_as_recorded,
     holds_whole_output,
@@ -20,6 +21,9 @@ from scanmylib.domain.readings import (
 )
 
 MAX_IDENTIFIER_LENGTH = 64
+MAX_DETECTED_NUMBER_LENGTH = 32
+MAX_DETECTED_NUMBERS = 8
+MORE_NUMBERS_THAN_A_PAGE_KEEPS = tuple(str(number) for number in range(1, MAX_DETECTED_NUMBERS + 3))
 RANDOM_BYTES = bytes(range(0xF0, 0x100))
 TOO_FEW_RANDOM_BYTES = RANDOM_BYTES[:15]
 RAW_RESULT_PATH = "ocr/example-page.json"
@@ -148,6 +152,39 @@ class TestTheReadings:
 
             def test_should_give_an_unknown_identity(self, identity: EngineIdentity) -> None:
                 assert identity == EngineIdentity(name=None, model=None, pipeline_version=None)
+
+    class TestTheCleanDetectedNumbersFunction:
+        class TestWhenTheNumbersAreSurroundedBySpaces:
+            @pytest.fixture
+            def numbers(self) -> tuple[str, ...]:
+                return clean_detected_numbers(["  42  ", "\txii\n"])
+
+            def test_should_trim_them(self, numbers: tuple[str, ...]) -> None:
+                assert numbers == ("42", "xii")
+
+        class TestWhenANumberIsLongerThanADetectedNumberMayBe:
+            @pytest.fixture
+            def numbers(self) -> tuple[str, ...]:
+                return clean_detected_numbers(["4" * (MAX_DETECTED_NUMBER_LENGTH + 1)])
+
+            def test_should_cut_it_to_32_characters(self, numbers: tuple[str, ...]) -> None:
+                assert numbers == ("4" * MAX_DETECTED_NUMBER_LENGTH,)
+
+        class TestWhenANumberIsBlank:
+            @pytest.fixture
+            def numbers(self) -> tuple[str, ...]:
+                return clean_detected_numbers(["", "   ", "42"])
+
+            def test_should_drop_it(self, numbers: tuple[str, ...]) -> None:
+                assert numbers == ("42",)
+
+        class TestWhenThereAreMoreNumbersThanAPageKeeps:
+            @pytest.fixture
+            def numbers(self) -> tuple[str, ...]:
+                return clean_detected_numbers(["", *MORE_NUMBERS_THAN_A_PAGE_KEEPS])
+
+            def test_should_keep_the_first_eight_that_are_not_blank(self, numbers: tuple[str, ...]) -> None:
+                assert numbers == MORE_NUMBERS_THAN_A_PAGE_KEEPS[:MAX_DETECTED_NUMBERS]
 
     class TestTheFindFilesNotAsRecordedFunction:
         class TestWhenTheStoreKeepsEachRecordedFileUnderItsRecordedSize:

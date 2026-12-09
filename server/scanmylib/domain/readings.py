@@ -1,13 +1,16 @@
-"""A reading's rules: its id, the identity of the engine that made it, as its OCR result declares it, whether the
-store still keeps its files as they were recorded, and, for the OCR output of a page that has no reading, whether it
-is whole and which folder of the store already holds it."""
+"""A reading's rules: its id, the identity of the engine that made it and the page numbers it detected, as its OCR
+result declares them, whether the store still keeps its files as they were recorded, and, for the OCR output of a page
+that has no reading, whether it is whole and which folder of the store already holds it."""
 
 from __future__ import annotations
 
+import itertools
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
+MAX_DETECTED_NUMBERS = 8
+MAX_DETECTED_NUMBER_LENGTH = 32
 _MAX_IDENTIFIER_LENGTH = 64
 _NOT_IDENTIFIER = re.compile(r"[^A-Za-z0-9 ._+-]")
 _UUID_BYTE_COUNT = 16
@@ -38,6 +41,13 @@ def read_engine_identity(declared_engine: object) -> EngineIdentity:
         model=clean_engine_identifier(declared.get("model")),
         pipeline_version=clean_engine_identifier(declared.get("pipeline_version")),
     )
+
+
+def clean_detected_numbers(declared: Iterable[str]) -> tuple[str, ...]:
+    """The page numbers that a reading detected come from the sandbox, untrusted, and reach the database and the
+    browser: so each is kept short, and a page keeps a few."""
+    cut_numbers = (number.strip()[:MAX_DETECTED_NUMBER_LENGTH] for number in declared)
+    return tuple(itertools.islice((number for number in cut_numbers if number), MAX_DETECTED_NUMBERS))
 
 
 def find_files_not_as_recorded(

@@ -120,3 +120,67 @@ export const engineIdentityKey = (engine: EngineIdentity): string => {
 export const hasReadings = (readings: DocumentReadings): boolean => {
   return readings.engines.length > 0;
 };
+
+export interface ReadPage {
+  readonly readingEngine: EngineIdentity | null;
+}
+
+export type PageFilter = 'all' | 'stale';
+
+export const PAGE_FILTERS: readonly PageFilter[] = ['all', 'stale'];
+
+export interface StalePageMark {
+  readonly version: string | null;
+  readonly label: EngineLabel;
+}
+
+export type StalePageMarks = ReadonlyMap<string, StalePageMark>;
+
+export type FilterableReadings = DocumentReadings & { readonly stalePageCount: number };
+
+const versionBesideCurrent = (engine: EngineIdentity, currentEngine: EngineIdentity | null): string | null => {
+  if (currentEngine === null) return null;
+  const name = engineNameOf(engine);
+  const currentName = engineNameOf(currentEngine);
+  if (name === null || currentName === null || currentName.version === null) return null;
+  const isAnotherVersionOfTheFamily = name.family === currentName.family && name.version !== currentName.version;
+  return isAnotherVersionOfTheFamily ? name.version : null;
+};
+
+export const markStalePages = (readings: DocumentReadings): StalePageMarks => {
+  return new Map(
+    labelEngineReadings(readings.engines)
+      .filter(({ isCurrent }) => isCurrent === false)
+      .map(({ engine, label }) => [
+        engineIdentityKey(engine),
+        { version: versionBesideCurrent(engine, readings.currentEngine), label },
+      ]),
+  );
+};
+
+export const stalePageMarkOf = (page: ReadPage, marks: StalePageMarks): StalePageMark | null => {
+  if (page.readingEngine === null) return null;
+  return marks.get(engineIdentityKey(page.readingEngine)) ?? null;
+};
+
+export const canFilterStalePages = (readings: DocumentReadings): readings is FilterableReadings => {
+  return readings.stalePageCount !== null && readings.stalePageCount > 0;
+};
+
+// A reload that leaves no stale page, or an engine that can no longer be reached, would otherwise show an empty grid.
+export const pageFilterInEffect = (chosenFilter: PageFilter, readings: DocumentReadings): PageFilter => {
+  return canFilterStalePages(readings) ? chosenFilter : 'all';
+};
+
+export const filterPages = <Page extends ReadPage>(
+  pages: readonly Page[],
+  filter: PageFilter,
+  staleMarks: StalePageMarks,
+): readonly Page[] => {
+  switch (filter) {
+    case 'all':
+      return pages;
+    case 'stale':
+      return pages.filter((page) => stalePageMarkOf(page, staleMarks) !== null);
+  }
+};

@@ -201,7 +201,8 @@ and served as hashed files that the browser keeps until the next deployment chan
 - **Library**: every document with its cover, its pages and its coverage.
 - **Document**: the grid of pages (in the document, unnumbered, waiting to be read or failed, excluded, duplicates), the
   coverage, the readings (how many pages each OCR engine read, and which one is the current engine and which are older,
-  unknown while the engine cannot be reached), the downloads of `document.md` and of a `.zip` archive, and:
+  unknown while the engine cannot be reached), a mark on each page that an older engine read and a filter that shows
+  those pages alone, with their count, the downloads of `document.md` and of a `.zip` archive, and:
   - **Read document**: the whole document in reading order, as in `document.md`, with its formulas typeset. A marker at
     the start of each page opens that page, and a list of the pages jumps to any of them.
   - **Organize**: reorder the pages by hand (see "Page order").

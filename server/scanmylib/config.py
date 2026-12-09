@@ -35,6 +35,10 @@ class Settings:
     assemble_delay_s: float = 2.0
     #: Longest wait between two retries while the sandbox is unavailable.
     ocr_retry_max_s: float = 30.0
+    #: Longest wait between two checks for a change of the database to copy into the library. No environment variable
+    #: sets it: a change reaches the copy within five minutes while a check takes under the minute it leaves, which an
+    #: installation must not break.
+    database_copy_interval_seconds: float = 240.0
 
     @property
     def db_path(self) -> Path:

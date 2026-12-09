@@ -41,7 +41,7 @@ class FilesystemDatabaseCopyFolder:
         aside.unlink(missing_ok=True)
         return aside
 
-    def keep(self, aside: PurePath, taken_at: datetime) -> None:
+    def keep(self, aside: PurePath, taken_at: datetime) -> PurePath:
         if not self._is_present():
             raise FileNotFoundError(errno.ENOENT, "the folder of the database's copies is gone", str(self._folder))
         descriptor = os.open(aside, os.O_RDONLY | os.O_NOFOLLOW)
@@ -49,9 +49,11 @@ class FilesystemDatabaseCopyFolder:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
-        os.replace(aside, self._folder / _name_copy(taken_at))
+        copy = self._folder / _name_copy(taken_at)
+        os.replace(aside, copy)
         sync_directory(self._folder)
         sync_directory(self._folder.parent)
+        return copy
 
     def discard(self, aside: PurePath) -> None:
         if self._is_present():

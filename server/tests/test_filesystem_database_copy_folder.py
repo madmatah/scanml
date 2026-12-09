@@ -269,6 +269,19 @@ class TestTheFilesystemDatabaseCopyFolder:
             def test_should_keep_the_copy_as_it_was_written(self, folder_contents: FolderContents) -> None:
                 assert folder_contents.copy_bytes == FIRST_COPY
 
+        class TestWhenACopyHasBeenKept:
+            @pytest.fixture
+            def kept_copy(self, library_root: Path) -> PurePath:
+                folder = FilesystemDatabaseCopyFolder(library_root)
+                aside = Path(folder.prepare_aside())
+                aside.write_bytes(FIRST_COPY)
+                return folder.keep(aside, MOMENT)
+
+            def test_should_give_its_location_so_that_the_api_names_it_in_its_log(
+                self, kept_copy: PurePath, copies_folder: Path
+            ) -> None:
+                assert kept_copy == copies_folder / COPY_NAME
+
         class TestWhenACopyOfTheSameSecondStands:
             @pytest.fixture
             def folder_contents(self, library_root: Path, copies_folder: Path) -> FolderContents:

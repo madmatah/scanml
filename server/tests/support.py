@@ -1,6 +1,6 @@
 """Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
-for the OCR loop, the logs of the store's reconciliation and of the publisher, a page's record and the identity of the
-library's files."""
+for the OCR loop, the logs of the store's reconciliation, of the publisher and of the database's copies, a page's
+record and the identity of the library's files."""
 
 from __future__ import annotations
 
@@ -311,6 +311,7 @@ def wait_until_processed(client: TestClient, document_id: str, timeout_seconds: 
 
 RECONCILIATION_LOGGER = "scanmylib.application.reconciliation"
 PUBLISHER_LOGGER = "scanmylib.application.publisher"
+DATABASE_COPIES_LOGGER = "scanmylib.application.database_copies"
 
 
 def capturing_the_reconciliation_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
@@ -319,6 +320,10 @@ def capturing_the_reconciliation_s_log() -> AbstractContextManager[list[logging.
 
 def capturing_the_publisher_s_log() -> AbstractContextManager[list[logging.LogRecord]]:
     return _capturing_the_log_of(PUBLISHER_LOGGER)
+
+
+def capturing_the_database_copies_log() -> AbstractContextManager[list[logging.LogRecord]]:
+    return _capturing_the_log_of(DATABASE_COPIES_LOGGER)
 
 
 @contextmanager

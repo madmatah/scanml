@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 
+from .adapters.filesystem.database_copy_folder import FilesystemDatabaseCopyFolder
 from .adapters.filesystem.library_files import FilesystemLibrary
 from .adapters.filesystem.store import FilesystemStore
 from .adapters.filesystem.thumbnails import FilesystemThumbnails
@@ -20,9 +21,11 @@ from .adapters.ocr_sandbox.engine import SandboxOcrEngine
 from .adapters.pillow_images import PillowImages
 from .adapters.sqlite.catalog import SqliteCatalog
 from .adapters.sqlite.database import Database
+from .adapters.sqlite.database_copier import SqliteDatabaseCopier
 from .adapters.sqlite.web_sessions import SqliteWebSessions
 from .adapters.system_clock import SystemClock
 from .application.access import Access
+from .application.database_copies import DatabaseCopies
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
 from .application.publisher import Publisher
@@ -72,6 +75,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             library, ocr_engine, images, max_side=settings.ocr_max_side, retry_max_s=settings.ocr_retry_max_s
         )
         store_reconciliation = StoreReconciliation(catalog, files, store, library, clock)
+        database_copies = DatabaseCopies(
+            SqliteDatabaseCopier(db),
+            FilesystemDatabaseCopyFolder(settings.library_dir),
+            clock,
+            interval_seconds=settings.database_copy_interval_seconds,
+        )
         requeued = library.start()
 
         def start_reading_pages() -> None:
@@ -82,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # The OCR loop starts once the store is reconciled, so that no page is read while its files are looked at.
         store_reconciliation.start(start_reading_pages)
+        database_copies.start()
         app.state.services = Services(
             settings=http_api_settings, library=library, access=access, ocr=ocr_engine, previews=HtmlPreviews()
         )
@@ -95,10 +105,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            await store_reconciliation.aclose()
-            await ocr_loop.aclose()
-            await library.aclose()
-            await ocr_client.aclose()
-            db.close()
+            # Closed in the reverse order, each step even when one before it failed, whose error still stops the api:
+            # the last copy comes once nothing writes anymore, so that it holds everything the api wrote, and is taken
+            # whatever failed before it.
+            async with AsyncExitStack() as shutdown:
+                shutdown.callback(db.close)
+                shutdown.push_async_callback(database_copies.aclose)
+                shutdown.push_async_callback(ocr_client.aclose)
+                shutdown.push_async_callback(library.aclose)
+                shutdown.push_async_callback(ocr_loop.aclose)
+                shutdown.push_async_callback(store_reconciliation.aclose)
 
     return build_fastapi_application(lifespan, http_api_settings)

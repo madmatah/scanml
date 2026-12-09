@@ -110,6 +110,9 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 10s
+    # Leaves time for a copy of the database in progress and the last copy, which the api takes when it stops, to
+    # reach the library before Docker kills it: Docker's default of 10 seconds can cut them short.
+    stop_grace_period: 60s
     restart: unless-stopped
 
   # The sandbox: runs PaddleOCR-VL (Paddle + vLLM) with no network at all.

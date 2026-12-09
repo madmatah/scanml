@@ -676,9 +676,11 @@ backup_state() {
     find "$backups" -mindepth 1 -maxdepth 1 -type d -name '*.partial' -exec rm -rf -- {} +
     BACKUP=$backups/$BACKUP_NAME
     python3 - "$state" "$BACKUP" << 'PY'
-"""Copies a state directory, except the thumbnail cache (rebuilt by the api): the SQLite database
-through the online backup API, which gives a consistent copy while the api writes to it, every
-other file as is. Nothing is left behind on failure."""
+"""Copies a state directory, except the thumbnail cache (rebuilt by the api) and the scratch file
+in which the api builds the library's copy of the database, with its side files, which the api
+removes at any moment: the SQLite database through the online backup API, which gives a
+consistent copy while the api writes to it, every other file as is. Nothing is left behind on
+failure."""
 
 import os
 import shutil
@@ -692,6 +694,8 @@ os.makedirs(partial, mode=0o700)
 try:
     database = os.path.join(state, "scanmylib.db")
     skipped = {"scanmylib.db", "scanmylib.db-wal", "scanmylib.db-shm", "scanmylib.db-journal", "thumbs"}
+    scratch = "scanmylib.db.copy-scratch"
+    skipped |= {scratch, scratch + "-journal", scratch + "-wal", scratch + "-shm"}
     for entry in os.scandir(state):
         if entry.name in skipped:
             continue

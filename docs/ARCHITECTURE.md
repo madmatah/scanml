@@ -76,6 +76,9 @@ ScanMyLib/
         pages/<key>.md
         images/<key>_<n>.jpg
         ocr/<key>.json
+  .database-copies/             # the api's own: copies of its database, which bring the library back
+    scanmylib-<YYYYMMDD>T<HHMMSS>Z.db  # a copy, named by the moment it was taken, in UTC
+    unfinished-copy.partial     # a copy being written, renamed once it is whole
   <slug>/                       # one folder per document, slug from title at creation (stable)
     document.md                 # assembled Markdown: YAML front matter + pages in reading order
     document.json               # metadata + ordered page list + coverage/gaps (+ per-page info)
@@ -263,6 +266,56 @@ updated: 2026-10-12T20:00:00+02:00
 <!-- scan … -->
 …
 ```
+
+## The copy of the database
+
+The library holds a copy of the api's database, so that the library folder alone holds everything that restoring a
+copy (planned) will bring back: one folder to back up, or to move. The copies stand in `.database-copies/`, beside the
+store rather than in it, each named by the moment it was taken, in UTC, to the second, in the basic form of ISO 8601:
+`scanmylib-20261210T031500Z.db`. At that fixed width the names sort as the moments do, UTC repeats no hour when
+daylight saving time ends, and the name holds no colon, which some filesystems and sync tools refuse. Only a regular
+file under a name of that exact form is a copy, never a symbolic link: the api lists nothing else there.
+
+- **When:** the api checks every four minutes, each check timed from the start of the one before, and copies when the
+  database was written since its last copy, and at its first check after it starts, since a crash may have left
+  changes that the run before did not copy. A change of a book therefore reaches a copy within four minutes and the
+  time one copy takes, under five minutes while a check, its copy included, takes under a minute. A check that takes
+  longer is logged as a warning, which says how long it took, so that copies falling behind the five minutes show;
+  the next check then starts at once when the check outlasted the interval, and otherwise four minutes after the
+  start of the one before, as timed on the api's event loop, whose own time a clock set back or forward never
+  moves. When nothing changed, no copy is taken, and a sync tool has
+  nothing new to upload. The count of writes is SQLite's own, so every write counts, whatever made it: a sign-in or a
+  sign-out takes one more copy too. The revision is read before the copy starts, so a write that lands during a copy
+  is copied again at the next check, never missed.
+- **Consistent:** SQLite's `VACUUM INTO` reads one snapshot of the database from a connection of its own, while the api
+  writes, into a scratch file beside the database in the state directory, `scanmylib.db.copy-scratch`. A copy is
+  never the database that the api keeps open, nor a raw copy of its file, which WAL leaves inconsistent.
+- **Without web sessions:** the sessions are deleted from the scratch file, which a `VACUUM` then rebuilds, so that no
+  freed page keeps a session's bytes. The copy is one standalone file, in rollback-journal mode, and it keeps the
+  schema's version. Neither a session nor a file of SQLite ever stands in the library: the scratch file and SQLite's
+  own files stay in the state directory, and a leftover of a crash there is cleared before the next copy.
+- **Whole at its name:** the finished copy is written at `unfinished-copy.partial`, in the same folder, synced, renamed
+  to its name, and the folder is synced: no unfinished file ever stands at a copy's name, so a backup or a sync tool
+  may read the folder at any moment. The first copy makes the folder and syncs the library's root, so that a power
+  loss never takes the folder with a copy reported kept; a root that cannot be synced leaves no folder, so that the
+  next copy makes it, and syncs the root, again. A copy taken within the same second as an earlier one replaces it,
+  and the aside
+  file that a stopped api left is cleared before the next copy.
+- **Failures:** a copy that fails is logged as a warning, its aside file removed, and tried again at the next check;
+  the api goes on answering. A symbolic link or a file at the folder's name fails every copy, so that none is written
+  through a link.
+- **Start and stop:** the copies start with the api, beside the store's reconciliation, which they do not wait for: a
+  copy is a consistent snapshot whatever runs, and the reconciliation's writes are copied at a later check. Docker
+  gives the api a minute to stop, the `stop_grace_period` of its service in `compose.yaml`, rather than its default
+  of ten seconds, which a copy in progress and the last one could outlast. Each step of the stop runs even when one
+  before it failed, whose error still stops the api, and the log of the stop names the last copy, or says that the
+  database is unchanged since the copy before, so that the owner sees that copy complete. At the stop, once nothing
+  else writes, the api lets a copy in progress finish, then takes a last copy if the database
+  changed since the one before, so that a library moved right after the stop holds everything.
+
+The policy, when a copy is due and how the folder keeps it, names no engine: SQLite's adapter makes the copy behind a
+port of the application, and another engine would bring its own. The api keeps every copy for now: keeping the latest
+copy and one per day over the last seven days, and restoring a copy, are planned.
 
 ## Page numbering & ordering (out-of-order, multi-session scanning)
 

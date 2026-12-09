@@ -264,6 +264,12 @@ hard links leaves it, becomes the hard link again, and so read-only. One line of
 `scripts/prod.sh compose logs api` shows it, as the line that starts with `store reconciled in`. A folder of
 `.store/` that the database does not name is counted in that line and left where it is.
 
+The library also holds `.database-copies/`, a hidden folder that belongs to the api, like `.store/`: it keeps copies of
+the database, so that the library folder alone holds everything that restoring a copy (planned) will bring back. Each
+copy is named by the moment it was taken, in UTC (`scanmylib-20261210T031500Z.db`), and the api writes a new one
+within five minutes of a change. A file named `unfinished-copy.partial` there is a copy still being written: never
+take it for one.
+
 ## Backup
 
 - `LIBRARY_DIR`: the library itself, `.store/` included, with a tool that keeps hard links (`rsync -H`, for example):
@@ -274,8 +280,22 @@ hard links leaves it, becomes the hard link again, and so read-only. One line of
   book comes from: in a library restored without it, or without some of its files, `document.md` shows each page
   whose text `.store/` lacks as `reading missing`, without a text, and the api's log names that page, until
   `.store/` is restored or the page is read again. The page's file in `pages/` stays as it is meanwhile.
-- `DATA_DIR/state`: the database (page order, manual settings) and the access token. Each deployment also copies it into
-  `DATA_DIR/backups/`.
+  The library also holds copies of the database, in `.database-copies/`: the latest one holds every change made more
+  than five minutes before, as long as each check, its copy included, takes under a minute, which a warning in the
+  api's log tells otherwise, and the one the api takes when it stops holds them all. Before you move the library,
+  stop the api, `scripts/prod.sh compose stop api` in the production checkout, which gives it a minute to finish its
+  last copy, then check that it completed: after its line `Waiting for application shutdown.`,
+  `scripts/prod.sh compose logs api` shows either a line that starts with
+  `the database was copied into the library at the stop:` and names that copy, or the line
+  `the database is unchanged at the stop since its last copy into the library, the latest there`, then the line
+  `Application shutdown complete.`. With both lines, the newest copy holds every change; without them, it may not, and
+  the lines before say what failed. Each copy is a whole database,
+  without the web sessions, written aside then renamed, so that a backup or a sync tool may copy the folder at any
+  moment. Restoring the database from a copy (planned) will ask the web UI to sign in again, since a copy holds no
+  web session. The api keeps every copy for now: keeping the latest copy and one per day over the last seven days is
+  planned.
+- `DATA_DIR/state`: the database (page order, manual settings) and the access token, which no copy in the library
+  holds. Each deployment also copies it into `DATA_DIR/backups/`.
 - `ANDROID_DIR/keystore`: the app's signing key. Without it, a new version of the app cannot update the installed one.
 
 Everything else can be downloaded again: the OCR sandbox by `ocr-setup` (`scripts/setup.sh` on a new installation,
@@ -327,8 +347,9 @@ a release published on GitHub (the commit of its tag on `origin`), on a release 
 2. checks that the new sandbox image imports the engine's libraries from the sandbox it will run, in a container of
    its own, isolated as the sandbox is; if it cannot, production is unchanged, and the deployment prints the
    `docker run` that shows why;
-3. copies the state into `DATA_DIR/backups/state-<date>-v<version>/` (a consistent copy of the database; the last 10
-   are kept);
+3. copies the state into `DATA_DIR/backups/state-<date>-v<version>/` (a consistent copy of the database, without the
+   thumbnails, which the api rebuilds, nor the scratch file in which it builds the library's copy of the database; the
+   last 10 are kept);
 4. restarts `api` and `ocr`, checks their health, the sandbox's isolation, and that the engine's libraries import in
    the new sandbox (the sandbox is stopped if the isolation check or the engine check fails), and tags the images that
    now run `:deployed`, the rollback target;

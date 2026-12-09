@@ -13,10 +13,11 @@ import binascii
 import logging
 import math
 import re
+from collections.abc import Iterator
 
 from ...application.ocr_engine import Block, OcrResultError, OutputImage, PageOcrOutput, RawOcrResult, RejectedImage
 from ...application.scan_images import ImageRejected
-from ...domain.readings import clean_engine_identifier, read_engine_identity
+from ...domain.readings import clean_detected_numbers, clean_engine_identifier, read_engine_identity
 from ..pillow_images import MAX_OCR_IMAGE_BYTES, reencode_ocr_image
 from .sanitize import MarkdownTooLarge, is_safe_image_name, sanitize_markdown
 
@@ -28,7 +29,6 @@ MAX_BLOCK_CONTENT = 64 * 1024
 MAX_BLOCKS_TEXT = 2 * 1024 * 1024
 """Characters of block text kept per page (a dense page has ~10k): without it, 4000 blocks of
 64 KiB would write ~256 MiB of ocr/<key>.json for a single page."""
-MAX_NUMBER_STRINGS = 8
 _MAX_BASE64_LENGTH = (MAX_OCR_IMAGE_BYTES + 2) // 3 * 4 + 1024
 _SHORT_TEXT = re.compile(r"[^\x20-\x7e\u00a0-\u024f]")
 _LEADING_NUMBER = re.compile(r"\s*([0-9]{1,4})\b")
@@ -90,21 +90,23 @@ def _blocks(value: object) -> list[Block]:
     return blocks
 
 
-def _page_number_strings(response: dict[str, object], blocks: list[Block]) -> list[str]:
+def _running_head_numbers(blocks: list[Block]) -> Iterator[str]:
+    for block in blocks:
+        if block["label"] in ("header", "footer"):
+            text = block["content"].strip()[:200]
+            match = _LEADING_NUMBER.match(text) or _TRAILING_NUMBER.search(text)
+            if match:
+                yield match[1]
+
+
+def _page_number_strings(response: dict[str, object], blocks: list[Block]) -> tuple[str, ...]:
     """Contents of page-number blocks, falling back to numbers starting or ending a header/footer."""
     reported = response.get("page_numbers")
     if isinstance(reported, list):
-        numbers = [_valid_text(v.strip()[:32]) for v in reported if isinstance(v, str) and v.strip()]
+        numbers = clean_detected_numbers(_valid_text(number) for number in reported if isinstance(number, str))
     else:
-        numbers = [b["content"].strip()[:32] for b in blocks if b["label"] == "number" and b["content"].strip()]
-    if not numbers:
-        for block in blocks:
-            if block["label"] in ("header", "footer"):
-                text = block["content"].strip()[:200]
-                match = _LEADING_NUMBER.match(text) or _TRAILING_NUMBER.search(text)
-                if match:
-                    numbers.append(match[1])
-    return numbers[:MAX_NUMBER_STRINGS]
+        numbers = clean_detected_numbers(block["content"] for block in blocks if block["label"] == "number")
+    return numbers or clean_detected_numbers(_running_head_numbers(blocks))
 
 
 def _decode_images(value: object, key: str) -> tuple[list[OutputImage], dict[str, str], list[RejectedImage]]:
@@ -195,7 +197,7 @@ def build_page_output(response: object, key: str) -> PageOcrOutput:
         }
         if isinstance(continuation, dict)
         else None,
-        "page_numbers": numbers,
+        "page_numbers": list(numbers),
         "images": [{"name": name, "file": f"images/{filename}"} for name, filename in files.items()],
         "rejected_images": rejected,
         "blocks": blocks,

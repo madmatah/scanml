@@ -10,6 +10,7 @@ import {
   settle,
 } from './engine-status.test-support.ts';
 import {
+  callOncePerSnapshot,
   createEngineStatus,
   type EngineStatus,
   type EngineStatusState,
@@ -20,6 +21,7 @@ import { createFakeScheduler, type FakeScheduler } from './scheduler.test-suppor
 const UNAUTHORIZED = 401;
 const BAD_GATEWAY = 502;
 const STATUS = sampleServerStatus();
+const NEXT_STATUS = sampleServerStatus({ engine: { isReachable: false }, queue: { doneCount: 1201 } });
 const UNKNOWN: EngineStatusState = { connection: 'unknown', status: null };
 
 interface Arrangement {
@@ -292,6 +294,38 @@ describe('The engine status', () => {
 
       it('should tell the listener', () => {
         assert.equal(changeCount, 1);
+      });
+    });
+  });
+
+  describe('The callOncePerSnapshot() function', () => {
+    describe('When two watches of one engine status both act on each status', () => {
+      let callCountAfterFirstStatus: number;
+      let callCountAfterNextStatus: number;
+      beforeEach(async () => {
+        const arrangement = arrange(true);
+        let callCount = 0;
+        const reload = callOncePerSnapshot(arrangement.engineStatus, () => {
+          callCount += 1;
+        });
+        arrangement.engineStatus.subscribe(() => {
+          reload();
+        });
+        arrangement.engineStatus.subscribe(() => {
+          reload();
+        });
+        arrangement.engineStatus.start();
+        arrangement.source.answer(STATUS);
+        await settle();
+        callCountAfterFirstStatus = callCount;
+        arrangement.scheduler.runPending();
+        arrangement.source.answer(NEXT_STATUS);
+        await settle();
+        callCountAfterNextStatus = callCount;
+      });
+
+      it('should call once for each status, so that a poll that moves the queue and the engine loads once', () => {
+        assert.deepEqual([callCountAfterFirstStatus, callCountAfterNextStatus], [1, 2]);
       });
     });
   });

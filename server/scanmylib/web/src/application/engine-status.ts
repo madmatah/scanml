@@ -118,3 +118,18 @@ export const createEngineStatus = (
     },
   };
 };
+
+// Every watch of one engine status hears each change of its state, so that several watches acting on the same change
+// would act several times.
+export const callOncePerSnapshot = (
+  engineStatus: Pick<EngineStatus, 'getSnapshot'>,
+  action: () => void,
+): (() => void) => {
+  let lastSnapshot: EngineStatusState | null = null;
+  return () => {
+    const snapshot = engineStatus.getSnapshot();
+    if (snapshot === lastSnapshot) return;
+    lastSnapshot = snapshot;
+    action();
+  };
+};

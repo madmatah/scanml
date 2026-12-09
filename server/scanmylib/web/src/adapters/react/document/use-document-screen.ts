@@ -7,7 +7,8 @@ import type { Clipboard } from '../../../application/clipboard.ts';
 import type { DocumentFields } from '../../../application/document-catalog.ts';
 import { createDocumentLoader, type DocumentLoad, type DocumentLoader } from '../../../application/document-loader.ts';
 import type { DocumentStore } from '../../../application/document-store.ts';
-import type { EngineStatus } from '../../../application/engine-status.ts';
+import { watchEngineReachability } from '../../../application/engine-reachability.ts';
+import { callOncePerSnapshot, type EngineStatus } from '../../../application/engine-status.ts';
 import { watchQueueMoves } from '../../../application/queue-moves.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
 import { type UploadQueue, watchSentUploads } from '../../../application/upload-queue.ts';
@@ -74,21 +75,32 @@ export const useDocumentScreen = (
 
   useEffect(() => {
     const leaving = new AbortController();
+    let shownReadings: DocumentWithPages['readings'] | null = null;
     const documentLoader = createDocumentLoader({
       read: (signal) => store.readDocument(documentId, signal),
       scheduler,
       isUploading: () => uploads.isBusy(documentId),
       leaving: leaving.signal,
-      onChange: setLoad,
+      onChange: (next) => {
+        if (next.phase === 'loaded') shownReadings = next.document.readings;
+        setLoad(next);
+      },
       onDeleted: () => {
         toasts.show(t('This document has been deleted.'), 'error');
         void navigate(PATHS.home, { replace: true });
       },
     });
+    const reloadForStatus = callOncePerSnapshot(engineStatus, () => documentLoader.load());
     // New pages from the phone, or pages whose text is now read, show without waiting for a refresh, counted from the
     // last known status, so that a page read before the first poll after opening is not missed.
-    const stopWatchingQueue = watchQueueMoves(engineStatus, () => documentLoader.load(), {
+    const stopWatchingQueue = watchQueueMoves(engineStatus, reloadForStatus, {
       from: engineStatus.getSnapshot().status,
+    });
+    // Which engine is current, and so which pages an older engine read, is known only while the engine can be reached,
+    // and a stopped engine moves no queue.
+    const stopWatchingEngine = watchEngineReachability(engineStatus, reloadForStatus, {
+      from: engineStatus.getSnapshot(),
+      shownReadings: () => shownReadings,
     });
     // The pages of the photos sent from this screen show shortly after their upload.
     const stopWatchingUploads = watchSentUploads(uploads, documentId, () => documentLoader.loadAfterUpload());
@@ -97,6 +109,7 @@ export const useDocumentScreen = (
     return () => {
       leaving.abort();
       stopWatchingQueue();
+      stopWatchingEngine();
       stopWatchingUploads();
     };
   }, [documentId, store, engineStatus, scheduler, uploads, toasts, t, navigate]);

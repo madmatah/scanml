@@ -180,7 +180,11 @@ regular file, read and linked without following a link, under folders of which n
 `pages/`, `ocr/` or `images/` gives nothing. A folder of readings that no row names and whose every file is the file
 that the document publishes at the same path is the page's output already, as a stop between the links and the rows
 leaves it: the adoption completes and records that folder instead of making a second one, never takes an empty one,
-and takes one that holds the Markdown before one that does not. It then publishes again the scan and the current
+and takes one that holds the Markdown before one that does not. Once the rows of a document's adoptions are
+committed, still under its lock, it writes the document's `book.json` again ([Each book's
+`book.json`](#each-books-bookjson)), which then names the adopted files, since the assembly of that document at the
+start may have described it before them; a `book.json` that cannot be written is logged as a warning, and the document
+counts as reconciled with its adoptions, which its next assembly or the next start describes. It then publishes again the scan and the current
 reading that the database records for each page: a name that is missing,
 as after a file was removed by hand or a publication was interrupted, becomes a hard link to the store's file again;
 a name left on another file of the page's store folder, such as another reading's, goes back to the recorded one; and
@@ -298,7 +302,8 @@ its claim by the OCR loop and a failed attempt that the loop will retry commit n
 with the next assembly of its document, so that a page rebuilt before then may get its retries again. The assembly of
 the document that follows every change of
 a book writes it after the document's output, and whatever that publication raised, so that neither keeps the other
-behind; a write that fails leaves the document to the assembly's retries, as a failed publication does. The order of
+behind; a write that fails leaves the document to the assembly's retries, as a failed publication does. The
+reconciliation at a start writes it too, once it has recorded the files that it adopts in a document. The order of
 writes is the files, then the row, then `book.json`. A start assembles every document, so a `book.json` that a stop
 between a commit and its write left behind, or that a release which writes none did not keep up, says the database's
 state again after the next start. The write compares bytes first: a `book.json` that already says the state is not

@@ -26,32 +26,43 @@ from scanmylib.adapters.sqlite.database import Database
 from scanmylib.application.library import LibraryService
 from scanmylib.application.publisher import Publisher
 from scanmylib.application.reconciliation import StoreReconciliation
-from support import RECONCILIATION_LOGGER, FixedClock
+from support import RECONCILIATION_LOGGER, FixedClock, make_settings, preparing_settings
+from version_2_library import Version2Document, build_version_2_library, make_read_page
 
 MOMENT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=2)))
 READING_OF_THE_PAGES = "the pages are read"
+BOOK_FILE_WARNING = "document example-book: cannot write its book.json once its adoptions are recorded"
+ADOPTED_BOOK = Version2Document(
+    id="0a000000-0000-4000-8000-000000000000",
+    slug="example-book",
+    title="Example Book",
+    author="Jane Doe",
+    pages=(make_read_page("1a000000-0000-4000-8000-000000000000", 1),),
+)
 
 
 @contextmanager
 def preparing_reconciliation(directory: Path) -> Iterator[StoreReconciliation]:
+    settings = make_settings(directory, directory)
     clock = FixedClock(MOMENT)
-    files = FilesystemLibrary(directory / "library", clock)
-    store = FilesystemStore(directory / "library")
+    files = FilesystemLibrary(settings.library_dir, clock)
+    store = FilesystemStore(settings.library_dir)
     store.prepare()
-    with closing(Database(directory / "scanmylib.db")) as database:
+    book_files = FilesystemBookFiles(store)
+    with closing(Database(settings.db_path)) as database:
         catalog = SqliteCatalog(database)
         library = LibraryService(
             catalog,
             files,
             store,
-            FilesystemBookFiles(store),
-            FilesystemThumbnails(directory / "thumbnails"),
+            book_files,
+            FilesystemThumbnails(settings.thumbs_dir),
             Publisher(files, store, clock),
             clock,
             PillowImages(),
             assembly_delay_seconds=0.05,
         )
-        yield StoreReconciliation(catalog, files, store, library, clock)
+        yield StoreReconciliation(catalog, files, store, book_files, library, clock)
 
 
 def refuse_to_list_the_store(self: FilesystemStore) -> list[str]:
@@ -63,6 +74,12 @@ class EndedReconciliation:
     runs: list[str]
     errors: list[str]
     summary_count: int
+
+
+@dataclass(frozen=True)
+class LoggedReconciliation:
+    warnings: list[str]
+    summaries: list[str]
 
 
 @dataclass(frozen=True)
@@ -152,6 +169,39 @@ class TestTheStoreReconciliation:
 
             def test_should_still_end_with_its_summary_line(self, ended_reconciliation: EndedReconciliation) -> None:
                 assert ended_reconciliation.summary_count == 1
+
+    class TestTheRunMethod:
+        class TestWhenTheBookJsonOfADocumentWhoseFilesItAdoptsCannotBeWritten:
+            @pytest.fixture
+            def logged_reconciliation(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> LoggedReconciliation:
+                with preparing_settings(tmp_path) as settings:
+                    build_version_2_library(settings, [ADOPTED_BOOK])
+                (settings.library_dir / ".store" / ADOPTED_BOOK.id / "book.json").mkdir(parents=True)
+                caplog.set_level(logging.INFO, logger=RECONCILIATION_LOGGER)
+                with preparing_reconciliation(tmp_path) as reconciliation:
+                    asyncio.run(reconciliation.run())
+                messages = [(record.levelno, record.getMessage()) for record in caplog.records]
+                return LoggedReconciliation(
+                    warnings=[message for level, message in messages if level == logging.WARNING],
+                    summaries=[message for _, message in messages if message.startswith("store reconciled in ")],
+                )
+
+            def test_should_log_it_with_the_document_and_the_error(
+                self, logged_reconciliation: LoggedReconciliation
+            ) -> None:
+                assert [
+                    (warning.startswith(BOOK_FILE_WARNING), warning.endswith(f"/.store/{ADOPTED_BOOK.id}/book.json'"))
+                    for warning in logged_reconciliation.warnings
+                    if warning.startswith(f"document {ADOPTED_BOOK.slug}: ")
+                ] == [(True, True)]
+
+            def test_should_count_the_document_reconciled_with_its_adoptions_which_are_committed(
+                self, logged_reconciliation: LoggedReconciliation
+            ) -> None:
+                assert [
+                    summary.partition(": ")[2].partition(", 0 page(s)")[0]
+                    for summary in logged_reconciliation.summaries
+                ] == ["1 document(s) reconciled, 0 failed, 1 scan(s) and 1 reading(s) adopted"]
 
     class TestTheAcloseMethod:
         class TestWhenTheReconciliationIsStillRunning:

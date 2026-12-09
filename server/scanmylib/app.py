@@ -56,11 +56,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         images = PillowImages()
         files = FilesystemLibrary(settings.library_dir, clock)
         thumbnails = FilesystemThumbnails(settings.thumbs_dir)
+        book_files = FilesystemBookFiles(store)
         library = LibraryService(
             catalog,
             files,
             store,
-            FilesystemBookFiles(store),
+            book_files,
             thumbnails,
             Publisher(files, store, clock),
             clock,
@@ -73,7 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ocr_loop = OcrLoop(
             library, ocr_engine, images, max_side=settings.ocr_max_side, retry_max_s=settings.ocr_retry_max_s
         )
-        store_reconciliation = StoreReconciliation(catalog, files, store, library, clock)
+        store_reconciliation = StoreReconciliation(catalog, files, store, book_files, library, clock)
         requeued = library.start()
 
         def start_reading_pages() -> None:

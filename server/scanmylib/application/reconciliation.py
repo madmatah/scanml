@@ -22,6 +22,11 @@ transaction that records it, the page's detected numbers and summary, its rotati
 moment of its summary, or of the adoption without one. The same rule holds for the folders: nothing is adopted from
 a folder of the document, of its Markdown, raw results or illustrations, that is a symbolic link.
 
+Once the rows of a document's adoptions are committed, still under its lock, it writes the document's book.json, which
+names the adopted files, since the start's own assembly of the document may have run before them. A book.json that
+cannot be written is logged as a warning, and leaves the document reconciled with its adoptions, which are committed:
+its next assembly, or the next start, writes it.
+
 In the same pass it publishes again the scan and the current reading that the catalog
 records for each page, so that a folder that lost a page's files, or was left on another reading of the page, shows
 the recorded one again. It sends nothing to the trash, and leaves a file of someone else where it is, apart from a
@@ -60,6 +65,7 @@ from ..domain.readings import (
     read_engine_identity,
 )
 from ..domain.records import DocumentRecord, PageRecord, ReadingFile, ReadingRecord, ScanRecord
+from .book_files import BookFiles
 from .catalog import NewReading, ReconciledCatalog
 from .clock import Clock
 from .library import LibraryService
@@ -111,12 +117,14 @@ class StoreReconciliation:
         catalog: ReconciledCatalog,
         files: ReconciledLibraryFiles,
         store: ReconciledStore,
+        book_files: BookFiles,
         library: LibraryService,
         clock: Clock,
     ) -> None:
         self._catalog = catalog
         self._files = files
         self._store = store
+        self._book_files = book_files
         self._library = library
         self._clock = clock
         self._task: asyncio.Task[None] | None = None
@@ -208,6 +216,8 @@ class StoreReconciliation:
                     self._catalog.record_scan(page_id, scan_record)
                 for page_id, adopted_reading in adopted_readings.items():
                     self._record_adopted_reading(page_id, adopted_reading)
+            if adopted_scan_records or adopted_readings:
+                await self._write_book(document)
         outcome = _DocumentOutcome(
             adopted_scan_count=len(adopted_scan_records),
             adopted_reading_count=len(adopted_readings),
@@ -230,6 +240,20 @@ class StoreReconciliation:
                 outcome.path_left_alone_count,
             )
         return outcome
+
+    async def _write_book(self, document: DocumentRecord) -> None:
+        book = self._catalog.describe_book(document.id)
+        if book is None:
+            return
+        try:
+            await asyncio.to_thread(self._book_files.write_book, book)
+        except OSError as exc:
+            log.warning(
+                "document %s: cannot write its book.json once its adoptions are recorded, which its next assembly or"
+                " the next start writes: %s",
+                document.slug,
+                exc,
+            )
 
     def _record_adopted_reading(self, page_id: str, adopted_reading: _AdoptedReading) -> None:
         # Read here, in the transaction, and not when the page's files were looked at: the page may have been

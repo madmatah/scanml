@@ -3,7 +3,11 @@ HTTP API, with the real app, the OCR loop and the fake sandbox on a Unix socket.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +22,7 @@ from support import (
     select_summaries,
     wait_for,
 )
-from version_2_library import Version2Document, build_version_2_library, make_read_page
+from version_2_library import Version2Document, Version2Page, build_version_2_library, make_read_page
 
 BOOK = Version2Document(
     id="0a000000-0000-4000-8000-000000000000",
@@ -56,6 +60,21 @@ class ServedLibrary:
     labels_by_document: dict[str, list[str | None]]
     pages: dict[str, ServedPage]
     assembled_markdown_by_document: dict[str, str]
+    book_files_once_reconciled: dict[str, dict[str, Any]]
+
+
+def list_described_files(page: Mapping[str, Any]) -> dict[str, tuple[str, int]]:
+    scan = page["scan"]
+    readings = {reading["id"]: reading for reading in page["readings"]}
+    current_reading = readings[page["current_reading_id"]]
+    return {
+        f"scans/{page['key']}.{scan['extension']}": (scan["sha256"], scan["size_bytes"]),
+        **{file["path"]: (file["sha256"], file["size_bytes"]) for file in current_reading["files"]},
+    }
+
+
+def list_library_files(page: Version2Page) -> dict[str, tuple[str, int]]:
+    return {path: (hashlib.sha256(content).hexdigest(), len(content)) for path, content in page.files.items()}
 
 
 def read_assembled_markdown(client: TestClient, document_id: str) -> str:
@@ -72,6 +91,10 @@ def served_library(tmp_path_factory: pytest.TempPathFactory) -> ServedLibrary:
         build_version_2_library(settings, DOCUMENTS)
     with capturing_the_reconciliation_s_log() as records, running_api(directory) as api:
         wait_for(lambda: select_summaries(records))
+        book_files_once_reconciled = {
+            document.id: json.loads((settings.library_dir / ".store" / document.id / "book.json").read_bytes())
+            for document in DOCUMENTS
+        }
         client = api.client
         listed_documents = client.get("/api/documents", headers=AUTH).json()["documents"]
         return ServedLibrary(
@@ -96,6 +119,7 @@ def served_library(tmp_path_factory: pytest.TempPathFactory) -> ServedLibrary:
             assembled_markdown_by_document={
                 document.id: read_assembled_markdown(client, document.id) for document in DOCUMENTS
             },
+            book_files_once_reconciled=book_files_once_reconciled,
         )
 
 
@@ -138,3 +162,13 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
                 if f"## Chapter {number}\n" not in served_library.assembled_markdown_by_document[document.id]
             ]
             assert (len(served_library.assembled_markdown_by_document), pages_left_out) == (2, [])
+
+        def test_should_name_in_each_book_json_the_scan_and_the_reading_adopted_for_each_page(
+            self, served_library: ServedLibrary
+        ) -> None:
+            described = {
+                page["id"]: list_described_files(page)
+                for book in served_library.book_files_once_reconciled.values()
+                for page in book["pages"]
+            }
+            assert (len(described), described) == (3, {page.id: list_library_files(page) for page in PAGES})

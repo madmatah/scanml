@@ -107,9 +107,16 @@ generated illustration per page. It is part of the api image.
 --socket PATH      Unix socket to create (default /run/scanmylib/ocr.sock)
 --delay S          seconds spent per page (default 0.5)
 --load-delay S     simulated engine start on first use (default 2)
+--model NAME       model of the reading identity it declares (default FakeOCR)
+--pipeline-version VERSION
+                   pipeline version of the reading identity (default 0)
 --evil             return hostile markup (to see the sanitizer at work)
 --check            health probe: exit 0 if a sandbox answers on --socket
 ```
+
+Its health and its pages declare one reading identity, `fake-ocr` (name), the
+model and the pipeline version, as the real sandbox does: give it another model
+to read pages as a second engine would.
 
 Like the real sandbox, it never replaces a socket that something answers on
 (only a stale one), and it refuses to start when `SCANMYLIB_PROJECT` is the
@@ -127,10 +134,35 @@ a 1202×1012 one is page xii.
 
 The development stack of a worktree runs the api with this fake sandbox, as the
 compose service `ocr-fake`: `scripts/dev-env.sh`, then `scripts/dev.sh up`
-(`http://localhost:8770`, see `AGENTS.md`). For quick web UI iterations, two
-standalone containers can share a socket directory instead; use your own names,
-port and directories, never production's (`scanmylib-api:latest`, port 8765,
-production's `DATA_DIR`).
+(`http://localhost:8770`, see `AGENTS.md`).
+
+To read pages under a second reading identity there, run the fake as a one-off
+container of the same service, with its settings and its isolation, in place of
+the default one:
+
+```sh
+scripts/dev.sh compose stop ocr-fake
+scripts/dev.sh compose run -d --rm ocr-fake \
+  python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1
+```
+
+To go back to the default identity, kill it, then start the stack again:
+
+```sh
+scripts/dev.sh compose kill ocr-fake
+scripts/dev.sh up
+```
+
+Only `kill` reaches the one-off container: `compose stop ocr-fake` and
+`scripts/dev.sh down` leave it running, and `scripts/dev.sh up` then fails to
+start the default fake, which refuses a socket that something answers on. A
+stopped one-off that remains is removed by
+`scripts/dev.sh compose down --remove-orphans`.
+
+For quick web UI iterations, two standalone containers can share a socket
+directory instead of the development stack; use your own names, port and
+directories, never production's (`scanmylib-api:latest`, port 8765, production's
+`DATA_DIR`).
 
 ```sh
 DEV=/data/USER/scanmylib-dev/webui; mkdir -p $DEV/run $DEV/library $DEV/state

@@ -16,6 +16,7 @@ Example: a 1200×1042 JPEG is page 42; a 1201×1042 one is the spread 42–43.
 Command line (see server/README.md)::
 
     python -m scanmylib.devtools.fake_ocr --socket /run/scanmylib/ocr.sock --delay 1.5
+    python -m scanmylib.devtools.fake_ocr --model FakeOCR-2 --pipeline-version 1
     python -m scanmylib.devtools.fake_ocr --check   # health probe (compose healthcheck)
 
 Like the real sandbox, it never replaces a socket that something answers on (a
@@ -23,9 +24,13 @@ stale socket of a previous run is replaced), and it refuses to run in the
 production stack (SCANMYLIB_PROJECT=scanmylib, set by compose.yaml): production's
 library must only ever get the real OCR's results.
 
+Its reading identity is `fake-ocr`, `FakeOCR`, `0` (name, model, pipeline
+version), declared by its health and its pages alike; `--model` and
+`--pipeline-version` give it another, to read pages under a second engine.
+
 Tests use `FakeOcrServer` in-process and adjust its attributes (`delay`,
-`unavailable`, `evil`, `status_body`, `fail_next`, `parses_released`) and read
-`requests` / `load_requests`.
+`unavailable`, `evil`, `status_body`, `fail_next`, `parses_released`, `model`,
+`pipeline_version`) and read `requests` / `load_requests`.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ import sys
 import threading
 import time
 import zlib
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -56,6 +62,9 @@ log = logging.getLogger("fake_ocr")
 MAX_BODY_BYTES = 40 * 1024 * 1024
 #: The production stack's compose project (scripts/lib/common.sh), where the fake never runs.
 PRODUCTION_PROJECT = "scanmylib"
+ENGINE_NAME = "fake-ocr"
+DEFAULT_MODEL = "FakeOCR"
+DEFAULT_PIPELINE_VERSION = "0"
 _ACCEPTED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _FIGURE_NAME = "img_in_image_box_120_340_980_900.png"
 _ROMAN = ((100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
@@ -188,7 +197,12 @@ def canned_page(width: int, height: int, request_id: str | None) -> ParseRespons
         "page_numbers": page_numbers,
         "page_continuation": {"starts_mid_paragraph": False, "ends_mid_paragraph": False},
         "preprocess": {"angle": 0, "unwarped": False},
-        "engine": {"name": "fake-ocr", "pipeline_version": "0", "model": "FakeOCR", "backend": "fake"},
+        "engine": {
+            "name": ENGINE_NAME,
+            "pipeline_version": DEFAULT_PIPELINE_VERSION,
+            "model": DEFAULT_MODEL,
+            "backend": "fake",
+        },
         "timings": {"queue_s": 0.0, "load_s": 0.0, "infer_s": 0.01},
     }
 
@@ -220,10 +234,20 @@ def evil_page(width: int, height: int, request_id: str | None) -> ParseResponse:
 class FakeOcrServer:
     """The fake sandbox: state, knobs for tests, and the socket server."""
 
-    def __init__(self, socket_path: Path, *, delay: float = 0.0, load_delay: float = 0.0) -> None:
+    def __init__(
+        self,
+        socket_path: Path,
+        *,
+        delay: float = 0.0,
+        load_delay: float = 0.0,
+        model: str = DEFAULT_MODEL,
+        pipeline_version: str = DEFAULT_PIPELINE_VERSION,
+    ) -> None:
         self.socket_path = socket_path
         self.delay = delay
         self.load_delay = load_delay
+        self.model = model
+        self.pipeline_version = pipeline_version
         self.unavailable = False
         self.evil = False
         #: Raw body of every /health and /v1/load answer when set (hostile sandbox tests).
@@ -270,6 +294,9 @@ class FakeOcrServer:
             return {
                 "status": "ok",
                 "engine": {
+                    "name": ENGINE_NAME,
+                    "model": self.model,
+                    "pipeline_version": self.pipeline_version,
                     "state": self._state,
                     "backend": "fake",
                     "since": self._since,
@@ -320,13 +347,20 @@ class FakeOcrServer:
                     return failure, {"error": "processing_failed", "detail": "simulated failure"}
                 self._ensure_loaded()
                 time.sleep(self.delay)
-                build = evil_page if self.evil else canned_page
+                page = self._build_page(size[0], size[1], params.get("request_id"))
                 with self._state_lock:
                     self._processed += 1
-                return 200, build(size[0], size[1], params.get("request_id"))
+                return 200, page
         finally:
             with self._state_lock:
                 self._busy = False
+
+    def _build_page(self, width: int, height: int, request_id: str | None) -> ParseResponse:
+        if self.evil:
+            return evil_page(width, height, request_id)
+        page = canned_page(width, height, request_id)
+        page["engine"] = {**page["engine"], "model": self.model, "pipeline_version": self.pipeline_version}
+        return page
 
     # -- server --------------------------------------------------------------
 
@@ -468,26 +502,45 @@ def check_health(socket_path: Path, timeout: float = 4.0) -> bool:
     return len(status_line) >= 2 and status_line[0].startswith(b"HTTP/1.") and status_line[1] == b"200"
 
 
-def main() -> None:
+def read_options(arguments: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Fake ScanMyLib OCR sandbox (no model, canned results).")
     parser.add_argument("--socket", type=Path, default=Path("/run/scanmylib/ocr.sock"), help="Unix socket path")
     parser.add_argument("--delay", type=float, default=0.5, help="seconds spent per page")
     parser.add_argument("--load-delay", type=float, default=2.0, help="seconds to 'start the engine'")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="model of the reading identity it declares")
+    parser.add_argument(
+        "--pipeline-version", default=DEFAULT_PIPELINE_VERSION, help="pipeline version of the reading identity"
+    )
     parser.add_argument("--evil", action="store_true", help="return hostile markup (sanitizer demo)")
     parser.add_argument("--check", action="store_true", help="exit 0 if a sandbox answers on --socket, else 1")
-    args = parser.parse_args()
-    if args.check:
-        sys.exit(0 if check_health(args.socket) else 1)
+    return parser.parse_args(arguments)
+
+
+def build_server(options: argparse.Namespace) -> FakeOcrServer:
+    server = FakeOcrServer(
+        options.socket,
+        delay=options.delay,
+        load_delay=options.load_delay,
+        model=options.model,
+        pipeline_version=options.pipeline_version,
+    )
+    server.evil = options.evil
+    return server
+
+
+def main() -> None:
+    options = read_options()
+    if options.check:
+        sys.exit(0 if check_health(options.socket) else 1)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if os.environ.get("SCANMYLIB_PROJECT") == PRODUCTION_PROJECT:
         log.error("refusing to run in the production stack (%s): it runs the real OCR sandbox", PRODUCTION_PROJECT)
         sys.exit(1)
-    server = FakeOcrServer(args.socket, delay=args.delay, load_delay=args.load_delay)
-    server.evil = args.evil
+    server = build_server(options)
     try:
         server.serve_forever()
     except (OSError, RuntimeError) as exc:
-        log.error("cannot listen on %s: %s", args.socket, exc)
+        log.error("cannot listen on %s: %s", options.socket, exc)
         sys.exit(1)
 
 

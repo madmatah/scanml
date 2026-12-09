@@ -16,7 +16,15 @@ import httpx
 import pytest
 from PIL import Image
 
-from scanmylib.devtools.fake_ocr import FakeOcrServer, ParseResponse, canned_page, check_health, image_size
+from scanmylib.devtools.fake_ocr import (
+    FakeOcrServer,
+    ParseResponse,
+    build_server,
+    canned_page,
+    check_health,
+    image_size,
+    read_options,
+)
 from scanmylib.devtools.fake_ocr import main as fake_ocr_main
 from support import jpeg, locate_socket, serving_fake_ocr, temporary_socket_directory, wait_for
 
@@ -25,6 +33,11 @@ REQUEST_ID = "abc"
 FAILURE_STATUS = 400
 #: Above the bound of `wait_for`, so that a held parse never outlasts its client.
 HELD_PARSE_TIMEOUT_SECONDS = 60.0
+READING_IDENTITY_KEYS = ("name", "model", "pipeline_version")
+DEFAULT_IDENTITY = {"name": "fake-ocr", "model": "FakeOCR", "pipeline_version": "0"}
+SECOND_MODEL = "FakeOCR-2"
+SECOND_PIPELINE_VERSION = "1"
+SECOND_IDENTITY = {"name": "fake-ocr", "model": SECOND_MODEL, "pipeline_version": SECOND_PIPELINE_VERSION}
 
 
 def encode_image(image_format: str, **options: object) -> bytes:
@@ -62,6 +75,19 @@ class ProtocolSession:
 class HeldParse:
     answers_while_held: list[int]
     status_once_released: int
+
+
+@dataclass(frozen=True)
+class IdentityChoice:
+    serve: Callable[[Path], FakeOcrServer]
+    expected_identity: dict[str, str]
+
+
+@dataclass(frozen=True)
+class DeclaredIdentities:
+    expected_identity: dict[str, str]
+    health_identity: dict[str, Any]
+    page_identity: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -123,6 +149,33 @@ def hold_a_parse(fake_ocr: FakeOcrServer) -> HeldParse:
             fake_ocr.parses_released.set()
             poster.join()
     return HeldParse(answers_while_held, answer_statuses[0])
+
+
+def serve_with_its_default_identity(socket_path: Path) -> FakeOcrServer:
+    server = FakeOcrServer(socket_path)
+    server.start()
+    return server
+
+
+def serve_with_a_second_identity_set_while_it_runs(socket_path: Path) -> FakeOcrServer:
+    server = serve_with_its_default_identity(socket_path)
+    server.model = SECOND_MODEL
+    server.pipeline_version = SECOND_PIPELINE_VERSION
+    return server
+
+
+def serve_with_a_second_identity_from_its_command_line(socket_path: Path) -> FakeOcrServer:
+    options = read_options(
+        ["--socket", str(socket_path), "--delay", "0", "--load-delay", "0",
+         "--model", SECOND_MODEL, "--pipeline-version", SECOND_PIPELINE_VERSION]
+    )  # fmt: skip
+    server = build_server(options)
+    server.start()
+    return server
+
+
+def select_reading_identity(engine: dict[str, Any]) -> dict[str, Any]:
+    return {key: engine.get(key) for key in READING_IDENTITY_KEYS}
 
 
 @pytest.fixture(scope="module")
@@ -216,6 +269,46 @@ class TestTheFakeOcrSandbox:
         class TestWhenAPageWasParsed:
             def test_should_count_it_as_processed(self, protocol_session: ProtocolSession) -> None:
                 assert protocol_session.health_after_parse["processed"] == 1
+
+    class TestWhenItsReadingIdentityIsChosen:
+        @pytest.fixture(
+            scope="class",
+            params=[
+                IdentityChoice(serve_with_its_default_identity, DEFAULT_IDENTITY),
+                IdentityChoice(serve_with_a_second_identity_set_while_it_runs, SECOND_IDENTITY),
+                IdentityChoice(serve_with_a_second_identity_from_its_command_line, SECOND_IDENTITY),
+            ],
+            ids=["by-default", "by-its-attributes-while-it-runs", "by-its-command-line"],
+        )
+        @classmethod
+        def declared_identities(cls, request: pytest.FixtureRequest) -> DeclaredIdentities:
+            choice: IdentityChoice = request.param
+            with temporary_socket_directory() as socket_directory:
+                server = choice.serve(locate_socket(socket_directory))
+                try:
+                    transport = httpx.HTTPTransport(uds=str(server.socket_path))
+                    with httpx.Client(transport=transport, base_url="http://ocr") as sandbox:
+                        health = sandbox.get("/health").json()
+                        page = sandbox.post(
+                            "/v1/parse", content=jpeg(*IMAGE_SIZE), headers={"Content-Type": "image/jpeg"}
+                        ).json()
+                finally:
+                    server.stop()
+            return DeclaredIdentities(
+                expected_identity=choice.expected_identity,
+                health_identity=select_reading_identity(health["engine"]),
+                page_identity=select_reading_identity(page["engine"]),
+            )
+
+        def test_should_declare_in_its_health_the_identity_it_was_given(
+            self, declared_identities: DeclaredIdentities
+        ) -> None:
+            assert declared_identities.health_identity == declared_identities.expected_identity
+
+        def test_should_declare_in_its_health_the_identity_its_pages_carry_as_the_real_sandbox_does(
+            self, declared_identities: DeclaredIdentities
+        ) -> None:
+            assert declared_identities.health_identity == declared_identities.page_identity
 
     class TestTheLoadRoute:
         class TestWhenTheEngineIsIdle:

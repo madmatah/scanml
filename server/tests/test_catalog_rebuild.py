@@ -195,6 +195,37 @@ class TestTheCatalogRebuild:
                     " 3 folder(s) refused, 1 folder(s) without a book.json"
                 ]
 
+        class TestWhenTwoBooksOfTheStoreHoldOneSlug:
+            @pytest.fixture
+            def outcome(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> Rebuild:
+                caplog.set_level(logging.INFO, logger=REBUILD_LOGGER)
+                book_files, store_root = prepare_book_files(tmp_path)
+                book_files.write_book(VERSION_1_BOOK)
+                book_files.write_book(
+                    replace(SECOND_BOOK, document=replace(SECOND_BOOK.document, slug=VERSION_1_BOOK.document.slug))
+                )
+                with open_catalog(tmp_path) as database:
+                    catalog = SqliteCatalog(database)
+                    rebuild(catalog, book_files)
+                    return Rebuild(describe_books(catalog), read_rebuild_s_log(caplog), store_root)
+
+            def test_should_restore_the_book_of_the_first_folder_alone(self, outcome: Rebuild) -> None:
+                assert outcome.books == {DOCUMENT_ID: order_pages_by_id(VERSION_1_BOOK)}
+
+            def test_should_log_the_book_it_leaves_out_and_count_its_folder_as_refused(self, outcome: Rebuild) -> None:
+                assert outcome.log == [
+                    (
+                        logging.WARNING,
+                        f"store folder {SECOND_DOCUMENT_ID}: left out of the rebuilt database, since its slug"
+                        f" {VERSION_1_BOOK.document.slug} is the one of the book of the store folder {DOCUMENT_ID}",
+                    ),
+                    (
+                        logging.INFO,
+                        "database rebuilt from the store in … s: 1 document(s), 2 page(s), 2 reading(s),"
+                        " 1 folder(s) refused, 0 folder(s) without a book.json",
+                    ),
+                ]
+
         class TestWhenTheDatabaseHoldsADocument:
             @pytest.fixture
             def outcome(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> Rebuild:

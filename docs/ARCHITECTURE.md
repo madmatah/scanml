@@ -354,8 +354,10 @@ rather than refuse its book, since the api bounds none that it records: a value 
 except such an error, and a detected number or an engine's identifier that a release from before `book.json` cut just
 after a space, which comes back without that space. A folder whose
 `book.json` fails any of these, or cannot be read or parsed, or whose name is not an id, is logged as a warning with
-its reason, left as it is, and counted as refused; a folder without a `book.json`, as a release from before it leaves
-one, is logged and counted too; the other books are rebuilt. A `book.json` of a newer version than the api reads
+its reason, left as it is, and counted as refused, and so is a book whose slug, page id or reading id the book of an
+earlier folder, in the order of their names, holds, since the database keeps each in one row: the earlier book is
+restored whole, and a book left out keeps no later one out. A folder without a `book.json`, as a release from before
+it leaves one, is logged and counted too; the other books are rebuilt. A `book.json` of a newer version than the api reads
 stops the start before anything is restored, with a message that names the file and says to run the release that
 wrote it, or to move the file aside: an api that skipped what it does not know would rebuild without it, then write
 every `book.json` again without it.

@@ -1,10 +1,11 @@
 """Everything the database holds of one book, a document of any kind: its metadata, its pages with their state, and the
 readings of each page with what they were read with, but what the layout computes from the rest and what only a run of
 the api needs. Each moment is the text that the API shows and, where the database keeps one, the number that orders
-it."""
+it. Of several books restored together, those whose identifiers another holds are left out."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .readings import EngineIdentity
@@ -72,3 +73,50 @@ class BookState:
     document: BookDocument
     #: In the catalog's order, the reading order first.
     pages: tuple[BookPage, ...]
+
+
+@dataclass(frozen=True)
+class BookConflict:
+    document_id: str
+    identifier_kind: str
+    identifier: str
+    holder_document_id: str
+
+
+@dataclass(frozen=True)
+class BooksToRestore:
+    books: tuple[BookState, ...]
+    conflicts: tuple[BookConflict, ...]
+
+
+def leave_out_books_in_conflict(books: Iterable[BookState]) -> BooksToRestore:
+    """A slug, a page id and a reading id each name one row of a library: of two books that hold one, the later in the
+    order given is left out, so that a rebuild restores the earlier one whole rather than fail on both. Only the books
+    taken hold an identifier, so a book left out keeps no later one out."""
+    holders: dict[tuple[str, str], str] = {}
+    taken_books: list[BookState] = []
+    conflicts: list[BookConflict] = []
+    for book in books:
+        identifiers = _list_unique_identifiers(book)
+        conflict = next(
+            (
+                BookConflict(book.document.id, identifier_kind, identifier, holders[(identifier_kind, identifier)])
+                for identifier_kind, identifier in identifiers
+                if (identifier_kind, identifier) in holders
+            ),
+            None,
+        )
+        if conflict is not None:
+            conflicts.append(conflict)
+            continue
+        taken_books.append(book)
+        holders.update(dict.fromkeys(identifiers, book.document.id))
+    return BooksToRestore(tuple(taken_books), tuple(conflicts))
+
+
+def _list_unique_identifiers(book: BookState) -> list[tuple[str, str]]:
+    return [
+        ("slug", book.document.slug),
+        *(("page id", page.id) for page in book.pages),
+        *(("reading id", reading.id) for page in book.pages for reading in page.readings),
+    ]

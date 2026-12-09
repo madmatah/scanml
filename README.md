@@ -292,7 +292,8 @@ hard links leaves it, becomes the hard link again, and so read-only. One line of
     the phone is paired again;
   - **the last moments before the loss:** a change that the api had not yet written into its book's `book.json`, a few
     seconds' worth, or longer while that write fails, is missing; the files of such a page stay in `.store/`;
-  - **a refused `book.json`:** its book is left out. Once the file is repaired, or moved aside, stop the api, move the
+  - **a refused `book.json`:** its book is left out, and so is a book whose slug, page id or reading id the book of an
+    earlier folder of `.store/` holds, as a copied folder would. Once the file is repaired, or moved aside, stop the api, move the
     database aside (`scanmylib.db`, with its `-wal` and `-shm`) and start it again, which rebuilds the whole library;
     the api never rebuilds into a database that holds documents. A `book.json` of a newer version than the api reads
     stops it at its start, with a message that names the file: run the release that wrote it, or move the file aside.

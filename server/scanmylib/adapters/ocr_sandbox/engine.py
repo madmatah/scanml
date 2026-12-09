@@ -8,6 +8,7 @@ import math
 import time
 
 from ...application.ocr_engine import EngineStatus, GpuStatus, OcrUnavailable, PageReading
+from ...domain.readings import read_engine_identity
 from ...domain.text import single_line
 from .client import OcrClient
 from .results import build_page_output
@@ -35,7 +36,9 @@ class SandboxOcrEngine:
         try:
             health = await self._client.health()
         except OcrUnavailable as exc:
-            return EngineStatus(is_reachable=False, state="unreachable", backend=None, last_error=str(exc), gpu=None)
+            return EngineStatus(
+                is_reachable=False, state="unreachable", backend=None, last_error=str(exc), gpu=None, identity=None
+            )
         engine_value = health.get("engine")
         engine = engine_value if isinstance(engine_value, dict) else {}
         return EngineStatus(
@@ -44,6 +47,7 @@ class SandboxOcrEngine:
             backend=_sandbox_text(engine.get("backend"), 32),
             last_error=_sandbox_text(engine.get("last_error"), 1000),
             gpu=_sandbox_gpu(health.get("gpu")),
+            identity=read_engine_identity(engine),
         )
 
 

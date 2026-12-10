@@ -1,6 +1,7 @@
 """Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
 for the OCR loop, the logs of the store's reconciliation, of the publisher, of the database's copies and of the
-set-aside of an earlier database's copies, a page's record, built or read, and the identity of the library's files."""
+set-aside of an earlier database's copies, a page's record, built or read, the journal of its readings, and the
+identity of the library's files."""
 
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from scanmylib.app import create_app
 from scanmylib.application.clock import Clock
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
+from scanmylib.domain.reading_journal import ReadingChangeRecord
 from scanmylib.domain.records import PageRecord, RereadRequest
 
 TOKEN = "test-token-0123456789abcdefghijklmnopqrstuvwxyz"
@@ -421,6 +423,11 @@ def read_page_record(settings: Settings, page_id: str) -> PageRecord:
     if page is None:
         raise LookupError(f"no page {page_id}")
     return page
+
+
+def read_reading_changes(settings: Settings, page_id: str) -> list[ReadingChangeRecord]:
+    with closing(Database(settings.db_path)) as database:
+        return SqliteCatalog(database).list_reading_changes(page_id)
 
 
 FileIdentities = dict[str, tuple[int, int]]

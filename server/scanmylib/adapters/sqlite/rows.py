@@ -1,5 +1,5 @@
-"""The rows of the SQLite database, read into the records of documents, pages and readings, and the summary of a
-document's layout written into them."""
+"""The rows of the SQLite database, read into the records of documents, pages, readings and the lines of the readings'
+journal, and the summary of a document's layout written into them."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from ...domain.documents import LayoutSummary
 from ...domain.ordering import Coverage, PageNumber
+from ...domain.reading_journal import JournalReading, ReadingChangeCause, ReadingChangeRecord
 from ...domain.readings import EngineIdentity
 from ...domain.records import (
     DocumentRecord,
@@ -154,6 +155,28 @@ def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> 
         files=tuple(
             ReadingFile(path=file_row["path"], sha256=file_row["sha256"], size_bytes=file_row["size_bytes"])
             for file_row in file_rows
+        ),
+    )
+
+
+def build_reading_change_record(row: sqlite3.Row) -> ReadingChangeRecord:
+    return ReadingChangeRecord(
+        page_id=row["page_id"],
+        from_reading=None if row["from_reading_id"] is None else _build_journal_reading(row, "from"),
+        to_reading=_build_journal_reading(row, "to"),
+        cause=ReadingChangeCause(row["cause"]),
+        changed_at=row["changed_at"],
+    )
+
+
+def _build_journal_reading(row: sqlite3.Row, side: str) -> JournalReading:
+    """Both joined readings have the same columns, so each side's are read under aliases that it prefixes."""
+    return JournalReading(
+        id=row[f"{side}_reading_id"],
+        engine=EngineIdentity(
+            name=row[f"{side}_engine_name"],
+            model=row[f"{side}_engine_model"],
+            pipeline_version=row[f"{side}_engine_pipeline_version"],
         ),
     )
 

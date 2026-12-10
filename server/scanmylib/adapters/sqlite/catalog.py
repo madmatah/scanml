@@ -1,4 +1,5 @@
-"""The catalog of documents, pages and readings, in the SQLite database."""
+"""The catalog of documents, pages, readings, re-read requests and the journal of the readings, in the SQLite
+database."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from ...domain import timestamps
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
+from ...domain.reading_journal import ReadingChange, ReadingChangeRecord
 from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
@@ -30,6 +32,7 @@ from .rows import (
     build_document_record,
     build_page_claim,
     build_page_record,
+    build_reading_change_record,
     build_reading_record,
     encode_layout_summary,
 )
@@ -63,6 +66,16 @@ _SELECT_NEXT_WAITING_REREAD = (
     "SELECT p.id, p.document_id, p.generation, r.attempts, p.key, p.scan_ext, p.rotation, d.slug, d.unwarp"
     " FROM rereads r JOIN pages p ON p.id = r.page_id JOIN documents d ON d.id = p.document_id"
     " WHERE r.state = 'waiting' AND p.status = 'done' ORDER BY r.requested_ts, r.page_id LIMIT 1"
+)
+_SELECT_READING_CHANGES = (
+    "SELECT c.page_id, c.from_reading_id, c.to_reading_id, c.cause, c.changed_at,"
+    " f.engine_name AS from_engine_name, f.engine_model AS from_engine_model,"
+    " f.engine_pipeline_version AS from_engine_pipeline_version,"
+    " t.engine_name AS to_engine_name, t.engine_model AS to_engine_model,"
+    " t.engine_pipeline_version AS to_engine_pipeline_version"
+    " FROM reading_changes c LEFT JOIN readings f ON f.id = c.from_reading_id"
+    " JOIN readings t ON t.id = c.to_reading_id"
+    " WHERE c.page_id = ? ORDER BY c.id"
 )
 
 
@@ -388,6 +401,24 @@ class SqliteCatalog:
         for file_row in file_rows:
             file_rows_by_reading[file_row["reading_id"]].append(file_row)
         return [build_reading_record(row, file_rows_by_reading[row["id"]]) for row in rows]
+
+    def record_reading_change(self, change: ReadingChange) -> None:
+        self._database.execute(
+            "INSERT INTO reading_changes (page_id, from_reading_id, to_reading_id, cause, changed_at, changed_ts)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                change.page_id,
+                change.from_reading_id,
+                change.to_reading_id,
+                change.cause.value,
+                timestamps.iso(change.changed_at),
+                change.changed_at.timestamp(),
+            ),
+        )
+
+    def list_reading_changes(self, page_id: str) -> list[ReadingChangeRecord]:
+        rows = self._database.all(_SELECT_READING_CHANGES, (page_id,))
+        return [build_reading_change_record(row) for row in rows]
 
     def list_reading_ids(self, page_id: str) -> list[str]:
         return [row["id"] for row in self._database.all("SELECT id FROM readings WHERE page_id = ?", (page_id,))]

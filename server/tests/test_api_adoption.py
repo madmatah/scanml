@@ -1,7 +1,7 @@
 """The scans of a library that the api wrote before the store (version_2_library.py), adopted into the store when
 the api starts: through the library on disk, the database and the log, with the real app, the OCR loop and the fake
 sandbox on a Unix socket. The names that the store keeps for a page are read beside its readings, which
-test_api_first_readings.py covers."""
+test_api_first_readings.py covers, but for the line that the adoption of a reading writes in its page's journal."""
 
 from __future__ import annotations
 
@@ -22,11 +22,13 @@ from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.application.reconciliation import StoreReconciliation
 from scanmylib.application.store import StoredScan
 from scanmylib.config import Settings
+from scanmylib.domain.reading_journal import ReadingChangeCause, ReadingChangeRecord
 from scanmylib.domain.records import ScanRecord
 from support import (
     capturing_the_reconciliation_s_log,
     preparing_settings,
     read_page_record,
+    read_reading_changes,
     running_api,
     select_messages,
     select_summaries,
@@ -223,6 +225,8 @@ class AdoptedLibrary:
     other_name_of_a_scan: tuple[object, ...]
     warnings: list[str]
     errors: list[str]
+    adopted_page_changes: list[ReadingChangeRecord]
+    adopted_page_reading_id: str | None
     scans_once_restarted: dict[str, AdoptedScan]
     summaries_once_restarted: list[str]
     errors_once_restarted: list[str]
@@ -269,6 +273,8 @@ def adopted_library(tmp_path_factory: pytest.TempPathFactory) -> AdoptedLibrary:
             other_name_of_a_scan=describe_name(bystanders.other_name_of_a_scan),
             warnings=select_messages(records, logging.WARNING),
             errors=select_messages(records, logging.ERROR),
+            adopted_page_changes=read_reading_changes(settings, PAGE_WITH_A_SCAN.id),
+            adopted_page_reading_id=read_page_record(settings, PAGE_WITH_A_SCAN.id).reading_id,
             scans_once_restarted={},
             summaries_once_restarted=[],
             errors_once_restarted=[],
@@ -592,6 +598,14 @@ class TestALibraryThatTheApiWroteBeforeTheStore:
             kinds_before = {path: name[0] for path, name in adopted_library.names_before.items()}
             kinds = {path: name[0] for path, name in adopted_library.names.items()}
             assert (len(kinds_before) > len(ASSEMBLED_FILE_NAMES), kinds) == (True, kinds_before)
+
+        def test_should_write_in_the_journal_of_a_page_whose_reading_it_adopts_a_line_from_no_reading_to_that_one(
+            self, adopted_library: AdoptedLibrary
+        ) -> None:
+            assert [
+                (change.from_reading, change.to_reading.id, change.cause)
+                for change in adopted_library.adopted_page_changes
+            ] == [(None, adopted_library.adopted_page_reading_id, ReadingChangeCause.ADOPTION)]
 
         def test_should_keep_the_rows_of_before_in_the_copy_of_the_database(
             self, adopted_library: AdoptedLibrary

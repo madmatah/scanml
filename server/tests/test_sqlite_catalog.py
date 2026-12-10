@@ -1,6 +1,6 @@
 """The catalog of documents, pages and readings in SQLite (adapters/sqlite/catalog.py): its transactions, the order of
-its lists, the changes of its documents and pages, its queue of pages to read and of re-read requests, and the readings
-it records."""
+its lists, the changes of its documents and pages, its queue of pages to read and of re-read requests, the readings it
+records, and the journal of the readings."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from scanmylib.application.catalog import InterruptedReadings, NewPage, NewReadi
 from scanmylib.application.scan_images import ScanInfo
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
+from scanmylib.domain.reading_journal import JournalReading, ReadingChange, ReadingChangeCause, ReadingChangeRecord
 from scanmylib.domain.readings import EngineIdentity
 from scanmylib.domain.records import (
     DocumentChanges,
@@ -156,6 +157,27 @@ FAILED_REREAD = RereadOutcome(RereadState.FAILED, 1, FAILURE_MESSAGE)
 RETRIED_REREAD = RereadOutcome(RereadState.WAITING, 1, None)
 REREAD_BEING_READ = RereadRequest(RereadState.READING, None)
 WAITING_REREAD = RereadRequest(RereadState.WAITING, None)
+FIRST_READING_CHANGE = ReadingChange(
+    page_id=NEW_PAGE_ID,
+    from_reading_id=None,
+    to_reading_id=READING_ID,
+    cause=ReadingChangeCause.FIRST_READING,
+    changed_at=FIRST_MOMENT,
+)
+OTHER_PAGE_READING_CHANGE = ReadingChange(
+    page_id=KEPT_PAGE_ID,
+    from_reading_id=None,
+    to_reading_id=OTHER_PAGE_READING_ID,
+    cause=ReadingChangeCause.FIRST_READING,
+    changed_at=LATER_MOMENT,
+)
+REREAD_READING_CHANGE = ReadingChange(
+    page_id=NEW_PAGE_ID,
+    from_reading_id=READING_ID,
+    to_reading_id=LATER_READING_ID,
+    cause=ReadingChangeCause.REREAD,
+    changed_at=LATEST_MOMENT,
+)
 
 
 @dataclass(frozen=True)
@@ -256,6 +278,24 @@ def reread_the_next_page(catalog: SqliteCatalog) -> PageClaim:
     return claim_the_next_page(catalog)
 
 
+def read_a_page_then_read_it_again_with_another_page_read_between(catalog: SqliteCatalog) -> None:
+    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+    catalog.record_reading_change(FIRST_READING_CHANGE)
+    add_example_page(catalog, KEPT_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
+    catalog.record_reading_change(OTHER_PAGE_READING_CHANGE)
+    catalog.request_reread(NEW_PAGE_ID, LATER_MOMENT)
+    catalog.complete_reread(reread_the_next_page(catalog), LATER_READING)
+    catalog.record_reading_change(REREAD_READING_CHANGE)
+
+
+def count_reading_changes(database: Database) -> int:
+    row = database.one("SELECT COUNT(*) AS line_count FROM reading_changes")
+    return 0 if row is None else int(row["line_count"])
+
+
 class AbandonedTransaction(Exception):
     pass
 
@@ -332,6 +372,12 @@ class InterruptedRereads:
     interrupted_readings: InterruptedReadings
     interrupted_reread: RereadRequest | None
     next_claim: PageClaim | None
+
+
+@dataclass(frozen=True)
+class RemovedPageWithAJournal:
+    line_count_before: int
+    line_count_after: int
 
 
 @dataclass(frozen=True)
@@ -787,6 +833,21 @@ class TestTheSqliteCatalog:
                 self, next_claim: PageClaim | None
             ) -> None:
                 assert next_claim is None
+
+        class TestWhenThePageHasAJournal:
+            @pytest.fixture
+            def removed_page(self, tmp_path: Path) -> RemovedPageWithAJournal:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    read_a_page_then_read_it_again_with_another_page_read_between(catalog)
+                    line_count_before = count_reading_changes(database)
+                    catalog.remove_page(NEW_PAGE_ID)
+                    return RemovedPageWithAJournal(line_count_before, count_reading_changes(database))
+
+            def test_should_remove_its_lines_with_it_and_keep_those_of_the_other_page(
+                self, removed_page: RemovedPageWithAJournal
+            ) -> None:
+                assert (removed_page.line_count_before, removed_page.line_count_after) == (3, 1)
 
     class TestTheClearPagePositionsMethod:
         class TestWhenSomeOfItsPagesHaveAPosition:
@@ -1343,6 +1404,70 @@ class TestTheSqliteCatalog:
                     [len(LATER_READING.files), len(NEW_READING.files)],
                     current_readings.read_alone,
                 )
+
+    class TestTheListReadingChangesMethod:
+        class TestWhenAPageWasReadThenReadAgainWithAnotherPageReadBetween:
+            @pytest.fixture
+            def reading_changes(self, tmp_path: Path) -> list[ReadingChangeRecord]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    read_a_page_then_read_it_again_with_another_page_read_between(catalog)
+                    return catalog.list_reading_changes(NEW_PAGE_ID)
+
+            def test_should_list_the_lines_of_the_page_oldest_first_each_reading_with_its_engine(
+                self, reading_changes: list[ReadingChangeRecord]
+            ) -> None:
+                first_reading = JournalReading(READING_ID, ENGINE_IDENTITY)
+                assert reading_changes == [
+                    ReadingChangeRecord(
+                        page_id=NEW_PAGE_ID,
+                        from_reading=None,
+                        to_reading=first_reading,
+                        cause=ReadingChangeCause.FIRST_READING,
+                        changed_at=FIRST_MOMENT_TEXT,
+                    ),
+                    ReadingChangeRecord(
+                        page_id=NEW_PAGE_ID,
+                        from_reading=first_reading,
+                        to_reading=JournalReading(LATER_READING_ID, LATER_READING.engine),
+                        cause=ReadingChangeCause.REREAD,
+                        changed_at=LATEST_MOMENT_TEXT,
+                    ),
+                ]
+
+        class TestWhenThePageHasNoLine:
+            @pytest.fixture
+            def reading_changes(self, tmp_path: Path) -> list[ReadingChangeRecord]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    read_a_page_then_read_it_again_with_another_page_read_between(catalog)
+                    add_example_page(catalog, UNREAD_PAGE_ID, uploaded_at=LATEST_UPLOAD_MOMENT)
+                    return catalog.list_reading_changes(UNREAD_PAGE_ID)
+
+            def test_should_list_none(self, reading_changes: list[ReadingChangeRecord]) -> None:
+                assert reading_changes == []
+
+        class TestWhenALineHoldsACauseThatTheApiDoesNotKnow:
+            UNKNOWN_CAUSE = "merge"
+
+            @pytest.fixture
+            def list_the_reading_changes(
+                self, tmp_path: Path, request: pytest.FixtureRequest
+            ) -> Callable[[], list[ReadingChangeRecord]]:
+                database = Database(tmp_path / "scanmylib.db")
+                request.addfinalizer(database.close)
+                catalog = SqliteCatalog(database)
+                read_a_page_then_read_it_again_with_another_page_read_between(catalog)
+                database.execute(
+                    "UPDATE reading_changes SET cause = ? WHERE page_id = ?", (self.UNKNOWN_CAUSE, NEW_PAGE_ID)
+                )
+                return lambda: catalog.list_reading_changes(NEW_PAGE_ID)
+
+            def test_should_refuse_it_rather_than_give_a_line_without_its_cause(
+                self, list_the_reading_changes: Callable[[], list[ReadingChangeRecord]]
+            ) -> None:
+                with pytest.raises(ValueError, match=f"'{self.UNKNOWN_CAUSE}' is not a valid ReadingChangeCause"):
+                    list_the_reading_changes()
 
     class TestWhenAClaimIsNoLongerCurrent:
         @pytest.fixture(params=CHANGES_UNDER_A_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_CLAIM])

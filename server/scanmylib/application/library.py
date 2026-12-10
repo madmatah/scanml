@@ -10,6 +10,8 @@ Every mutation goes through `LibraryService`:
 * a scan, and a reading, is written to the store, then published in its document
   folder, then recorded: a row never names a file that is not there, and a
   publication that fails puts the page's current reading back in the folder;
+* a reading made current appends its line to the page's journal, in the
+  transaction that makes it current;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
   debounced background batch (`schedule`), or immediately via `flush`;
 * each rewrite of a document first puts back the names that its pages lost
@@ -37,6 +39,7 @@ from ..domain.pages import (
     propose_page_keys,
     summarize_ocr,
 )
+from ..domain.reading_journal import ReadingChange, choose_new_reading_cause
 from ..domain.readings import build_reading_id
 from ..domain.records import (
     Conflict,
@@ -546,12 +549,29 @@ class LibraryService:
         return True
 
     def _record_reading(self, claim: PageClaim, reading: NewReading) -> bool:
-        if claim.is_reread:
-            return self._catalog.complete_reread(claim, reading)
-        if not self._catalog.complete_page(claim, reading):
+        page = self._catalog.get_page(claim.page_id)
+        previous_reading_id = None if page is None else page.reading_id
+        if not self._make_reading_current(claim, reading):
             return False
-        self._touch(claim.document_id)
+        self._catalog.record_reading_change(
+            ReadingChange(
+                page_id=claim.page_id,
+                from_reading_id=previous_reading_id,
+                to_reading_id=reading.id,
+                cause=choose_new_reading_cause(claim, previous_reading_id),
+                changed_at=self._clock.now(),
+            )
+        )
         return True
+
+    def _make_reading_current(self, claim: PageClaim, reading: NewReading) -> bool:
+        if claim.is_reread:
+            is_current = self._catalog.complete_reread(claim, reading)
+        else:
+            is_current = self._catalog.complete_page(claim, reading)
+        if is_current and updates_its_document(claim):
+            self._touch(claim.document_id)
+        return is_current
 
     async def _put_back_current_reading(self, claim: PageClaim, page: PageRecord) -> None:
         """Publish again the reading that the page's row names, so that a failed publication leaves no name of its

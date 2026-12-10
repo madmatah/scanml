@@ -119,12 +119,17 @@ generated illustration per page. It is part of the api image.
 --pipeline-version VERSION
                    pipeline version of the reading identity (default 0)
 --evil             return hostile markup (to see the sanitizer at work)
+--fail-parses      answer every parse with a processing failure, the engine ready
 --check            health probe: exit 0 if a sandbox answers on --socket
 ```
 
 Its health and its pages declare one reading identity, `fake-ocr` (name), the
 model and the pipeline version, as the real sandbox does: give it another model
 to read pages as a second engine would.
+
+With `--fail-parses`, it stands for an engine that fails every page: each parse
+answers `500 processing_failed` once its delay has passed, while its health
+reports the engine ready. The api retries such a page, then reports it failed.
 
 Like the real sandbox, it never replaces a socket that something answers on
 (only a stale one), and it refuses to start when `SCANMYLIB_PROJECT` is the
@@ -152,6 +157,16 @@ the default one:
 scripts/dev.sh compose stop ocr-fake
 scripts/dev.sh compose run -d --rm ocr-fake \
   python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1
+```
+
+To see a re-read fail, kill the fake that runs, then run a one-off that fails
+every page under a second identity: a page read by the default one and read
+again keeps its text, and the api reports its re-read failed.
+
+```sh
+scripts/dev.sh compose kill ocr-fake
+scripts/dev.sh compose run -d --rm ocr-fake \
+  python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1 --fail-parses
 ```
 
 To go back to the default identity, kill it, then start the stack again:

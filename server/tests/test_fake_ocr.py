@@ -38,6 +38,8 @@ DEFAULT_IDENTITY = {"name": "fake-ocr", "model": "FakeOCR", "pipeline_version": 
 SECOND_MODEL = "FakeOCR-2"
 SECOND_PIPELINE_VERSION = "1"
 SECOND_IDENTITY = {"name": "fake-ocr", "model": SECOND_MODEL, "pipeline_version": SECOND_PIPELINE_VERSION}
+PARSES_OF_A_FAILING_ENGINE = 2
+PROCESSING_FAILURE = (500, "processing_failed")
 
 
 def encode_image(image_format: str, **options: object) -> bytes:
@@ -69,6 +71,12 @@ class ProtocolSession:
     unsupported_type_status: int
     undecodable_image_answer: dict[str, Any]
     unload_answer: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class FailingEngineSession:
+    parse_answers: list[tuple[int, str]]
+    engine_state_after_the_parses: str
 
 
 @dataclass(frozen=True)
@@ -128,6 +136,30 @@ def protocol_session() -> ProtocolSession:
         unsupported_type_status=unsupported_type.status_code,
         undecodable_image_answer=undecodable_image.json(),
         unload_answer=unload_answer,
+    )
+
+
+@pytest.fixture(scope="module")
+def failing_engine_session() -> FailingEngineSession:
+    with temporary_socket_directory() as socket_directory:
+        options = read_options(
+            ["--socket", str(locate_socket(socket_directory)), "--delay", "0", "--load-delay", "0", "--fail-parses"]
+        )
+        server = build_server(options)
+        server.start()
+        try:
+            transport = httpx.HTTPTransport(uds=str(server.socket_path))
+            with httpx.Client(transport=transport, base_url="http://ocr") as sandbox:
+                parses = [
+                    sandbox.post("/v1/parse", content=jpeg(*IMAGE_SIZE), headers={"Content-Type": "image/jpeg"})
+                    for _ in range(PARSES_OF_A_FAILING_ENGINE)
+                ]
+                health = sandbox.get("/health").json()
+        finally:
+            server.stop()
+    return FailingEngineSession(
+        parse_answers=[(parse.status_code, parse.json()["error"]) for parse in parses],
+        engine_state_after_the_parses=health["engine"]["state"],
     )
 
 
@@ -270,6 +302,12 @@ class TestTheFakeOcrSandbox:
             def test_should_count_it_as_processed(self, protocol_session: ProtocolSession) -> None:
                 assert protocol_session.health_after_parse["processed"] == 1
 
+        class TestWhenItFailsEveryParse:
+            def test_should_report_a_ready_engine_as_one_that_fails_its_pages_rather_than_one_that_is_down(
+                self, failing_engine_session: FailingEngineSession
+            ) -> None:
+                assert failing_engine_session.engine_state_after_the_parses == "ready"
+
     class TestWhenItsReadingIdentityIsChosen:
         @pytest.fixture(
             scope="class",
@@ -330,6 +368,12 @@ class TestTheFakeOcrSandbox:
         class TestWhenTheImageCannotBeDecoded:
             def test_should_answer_that_it_is_a_bad_image(self, protocol_session: ProtocolSession) -> None:
                 assert protocol_session.undecodable_image_answer["error"] == "bad_image"
+
+        class TestWhenItFailsEveryParse:
+            def test_should_answer_each_one_with_a_processing_failure(
+                self, failing_engine_session: FailingEngineSession
+            ) -> None:
+                assert failing_engine_session.parse_answers == [PROCESSING_FAILURE] * PARSES_OF_A_FAILING_ENGINE
 
         class TestWhenTheParsesAreHeld:
             @pytest.fixture(scope="class")

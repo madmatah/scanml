@@ -17,6 +17,7 @@ Command line (see server/README.md)::
 
     python -m scanmylib.devtools.fake_ocr --socket /run/scanmylib/ocr.sock --delay 1.5
     python -m scanmylib.devtools.fake_ocr --model FakeOCR-2 --pipeline-version 1
+    python -m scanmylib.devtools.fake_ocr --fail-parses   # an engine that fails every page
     python -m scanmylib.devtools.fake_ocr --check   # health probe (compose healthcheck)
 
 Like the real sandbox, it never replaces a socket that something answers on (a
@@ -29,8 +30,8 @@ version), declared by its health and its pages alike; `--model` and
 `--pipeline-version` give it another, to read pages under a second engine.
 
 Tests use `FakeOcrServer` in-process and adjust its attributes (`delay`,
-`unavailable`, `evil`, `status_body`, `fail_next`, `parses_released`, `model`,
-`pipeline_version`) and read `requests` / `load_requests`.
+`unavailable`, `evil`, `status_body`, `fail_next`, `fails_every_parse`,
+`parses_released`, `model`, `pipeline_version`) and read `requests` / `load_requests`.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ PRODUCTION_PROJECT = "scanmylib"
 ENGINE_NAME = "fake-ocr"
 DEFAULT_MODEL = "FakeOCR"
 DEFAULT_PIPELINE_VERSION = "0"
+_PROCESSING_FAILED_STATUS = 500
 _ACCEPTED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _FIGURE_NAME = "img_in_image_box_120_340_980_900.png"
 _ROMAN = ((100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
@@ -136,6 +138,10 @@ def _roman(value: int) -> str:
         count, value = divmod(value, amount)
         parts.append(symbol * count)
     return "".join(parts)
+
+
+def _simulate_failure(status: int) -> tuple[int, dict[str, object]]:
+    return status, {"error": "processing_failed", "detail": "simulated failure"}
 
 
 def _now() -> str:
@@ -250,6 +256,7 @@ class FakeOcrServer:
         self.pipeline_version = pipeline_version
         self.unavailable = False
         self.evil = False
+        self.fails_every_parse = False
         #: Raw body of every /health and /v1/load answer when set (hostile sandbox tests).
         self.status_body: bytes | None = None
         self.requests: list[ParseRequest] = []  # one entry per /v1/parse call
@@ -344,9 +351,11 @@ class FakeOcrServer:
                 if self.unavailable or failure == 503:
                     return 503, {"error": "engine_unavailable", "detail": "fake engine disabled"}
                 if failure is not None:
-                    return failure, {"error": "processing_failed", "detail": "simulated failure"}
+                    return _simulate_failure(failure)
                 self._ensure_loaded()
                 time.sleep(self.delay)
+                if self.fails_every_parse:
+                    return _simulate_failure(_PROCESSING_FAILED_STATUS)
                 page = self._build_page(size[0], size[1], params.get("request_id"))
                 with self._state_lock:
                     self._processed += 1
@@ -512,6 +521,9 @@ def read_options(arguments: Sequence[str] | None = None) -> argparse.Namespace:
         "--pipeline-version", default=DEFAULT_PIPELINE_VERSION, help="pipeline version of the reading identity"
     )
     parser.add_argument("--evil", action="store_true", help="return hostile markup (sanitizer demo)")
+    parser.add_argument(
+        "--fail-parses", action="store_true", help="answer every parse with a processing failure, the engine ready"
+    )
     parser.add_argument("--check", action="store_true", help="exit 0 if a sandbox answers on --socket, else 1")
     return parser.parse_args(arguments)
 
@@ -525,6 +537,7 @@ def build_server(options: argparse.Namespace) -> FakeOcrServer:
         pipeline_version=options.pipeline_version,
     )
     server.evil = options.evil
+    server.fails_every_parse = options.fail_parses
     return server
 
 

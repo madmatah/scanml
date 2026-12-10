@@ -32,10 +32,14 @@ exist reads as None, a reading goes with its page, and the readings of a page ar
 one and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads
 alone, with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues
 it for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
-current, and deletes its re-read request; it keeps its current reading. A transaction's changes take effect together
-when its block ends, or none of them when it raises, and a transaction opened inside another joins it. The catalog is
-called from the event loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic
-for the other coroutines.
+current, and deletes its re-read request; it keeps its current reading. Recording a change of a page's current reading
+appends a line to the page's journal, and the journal of a page lists its lines in the order they were recorded,
+oldest first, each with the reading the page left, none when it had none, and the reading it took, each with its
+engine, and the change's cause and moment; a page that does not exist, or has no line, has an empty journal. A line
+goes with its page, and with either of its readings. A transaction's changes take effect together when its block ends,
+or none of them when it raises, and a transaction opened inside another joins it. The catalog is called from the event
+loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic for the other
+coroutines.
 
 Two ports share this contract, so that each holds only what its client calls.
 """
@@ -51,6 +55,7 @@ from typing import Protocol
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
+from ..domain.reading_journal import ReadingChange
 from ..domain.readings import EngineIdentity
 from ..domain.records import (
     DocumentChanges,
@@ -137,6 +142,7 @@ class Catalog(Protocol):
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_current_readings(self, document_id: str) -> list[ReadingRecord]: ...
     def requeue_page(self, page_id: str) -> None: ...
+    def record_reading_change(self, change: ReadingChange) -> None: ...
 
 
 class ReconciledCatalog(Protocol):
@@ -148,5 +154,6 @@ class ReconciledCatalog(Protocol):
     def list_page_ids(self, document_id: str) -> list[str]: ...
     def record_scan(self, page_id: str, scan_record: ScanRecord) -> None: ...
     def adopt_reading(self, page_id: str, reading: NewReading) -> None: ...
+    def record_reading_change(self, change: ReadingChange) -> None: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_reading_ids(self, page_id: str) -> list[str]: ...

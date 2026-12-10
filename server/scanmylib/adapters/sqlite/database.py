@@ -1,5 +1,5 @@
-"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, their readings and re-read requests, web
-sessions.
+"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, their readings, re-read requests and the
+journal of their readings, web sessions.
 
 The connection is only used from the event loop thread (sqlite3 enforces
 it), and no coroutine awaits inside a transaction, so every transaction is
@@ -20,7 +20,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 BUSY_TIMEOUT_MILLISECONDS = 5000
 
 _SCHEMA = """
@@ -136,6 +136,22 @@ CREATE TABLE rereads (
 );
 
 CREATE INDEX rereads_by_state ON rereads (state, requested_ts);
+
+-- The journal of the pages' readings: one line for each change of a page's current reading, whose id orders the lines.
+-- Its cause is not checked, so that a new cause needs no rebuild of the table.
+CREATE TABLE reading_changes (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    page_id          TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    from_reading_id  TEXT REFERENCES readings(id) ON DELETE CASCADE,
+    to_reading_id    TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+    cause            TEXT NOT NULL,
+    changed_at       TEXT NOT NULL,
+    changed_ts       REAL NOT NULL
+);
+
+CREATE INDEX reading_changes_by_page ON reading_changes (page_id, id);
+CREATE INDEX reading_changes_by_from_reading ON reading_changes (from_reading_id);
+CREATE INDEX reading_changes_by_to_reading ON reading_changes (to_reading_id);
 """
 
 #: Upgrade from schema version N to N + 1 (computed columns are filled by
@@ -198,6 +214,22 @@ INSERT INTO rereads (page_id, state, attempts, error, requested_ts)
     FROM pages JOIN readings ON readings.id = pages.reading_id
     WHERE pages.status = 'error' AND readings.rotation = pages.rotation;
 UPDATE pages SET status = 'done', error = NULL, attempts = 0 WHERE id IN (SELECT page_id FROM rereads);
+""",
+    # The journal of the pages' readings. It starts empty: a line for a reading that a page already has would invent
+    # its cause and its moment.
+    4: """
+CREATE TABLE reading_changes (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    page_id          TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    from_reading_id  TEXT REFERENCES readings(id) ON DELETE CASCADE,
+    to_reading_id    TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+    cause            TEXT NOT NULL,
+    changed_at       TEXT NOT NULL,
+    changed_ts       REAL NOT NULL
+);
+CREATE INDEX reading_changes_by_page ON reading_changes (page_id, id);
+CREATE INDEX reading_changes_by_from_reading ON reading_changes (from_reading_id);
+CREATE INDEX reading_changes_by_to_reading ON reading_changes (to_reading_id);
 """,
 }
 

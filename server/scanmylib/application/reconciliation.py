@@ -19,7 +19,8 @@ already are, when the store holds one that no row names, as a stop before the ro
 database was put back, leaves it; otherwise a new one, under a new id. The reading records the identity that its own
 raw OCR result declares of its engine, unknown when it declares none, and, read from the page's row in the
 transaction that records it, the page's detected numbers and summary, its rotation when the page is read, and the
-moment of its summary, or of the adoption without one. The same rule holds for the folders: nothing is adopted from
+moment of its summary, or of the adoption without one; the page's journal gains, in the same transaction, a line of
+the adoption, at its moment. The same rule holds for the folders: nothing is adopted from
 a folder of the document, of its Markdown, raw results or illustrations, that is a symbolic link.
 
 In the same pass it publishes again the scan and the current reading that the catalog
@@ -52,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import PurePath
 
 from ..domain.pages import date_ocr_output, recall_rotation_of_ocr_output
+from ..domain.reading_journal import ReadingChange, ReadingChangeCause
 from ..domain.readings import (
     EngineIdentity,
     build_reading_id,
@@ -237,6 +239,7 @@ class StoreReconciliation:
         page = self._catalog.get_page(page_id)
         if page is None:
             raise LookupError(f"the page {page_id} left the catalog while its document was held")
+        adopted_at = self._clock.now()
         self._catalog.adopt_reading(
             page_id,
             NewReading(
@@ -245,9 +248,18 @@ class StoreReconciliation:
                 rotation=recall_rotation_of_ocr_output(page.status, page.rotation),
                 detected_numbers=page.detected_numbers,
                 summary=page.ocr,
-                created_at=date_ocr_output(page.ocr, self._clock.now()),
+                created_at=date_ocr_output(page.ocr, adopted_at),
                 files=adopted_reading.files,
             ),
+        )
+        self._catalog.record_reading_change(
+            ReadingChange(
+                page_id=page_id,
+                from_reading_id=page.reading_id,
+                to_reading_id=adopted_reading.id,
+                cause=ReadingChangeCause.ADOPTION,
+                changed_at=adopted_at,
+            )
         )
 
     def _reconcile_page(

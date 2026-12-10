@@ -649,8 +649,8 @@ class TestTheSqliteDatabase:
                 Database(fresh_path).close()
                 return UpgradedDatabase(path=path, fresh_path=fresh_path, backup_path=tmp_path / "scanmylib.db.v1.bak")
 
-            def test_should_bring_it_to_the_current_schema_version_4(self, upgraded_database: UpgradedDatabase) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 4
+            def test_should_bring_it_to_the_current_schema_version_5(self, upgraded_database: UpgradedDatabase) -> None:
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 5
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedDatabase) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -704,10 +704,10 @@ class TestTheSqliteDatabase:
                     document_rows_before=document_rows_before,
                 )
 
-            def test_should_bring_it_to_the_current_schema_version_4(
+            def test_should_bring_it_to_the_current_schema_version_5(
                 self, upgraded_database: UpgradedFromVersion2
             ) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 4
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 5
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion2) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -767,10 +767,10 @@ class TestTheSqliteDatabase:
                     page_rows_before=page_rows_before,
                 )
 
-            def test_should_bring_it_to_the_current_schema_version_4(
+            def test_should_bring_it_to_the_current_schema_version_5(
                 self, upgraded_database: UpgradedFromVersion3
             ) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 4
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 5
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion3) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -812,6 +812,13 @@ class TestTheSqliteDatabase:
                 other_ids = {page.id for page in PAGES_NOT_READ_AGAIN}
                 rows_before = [row for row in upgraded_database.page_rows_before if row[0] in other_ids]
                 assert (len(rows_before), [row for row in page_rows if row[0] in other_ids]) == (3, rows_before)
+
+            def test_should_write_no_journal_line_for_the_readings_the_pages_had_since_it_would_invent_their_cause(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                reading_count = count_rows(upgraded_database.path, "readings")
+                line_count = count_rows(upgraded_database.path, "reading_changes")
+                assert (reading_count > 0, line_count) == (True, 0)
 
             def test_should_keep_a_copy_of_the_version_3_database_for_the_previous_api_version(
                 self, upgraded_database: UpgradedFromVersion3

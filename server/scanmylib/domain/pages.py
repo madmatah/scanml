@@ -1,5 +1,6 @@
-"""A page's rules: its key, the range of its numbers and of its seq, its OCR attempts and the summary of its OCR, the
-orientation the sandbox detects, and the rotation and the moment of an OCR output that an older library holds."""
+"""A page's rules: its key, the range of its numbers and of its seq, its OCR attempts, whether the OCR loop's claim on
+it is still current, and the summary of its OCR, the orientation the sandbox detects, and the rotation and the moment
+of an OCR output that an older library holds."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from . import timestamps
-from .records import OcrSummary
+from .records import OcrSummary, PageClaim, PageRecord
 
 MAX_OCR_RETRIES = 3
 MIN_PAGE_NUMBER = 1
@@ -33,6 +34,10 @@ def conclude_failed_attempt(previous_attempt_count: int, message: str, *, is_ret
 
 def conclude_released_attempt(attempt_count: int) -> AttemptOutcome:
     return AttemptOutcome("queued", attempt_count, None)
+
+
+def is_claim_current(claim: PageClaim, page: PageRecord) -> bool:
+    return page.generation == claim.generation and page.status == "processing"
 
 
 def propose_page_keys(captured_at: datetime, page_id: str) -> tuple[str, ...]:

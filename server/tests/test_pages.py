@@ -12,12 +12,13 @@ from scanmylib.domain.pages import (
     conclude_failed_attempt,
     conclude_released_attempt,
     date_ocr_output,
+    is_claim_current,
     propose_page_keys,
     recall_rotation_of_ocr_output,
     should_detect_orientation,
     summarize_ocr,
 )
-from scanmylib.domain.records import OcrSummary
+from scanmylib.domain.records import OcrSummary, PageClaim, PageRecord
 
 OFFSET = timezone(timedelta(hours=2))
 CAPTURED_AT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=OFFSET)
@@ -31,6 +32,59 @@ IMAGE_COUNT = 2
 DURATION_SECONDS = 12.3456
 FINISHED_AT = datetime(2026, 10, 12, 20, 15, 30, 123456, tzinfo=OFFSET)
 RELEASED_ATTEMPT_COUNT = 2
+DOCUMENT_ID = "5f6e7d8c-9b0a-4c1d-8e2f-3a4b5c6d7e8f"
+PAGE_KEY = "20261012-201530_0a1b2c3d"
+CLAIMED_GENERATION = 4
+LATER_GENERATION = 5
+
+
+def make_page(*, status: str, generation: int) -> PageRecord:
+    return PageRecord(
+        id=PAGE_ID,
+        document_id=DOCUMENT_ID,
+        key=PAGE_KEY,
+        scan_ext="jpg",
+        scan_record=None,
+        reading_id=None,
+        reading_engine=None,
+        session_id=None,
+        seq=None,
+        captured_at=CAPTURED_AT.isoformat(),
+        captured_ts=CAPTURED_AT.timestamp(),
+        uploaded_at=CAPTURED_AT.isoformat(),
+        width=1200,
+        height=1600,
+        status=status,
+        error=None,
+        attempts=0,
+        generation=generation,
+        rotation=0,
+        excluded=False,
+        hint_number=None,
+        manual_number=None,
+        detected_numbers=(),
+        ocr=None,
+        position=None,
+        number=None,
+        number_source=None,
+        duplicate_of=None,
+        in_document=False,
+        placement=None,
+        rank=0,
+    )
+
+
+READING_CLAIM = PageClaim(
+    page_id=PAGE_ID,
+    document_id=DOCUMENT_ID,
+    generation=CLAIMED_GENERATION,
+    attempts=0,
+    key=PAGE_KEY,
+    slug="example-book",
+    scan_ext="jpg",
+    rotation=0,
+    unwarp=False,
+)
 
 
 @dataclass(frozen=True)
@@ -99,6 +153,40 @@ class TestThePages:
 
             def test_should_queue_the_page_again_without_counting_the_attempt(self, outcome: AttemptOutcome) -> None:
                 assert outcome == AttemptOutcome("queued", RELEASED_ATTEMPT_COUNT, None)
+
+    class TestTheIsClaimCurrentFunction:
+        class TestWhenTheClaimIsForAReading:
+            class TestWhenThePageIsStillBeingReadUnderTheClaimsGeneration:
+                @pytest.fixture
+                def is_current(self) -> bool:
+                    page = make_page(status="processing", generation=CLAIMED_GENERATION)
+                    return is_claim_current(READING_CLAIM, page)
+
+                def test_should_keep_the_claim_current_so_that_its_reading_is_recorded(self, is_current: bool) -> None:
+                    assert is_current is True
+
+            class TestWhenThePageChangedSinceItWasClaimed:
+                @pytest.fixture
+                def is_current(self) -> bool:
+                    page = make_page(status="processing", generation=LATER_GENERATION)
+                    return is_claim_current(READING_CLAIM, page)
+
+                def test_should_no_longer_hold_the_claim_so_that_a_reading_of_its_earlier_state_is_dropped(
+                    self, is_current: bool
+                ) -> None:
+                    assert is_current is False
+
+            class TestWhenThePageIsNoLongerBeingRead:
+                @pytest.fixture(
+                    params=["queued", "done", "error"],
+                    ids=["a page queued again", "a page read meanwhile", "a page whose reading failed"],
+                )
+                def is_current(self, request: pytest.FixtureRequest) -> bool:
+                    page = make_page(status=request.param, generation=CLAIMED_GENERATION)
+                    return is_claim_current(READING_CLAIM, page)
+
+                def test_should_no_longer_hold_the_claim(self, is_current: bool) -> None:
+                    assert is_current is False
 
     class TestTheSummarizeOcrFunction:
         class TestWhenAPageIsRead:

@@ -25,6 +25,7 @@ from .adapters.sqlite.database_copier import SqliteDatabaseCopier
 from .adapters.sqlite.web_sessions import SqliteWebSessions
 from .adapters.system_clock import SystemClock
 from .application.access import Access
+from .application.clock import Clock
 from .application.database_copies import DatabaseCopies
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
@@ -36,8 +37,9 @@ from .version import __version__
 log = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    clock = clock or SystemClock()
     http_api_settings = HttpApiSettings(
         public_url=settings.public_url,
         apk_path=settings.apk_path,
@@ -54,7 +56,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store.prepare()
         db = Database(settings.db_path)
         catalog = SqliteCatalog(db)
-        clock = SystemClock()
         images = PillowImages()
         files = FilesystemLibrary(settings.library_dir, clock)
         thumbnails = FilesystemThumbnails(settings.thumbs_dir)

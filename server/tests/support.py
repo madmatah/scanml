@@ -30,6 +30,7 @@ from PIL import Image
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
 from scanmylib.app import create_app
+from scanmylib.application.clock import Clock
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
 from scanmylib.domain.records import PageRecord
@@ -214,8 +215,8 @@ def preparing_settings(directory: Path, *, token: str | None = TOKEN) -> Iterato
         yield make_settings(directory, socket_directory, token=token)
 
 
-def build_client(settings: Settings) -> TestClient:
-    return TestClient(create_app(settings))
+def build_client(settings: Settings, clock: Clock | None = None) -> TestClient:
+    return TestClient(create_app(settings, clock))
 
 
 @contextmanager

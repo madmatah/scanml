@@ -102,7 +102,11 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
   - **a copy that a newer copy replaces under the same name,** when both are taken within the same second: the newer
     holds all the older held.
 
-  SQLite's own files never stand there, since the copy is built in the state directory, so the rule names none.
+  SQLite's own files never stand there, since the copy is built in the state directory, so the rule names none. A
+  folder `earlier-<moment>/` there, into which a start on a new database moved the copies of an earlier one, is never
+  removed, nor anything it holds, and neither is the folder `earlier-<moment>.pending/` that holds them until their
+  moves are synced, which the api only renames `earlier-<moment>/` with what it holds: those copies may be all that
+  remains of a database whose state directory was lost.
 - **The output of the library is derived from the store, and never a source.** The output is what agents read: each
   document's folder, `INDEX.md` and `library.json`. The api writes its own files there from the database and from the
   store, `LIBRARY_DIR/.store/`, and puts back the ones that are missing; no code builds what it writes in the output

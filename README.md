@@ -267,9 +267,12 @@ hard links leaves it, becomes the hard link again, and so read-only. One line of
 The library also holds `.database-copies/`, a hidden folder that belongs to the api, like `.store/`: it keeps copies of
 the database, so that the library folder alone holds everything that restoring a copy (planned) will bring back. Each
 copy is named by the moment it was taken, in UTC (`scanmylib-20261210T031500Z.db`), and the api writes a new one
-within five minutes of a change. A file named `unfinished-copy.partial` there is a copy still being written: never
-take it for one. A folder named `earlier-<moment>` there holds the copies of an earlier database, which the api set
-aside when it started without one.
+within five minutes of a change and removes its own older ones, as [Backup](#backup) says, as long as each copy
+succeeds and each check for a change, the copy and the removal of the older ones included, takes under a minute. A
+file named `unfinished-copy.partial` there is a copy still being written: never take it for one. A folder named
+`earlier-<moment>` there holds the copies of an earlier database, which the api set aside when it started without
+one, and a folder named `earlier-<moment>.pending` such copies that the api is still setting aside, which its next
+start finishes.
 
 ## Backup
 
@@ -282,8 +285,11 @@ aside when it started without one.
   whose text `.store/` lacks as `reading missing`, without a text, and the api's log names that page, until
   `.store/` is restored or the page is read again. The page's file in `pages/` stays as it is meanwhile.
   The library also holds copies of the database, in `.database-copies/`: the latest one holds every change made more
-  than five minutes before, as long as each check, its copy included, takes under a minute, which a warning in the
-  api's log tells otherwise, and the one the api takes when it stops holds them all. Before you move the library,
+  than five minutes before, as long as each copy succeeds and each check for a change, the copy and the removal of the
+  older ones included, takes under a minute. The api's log tells otherwise: a warning that starts with
+  `cannot copy the database into the library` says that a copy failed, which leaves the one before it the latest
+  until a later check copies again, and another that a check took longer. The copy the api takes when it stops holds
+  every change. Before you move the library,
   stop the api, `scripts/prod.sh compose stop api` in the production checkout, which gives it a minute to finish its
   last copy, then check that it completed: after its line `Waiting for application shutdown.`,
   `scripts/prod.sh compose logs api` shows either a line that starts with
@@ -293,8 +299,9 @@ aside when it started without one.
   the lines before say what failed. Each copy is a whole database,
   without the web sessions, written aside then renamed, so that a backup or a sync tool may copy the folder at any
   moment. Restoring the database from a copy (planned) will ask the web UI to sign in again, since a copy holds no
-  web session. The api keeps every copy for now: keeping the latest copy and one per day over the last seven days is
-  planned. When the api starts without a database, as after the loss of `DATA_DIR/state`, it first moves the copies
+  web session. The api keeps the latest copy and the newest copy of each of the seven days before it, and removes its
+  other copies, so a backup of the library holds a week of daily copies. When the api starts without a database, as
+  after the loss of `DATA_DIR/state`, it first moves the copies
   it finds into a folder of their own, `.database-copies/earlier-<moment>/`, and its log names that folder: the copies
   of the new database never take their place, and the api never removes them. If they cannot be moved, the api does
   not start, and its log says why; it tries again at its next start, which first finishes a set-aside that the failure

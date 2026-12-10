@@ -64,6 +64,10 @@ class FilesystemDatabaseCopyFolder:
         if self._is_present():
             Path(aside).unlink(missing_ok=True)
 
+    def remove(self, taken_at: datetime) -> None:
+        if self._is_present():
+            (self._folder / _name_copy(taken_at)).unlink(missing_ok=True)
+
     def set_aside_copies(self, moment: datetime) -> PurePath | None:
         if not self._is_a_folder():
             return None

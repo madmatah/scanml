@@ -4,14 +4,16 @@ everything that restoring a copy (planned) will bring back.
 The task checks every interval, timed from the start of the check before, or at once when a check took longer, on
 the event loop's own time, which a wall clock set back or forward never moves, so that the checks keep their beat
 whatever a check lasts and a change is copied within one interval and one check: within the promised delay while a
-check, its copy included, takes less than what the interval leaves of it, and a check that takes
+check, its copy and its retention included, takes less than what the interval leaves of it, and a check that takes
 longer is logged as a warning, so that the copies falling behind show. The stop logs the last copy it took, or that
 the database is unchanged since the copy before, so that the owner who moves the library sees that copy complete. A
 check copies when a copy is due, and the revision is read before the copy starts: a write that lands meanwhile is copied
 again at the next check, never missed. A copy that fails is logged and tried again at the next check, and the api goes
-on answering. The stop lets a copy in progress finish rather than cancel it, since its worker thread would go on and
-race the last copy for the aside file, then takes that last copy when the database changed since the one before, for
-the owner who stops the api to move the library.
+on answering. Each copy kept removes the copies that the retention no longer keeps, and a copy that failed removes
+none. A removal that fails is logged on its own, apart from the copy it follows, which stays copied, and from the
+other removals, which go on, and is tried again after the next copy. The stop lets a copy in progress finish rather
+than cancel it, since its worker thread would go on and race the last copy for the aside file, then takes that last
+copy when the database changed since the one before, for the owner who stops the api to move the library.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import PurePath
 
-from ..domain.database_copies import is_copy_due
+from ..domain.database_copies import is_copy_due, select_copies_to_remove
 from ..domain.database_copy_schedule import (
     PROMISED_COPY_DELAY,
     is_falling_behind,
@@ -98,7 +100,8 @@ class DatabaseCopies:
             if not is_copy_due(self._last_copied_revision, revision):
                 self._last_check = _CheckOutcome(is_database_unchanged=True)
                 return
-            # A copy's name keeps the second only: the moment that names it is then the one that the folder lists back.
+            # A copy's name keeps the second only: the moment that names it is then the one that the folder lists back,
+            # which the retention keeps as the copy just written rather than removing it as an earlier copy of its day.
             moment = self._clock.now().replace(microsecond=0)
             kept_copy = await asyncio.to_thread(self._take_copy, moment)
         except Exception as exc:  # noqa: BLE001 (a boundary that must keep running: a failed copy never stops the api)
@@ -108,6 +111,10 @@ class DatabaseCopies:
         self._last_copied_revision = revision
         self._last_check = _CheckOutcome(kept_copy=kept_copy)
         log.debug("database copied into the library at %s", moment.isoformat())
+        try:
+            await asyncio.to_thread(self._remove_older_copies, moment)
+        except Exception as exc:  # noqa: BLE001 (a boundary that must keep running: the copy it follows stays kept)
+            log.warning("cannot remove the older copies of the database: %s", exc)
 
     def _take_copy(self, moment: datetime) -> PurePath:
         aside = self._folder.prepare_aside()
@@ -118,3 +125,10 @@ class DatabaseCopies:
             with contextlib.suppress(OSError):
                 self._folder.discard(aside)
             raise
+
+    def _remove_older_copies(self, latest: datetime) -> None:
+        for taken_at in select_copies_to_remove(self._folder.list_copies(), latest):
+            try:
+                self._folder.remove(taken_at)
+            except OSError as exc:
+                log.warning("cannot remove the copy of the database taken at %s: %s", taken_at.isoformat(), exc)

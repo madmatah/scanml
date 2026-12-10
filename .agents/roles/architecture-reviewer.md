@@ -58,8 +58,10 @@ Read first: `.agents/rules/architecture.md` and `.agents/rules/configuration.md`
   output to compensate for one model's mistakes, or changes raw LaTeX, where the display should be fixed generically.
 - **Nothing hard-deleted** (`.agents/rules/architecture.md` > Responsibilities): a deletion from the library that does
   not move the document or the page to `LIBRARY_DIR/.trash/`, other than the api's own files that the rule names in
-  `LIBRARY_DIR/.database-copies/`, by exact name and never through a link: the aside file `unfinished-copy.partial`,
-  and a copy that a newer one of the same second replaces.
+  `LIBRARY_DIR/.database-copies/`, by exact name at the folder's top level and never through a link: the aside file
+  `unfinished-copy.partial`, a copy that a newer one of the same second replaces, and the api's own older copies,
+  named by the copies' exact pattern, that its retention removes; a set-aside folder there, `earlier-<moment>/` or
+  `earlier-<moment>.pending/`, which the api only renames to the former, or anything it holds, is never removed.
 - **The output derived from the store** (`.agents/rules/architecture.md` > Responsibilities, "The output of the
   library is derived from the store, and never a source"): code that builds what it writes in a document's folder,
   `INDEX.md` or `library.json` from what it reads there, for anything but the text of a page that is read and has no

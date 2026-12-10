@@ -393,6 +393,7 @@ class TestTheAuthentication:
             ("GET", f"/api/pages/{PAGE_ID}", None),
             ("PATCH", f"/api/pages/{PAGE_ID}", {"title": "x"}),
             ("POST", f"/api/pages/{PAGE_ID}/reprocess", {"title": "x"}),
+            ("GET", f"/api/pages/{PAGE_ID}/journal", None),
             ("DELETE", f"/api/pages/{PAGE_ID}", {"title": "x"}),
             ("GET", f"/api/pages/{PAGE_ID}/thumb", None),
         )
@@ -414,14 +415,14 @@ class TestTheAuthentication:
 
         def test_should_refuse_every_protected_route(self, answers: dict[str, Answer]) -> None:
             granted_routes = [route for route, answer in answers.items() if answer.status != 401]
-            assert len(answers) == 16
+            assert len(answers) == 17
             assert granted_routes == []
 
         def test_should_say_that_the_request_is_unauthorized(self, answers: dict[str, Answer]) -> None:
             unexplained_routes = [
                 route for route, answer in answers.items() if answer.body != {"detail": "unauthorized"}
             ]
-            assert len(answers) == 16
+            assert len(answers) == 17
             assert unexplained_routes == []
 
     class TestWhenAnyRouteIsRequestedWithoutACredential:
@@ -471,7 +472,7 @@ class TestTheAuthentication:
 
         def test_should_refuse_every_route_but_the_public_ones(self, answers: RouteAnswers) -> None:
             granted_routes = [route for route, answer in answers.protected.items() if answer.status != 401]
-            assert len(answers.protected) == 23
+            assert len(answers.protected) == 24
             assert granted_routes == []
 
         def test_should_say_that_the_request_is_unauthorized(self, answers: RouteAnswers) -> None:
@@ -480,7 +481,7 @@ class TestTheAuthentication:
                 for route, answer in answers.protected.items()
                 if read_json_or_none(answer.body) != {"detail": "unauthorized"}
             ]
-            assert len(answers.protected) == 23
+            assert len(answers.protected) == 24
             assert unexplained_routes == []
 
         def test_should_find_each_public_route_among_the_routes_of_the_api(self, answers: RouteAnswers) -> None:
@@ -495,7 +496,7 @@ class TestTheAuthentication:
             self, answers: RouteAnswers
         ) -> None:
             assert answers.unchecked_routes == []
-            assert answers.route_count == 29
+            assert answers.route_count == 30
 
     class TestWhenARequestCarriesTheBearerToken:
         @pytest.fixture(scope="class")

@@ -151,6 +151,7 @@ def break_the_markdown_s_link(patch: pytest.MonkeyPatch, settings: Settings, kep
 
 def break_the_transaction(patch: pytest.MonkeyPatch, settings: Settings, kept_readings: Collection[Path]) -> None:
     patch.setattr(SqliteCatalog, "complete_page", refuse_every_completion)
+    patch.setattr(SqliteCatalog, "complete_reread", refuse_every_completion)
 
 
 @dataclass(frozen=True)
@@ -230,6 +231,7 @@ class FailedFirstReading:
 @dataclass(frozen=True)
 class FailedLaterReading:
     status: str
+    reread: dict[str, Any] | None
     first_reading_id: str
     first_reading_files: dict[str, bytes]
     first_reading_files_once_failed: dict[str, bytes]
@@ -610,14 +612,15 @@ class TestAPageWhoseReadingCannotBePublished:
                 break_the_publication(patch, api.settings, [first_reading_folder])
                 api.client.post(f"/api/pages/{page['id']}/reprocess", headers=AUTH)
                 wait_until_processed(api.client, document_id)
-                status = api.client.get(f"/api/pages/{page['id']}", headers=AUTH).json()["status"]
+                page_once_failed = api.client.get(f"/api/pages/{page['id']}", headers=AUTH).json()
                 stored_readings = identify_stored_readings(api.settings, document_id, page["id"])
                 wait_until_assembled(api.client, document_id)
                 published_identities = identify_published_reading(api.settings)
                 first_reading_files_once_failed = read_stored_files(first_reading_folder)
                 trashed_names = list_trashed_names(api.settings)
             return FailedLaterReading(
-                status=status,
+                status=page_once_failed["status"],
+                reread=page_once_failed["reread"],
                 first_reading_id=first_reading_folder.name,
                 first_reading_files=first_reading_files,
                 first_reading_files_once_failed=first_reading_files_once_failed,
@@ -628,10 +631,12 @@ class TestAPageWhoseReadingCannotBePublished:
                 recorded=read_recorded_readings(api.settings, page["id"], list(stored_readings)),
             )
 
-        def test_should_leave_the_page_in_error_once_its_retries_are_spent(
+        def test_should_leave_the_page_read_and_its_re_read_failed_once_its_retries_are_spent(
             self, failed_reading: FailedLaterReading
         ) -> None:
-            assert failed_reading.status == "error"
+            reread = failed_reading.reread
+            assert reread is not None
+            assert (failed_reading.status, reread["state"]) == ("done", "failed")
 
         def test_should_put_the_names_of_the_page_back_on_its_current_reading_whole(
             self, failed_reading: FailedLaterReading
@@ -902,7 +907,7 @@ class TestAPageWhoseResultIsRefused:
             is_held = threading.Event()
             is_released = threading.Event()
             publish_reading = FilesystemLibrary.publish_reading
-            complete_page = SqliteCatalog.complete_page
+            complete_reread = SqliteCatalog.complete_reread
 
             def held_publish_reading(
                 self: FilesystemLibrary,
@@ -921,8 +926,10 @@ class TestAPageWhoseResultIsRefused:
                     self, slug, key, stored_reading, paths, stored_page=stored_page, page_has_reading=page_has_reading
                 )
 
-            def complete_page_and_capture_a_refusal(self: SqliteCatalog, claim: PageClaim, reading: NewReading) -> bool:
-                is_completed = complete_page(self, claim, reading)
+            def complete_reread_and_capture_a_refusal(
+                self: SqliteCatalog, claim: PageClaim, reading: NewReading
+            ) -> bool:
+                is_completed = complete_reread(self, claim, reading)
                 if not is_completed:
                     page = self.get_page(claim.page_id)
                     refusals.append(Refusal(page, identify_published_reading(api.settings)))
@@ -934,7 +941,7 @@ class TestAPageWhoseResultIsRefused:
                 wait_until_processed(api.client, document_id)
                 first_reading_folder = next(locate_readings(api.settings, document_id, page["id"]).iterdir())
                 patch.setattr(FilesystemLibrary, "publish_reading", held_publish_reading)
-                patch.setattr(SqliteCatalog, "complete_page", complete_page_and_capture_a_refusal)
+                patch.setattr(SqliteCatalog, "complete_reread", complete_reread_and_capture_a_refusal)
                 try:
                     ask_to_read_the_page_again(api.client, page["id"])
                     wait_for(is_held.is_set)

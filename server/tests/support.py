@@ -1,6 +1,6 @@
 """Test helpers: images, uploads, clocks, a filesystem that syncs no directory, the api on a fake OCR sandbox, waiting
 for the OCR loop, the logs of the store's reconciliation, of the publisher, of the database's copies and of the
-set-aside of an earlier database's copies, a page's record and the identity of the library's files."""
+set-aside of an earlier database's copies, a page's record, built or read, and the identity of the library's files."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from scanmylib.app import create_app
 from scanmylib.application.clock import Clock
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
-from scanmylib.domain.records import PageRecord
+from scanmylib.domain.records import PageRecord, RereadRequest
 
 TOKEN = "test-token-0123456789abcdefghijklmnopqrstuvwxyz"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -299,13 +299,26 @@ def wait_until_assembled(client: TestClient, document_id: str) -> None:
     client.get(f"/api/documents/{document_id}/markdown", headers=AUTH).raise_for_status()
 
 
+PENDING_REREAD_STATES = frozenset({"waiting", "reading"})
+
+
+def has_pending_reread(page: dict[str, Any]) -> bool:
+    return page["reread"] is not None and page["reread"]["state"] in PENDING_REREAD_STATES
+
+
 def wait_until_processed(client: TestClient, document_id: str, timeout_seconds: float = 20.0) -> dict[str, Any]:
-    """Wait until no page of the document is queued or processing; return the document."""
+    """Wait until no page of the document is queued or processing, nor waits for its re-read or is being re-read;
+    return the document."""
 
     def settled() -> dict[str, Any] | None:
         document: dict[str, Any] = client.get(f"/api/documents/{document_id}", headers=AUTH).json()
         stats = document["stats"]
-        return document if stats["queued"] == 0 and stats["processing"] == 0 else None
+        is_settled = (
+            stats["queued"] == 0
+            and stats["processing"] == 0
+            and not any(has_pending_reread(page) for page in document["pages"])
+        )
+        return document if is_settled else None
 
     return wait_for(settled, timeout_seconds)
 
@@ -358,6 +371,48 @@ def select_summaries(records: list[logging.LogRecord]) -> list[str]:
 
 def select_messages(records: list[logging.LogRecord], level: int) -> list[str]:
     return [record.getMessage() for record in records if record.levelno == level]
+
+
+EXAMPLE_CAPTURE_MOMENT = datetime.fromisoformat("2026-10-12T20:15:30+02:00")
+
+
+def make_page_record(
+    *, page_id: str, document_id: str, key: str, status: str, generation: int, reread: RereadRequest | None = None
+) -> PageRecord:
+    return PageRecord(
+        id=page_id,
+        document_id=document_id,
+        key=key,
+        scan_ext="jpg",
+        scan_record=None,
+        reading_id=None,
+        reading_engine=None,
+        session_id=None,
+        seq=None,
+        captured_at=EXAMPLE_CAPTURE_MOMENT.isoformat(),
+        captured_ts=EXAMPLE_CAPTURE_MOMENT.timestamp(),
+        uploaded_at=EXAMPLE_CAPTURE_MOMENT.isoformat(),
+        width=1200,
+        height=1600,
+        status=status,
+        error=None,
+        attempts=0,
+        generation=generation,
+        rotation=0,
+        excluded=False,
+        hint_number=None,
+        manual_number=None,
+        detected_numbers=(),
+        ocr=None,
+        position=None,
+        number=None,
+        number_source=None,
+        duplicate_of=None,
+        in_document=False,
+        placement=None,
+        rank=0,
+        reread=reread,
+    )
 
 
 def read_page_record(settings: Settings, page_id: str) -> PageRecord:

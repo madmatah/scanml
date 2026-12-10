@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 
-from ...application.catalog import NewPage, NewReading, QueueCounts
+from ...application.catalog import InterruptedReadings, NewPage, NewReading, QueueCounts
 from ...domain import timestamps
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
@@ -24,6 +24,7 @@ from ...domain.records import (
     ReadingRecord,
     ScanRecord,
 )
+from ...domain.rereads import RereadOutcome
 from .database import Database
 from .rows import (
     build_document_record,
@@ -44,10 +45,24 @@ _LAYOUT_COLUMNS = (
     "placement",
     "rank",
 )
-#: The readings table repeats some of the pages' column names, so that only its engine's columns are taken.
+#: The readings and rereads tables repeat some of the pages' column names, so that only the reading's engine columns
+#: are taken, and the request's under aliases.
 _SELECT_PAGES = (
-    "SELECT pages.*, readings.engine_name, readings.engine_model, readings.engine_pipeline_version"
+    "SELECT pages.*, readings.engine_name, readings.engine_model, readings.engine_pipeline_version,"
+    " rereads.state AS reread_state, rereads.error AS reread_error"
     " FROM pages LEFT JOIN readings ON readings.id = pages.reading_id"
+    " LEFT JOIN rereads ON rereads.page_id = pages.id"
+)
+_SELECT_NEXT_QUEUED_PAGE = (
+    "SELECT p.id, p.document_id, p.generation, p.attempts, p.key, p.scan_ext, p.rotation, d.slug, d.unwarp"
+    " FROM pages p JOIN documents d ON d.id = p.document_id"
+    " WHERE p.status = 'queued' ORDER BY p.uploaded_ts, p.id LIMIT 1"
+)
+#: A re-read's attempts are its request's, never the page's.
+_SELECT_NEXT_WAITING_REREAD = (
+    "SELECT p.id, p.document_id, p.generation, r.attempts, p.key, p.scan_ext, p.rotation, d.slug, d.unwarp"
+    " FROM rereads r JOIN pages p ON p.id = r.page_id JOIN documents d ON d.id = p.document_id"
+    " WHERE r.state = 'waiting' AND p.status = 'done' ORDER BY r.requested_ts, r.page_id LIMIT 1"
 )
 
 
@@ -105,8 +120,15 @@ class SqliteCatalog:
             done_count=counts["done"],
         )
 
-    def requeue_interrupted_pages(self) -> int:
-        return self._database.execute("UPDATE pages SET status = 'queued' WHERE status = 'processing'").rowcount
+    def requeue_interrupted_pages(self) -> InterruptedReadings:
+        with self._database.transaction():
+            requeued_page_count = self._database.execute(
+                "UPDATE pages SET status = 'queued' WHERE status = 'processing'"
+            ).rowcount
+            waiting_again_count = self._database.execute(
+                "UPDATE rereads SET state = 'waiting' WHERE state = 'reading'"
+            ).rowcount
+            return InterruptedReadings(requeued_page_count, waiting_again_count)
 
     def store_layout(self, document_id: str, placements: Mapping[str, Placement], summary: LayoutSummary) -> None:
         rows = self._database.all("SELECT * FROM pages WHERE document_id = ?", (document_id,))
@@ -242,15 +264,34 @@ class SqliteCatalog:
         self._database.execute("DELETE FROM pages WHERE id = ?", (page_id,))
 
     def claim_next_page(self) -> PageClaim | None:
-        row = self._database.one(
-            "SELECT p.id, p.document_id, p.generation, p.attempts, p.key, p.scan_ext,"
-            " p.rotation, d.slug, d.unwarp FROM pages p JOIN documents d ON d.id = p.document_id"
-            " WHERE p.status = 'queued' ORDER BY p.uploaded_ts, p.id LIMIT 1"
+        with self._database.transaction():
+            row = self._database.one(_SELECT_NEXT_QUEUED_PAGE)
+            if row is not None:
+                self._database.execute("UPDATE pages SET status = 'processing' WHERE id = ?", (row["id"],))
+                return build_page_claim(row, is_reread=False)
+            row = self._database.one(_SELECT_NEXT_WAITING_REREAD)
+            if row is None:
+                return None
+            self._database.execute("UPDATE rereads SET state = 'reading' WHERE page_id = ?", (row["id"],))
+            return build_page_claim(row, is_reread=True)
+
+    def request_reread(self, page_id: str, requested_at: datetime) -> None:
+        self._database.execute(
+            "INSERT INTO rereads (page_id, state, attempts, error, requested_ts) VALUES (?, 'waiting', 0, NULL, ?)"
+            " ON CONFLICT (page_id) DO UPDATE SET state = 'waiting', attempts = 0, error = NULL,"
+            " requested_ts = excluded.requested_ts",
+            (page_id, requested_at.timestamp()),
         )
-        if row is None:
-            return None
-        self._database.execute("UPDATE pages SET status = 'processing' WHERE id = ?", (row["id"],))
-        return build_page_claim(row)
+
+    def end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool:
+        return (
+            self._database.execute(
+                "UPDATE rereads SET state = ?, attempts = ?, error = ? WHERE page_id = ? AND state = 'reading'"
+                " AND EXISTS (SELECT 1 FROM pages WHERE id = rereads.page_id AND generation = ? AND status = 'done')",
+                (outcome.state.value, outcome.attempt_count, outcome.error, claim.page_id, claim.generation),
+            ).rowcount
+            > 0
+        )
 
     def end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> bool:
         return (
@@ -272,16 +313,30 @@ class SqliteCatalog:
                 return False
             self._insert_reading(claim.page_id, reading)
             self._database.execute(
-                "UPDATE pages SET status = 'done', error = NULL, attempts = 0,"
-                " detected_numbers = ?, ocr = ?, reading_id = ? WHERE id = ?",
-                (
-                    json.dumps(list(reading.detected_numbers)),
-                    _encode_summary(reading.summary),
-                    reading.id,
-                    claim.page_id,
-                ),
+                "UPDATE pages SET status = 'done', error = NULL, attempts = 0 WHERE id = ?", (claim.page_id,)
             )
+            self._make_reading_current(claim.page_id, reading)
             return True
+
+    def complete_reread(self, claim: PageClaim, reading: NewReading) -> bool:
+        with self._database.transaction():
+            is_current = self._database.one(
+                "SELECT 1 FROM pages JOIN rereads ON rereads.page_id = pages.id"
+                " WHERE pages.id = ? AND pages.generation = ? AND pages.status = 'done' AND rereads.state = 'reading'",
+                (claim.page_id, claim.generation),
+            )
+            if is_current is None:
+                return False
+            self._insert_reading(claim.page_id, reading)
+            self._make_reading_current(claim.page_id, reading)
+            self._database.execute("DELETE FROM rereads WHERE page_id = ?", (claim.page_id,))
+            return True
+
+    def _make_reading_current(self, page_id: str, reading: NewReading) -> None:
+        self._database.execute(
+            "UPDATE pages SET detected_numbers = ?, ocr = ?, reading_id = ? WHERE id = ?",
+            (json.dumps(list(reading.detected_numbers)), _encode_summary(reading.summary), reading.id, page_id),
+        )
 
     def adopt_reading(self, page_id: str, reading: NewReading) -> None:
         with self._database.transaction():
@@ -338,7 +393,10 @@ class SqliteCatalog:
         return [row["id"] for row in self._database.all("SELECT id FROM readings WHERE page_id = ?", (page_id,))]
 
     def requeue_page(self, page_id: str) -> None:
-        self._database.execute(
-            "UPDATE pages SET status = 'queued', error = NULL, attempts = 0, generation = generation + 1 WHERE id = ?",
-            (page_id,),
-        )
+        with self._database.transaction():
+            self._database.execute(
+                "UPDATE pages SET status = 'queued', error = NULL, attempts = 0, generation = generation + 1"
+                " WHERE id = ?",
+                (page_id,),
+            )
+            self._database.execute("DELETE FROM rereads WHERE page_id = ?", (page_id,))

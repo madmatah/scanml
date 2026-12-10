@@ -17,6 +17,8 @@ from ...domain.records import (
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    RereadRequest,
+    RereadState,
     ScanRecord,
 )
 
@@ -114,7 +116,16 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
         in_document=bool(row["in_document"]),
         placement=row["placement"],
         rank=row["rank"],
+        reread=_build_reread_request(row),
     )
+
+
+def _build_reread_request(row: sqlite3.Row) -> RereadRequest | None:
+    """The joined request's columns are read under their aliases, since the pages' own `error` and `attempts` share
+    their names."""
+    if row["reread_state"] is None:
+        return None
+    return RereadRequest(state=RereadState(row["reread_state"]), error=row["reread_error"])
 
 
 def _build_reading_engine(row: sqlite3.Row) -> EngineIdentity | None:
@@ -147,7 +158,7 @@ def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> 
     )
 
 
-def build_page_claim(row: sqlite3.Row) -> PageClaim:
+def build_page_claim(row: sqlite3.Row, *, is_reread: bool) -> PageClaim:
     return PageClaim(
         page_id=row["id"],
         document_id=row["document_id"],
@@ -158,4 +169,5 @@ def build_page_claim(row: sqlite3.Row) -> PageClaim:
         scan_ext=row["scan_ext"],
         rotation=row["rotation"],
         unwarp=bool(row["unwarp"]),
+        is_reread=is_reread,
     )

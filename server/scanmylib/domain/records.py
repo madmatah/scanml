@@ -93,6 +93,18 @@ class ReadingRecord:
     files: tuple[ReadingFile, ...]
 
 
+class RereadState(enum.Enum):
+    WAITING = "waiting"
+    READING = "reading"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class RereadRequest:
+    state: RereadState
+    error: str | None
+
+
 @dataclass(frozen=True)
 class PageRecord:
     id: str
@@ -132,6 +144,7 @@ class PageRecord:
     placement: str | None
     #: Index of the page in the document's page list (reading order first).
     rank: int
+    reread: RereadRequest | None
 
     @property
     def ordering_input(self) -> PageInput:
@@ -199,9 +212,11 @@ class PageClaim:
     page_id: str
     document_id: str
     generation: int
+    #: Those of the page's re-read request, for a re-read.
     attempts: int
     key: str
     slug: str
     scan_ext: str
     rotation: int
     unwarp: bool
+    is_reread: bool

@@ -1,5 +1,6 @@
 """The catalog of documents, pages and readings in SQLite (adapters/sqlite/catalog.py): its transactions, the order of
-its lists, the changes of its documents and pages, its queue of pages to read, and the readings it records."""
+its lists, the changes of its documents and pages, its queue of pages to read and of re-read requests, and the readings
+it records."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import pytest
 
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
-from scanmylib.application.catalog import NewPage, NewReading
+from scanmylib.application.catalog import InterruptedReadings, NewPage, NewReading
 from scanmylib.application.scan_images import ScanInfo
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
@@ -28,8 +29,11 @@ from scanmylib.domain.records import (
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    RereadRequest,
+    RereadState,
     ScanRecord,
 )
+from scanmylib.domain.rereads import RereadOutcome
 
 DOCUMENT_ID = "0f000000-0000-4000-8000-000000000000"
 MOMENT = "2026-10-12T20:00:00+02:00"
@@ -136,6 +140,22 @@ LATER_READING = NewReading(
 )
 FIRST_GENERATION = 0
 SECOND_GENERATION = 1
+FIRST_TIED_REREAD_PAGE_ID = "5a000000-0000-4000-8000-000000000001"
+SECOND_TIED_REREAD_PAGE_ID = "5a000000-0000-4000-8000-000000000002"
+EARLIER_REREAD_PAGE_ID = "5b000000-0000-4000-8000-000000000000"
+FRESH_SCAN_PAGE_ID = "5c000000-0000-4000-8000-000000000000"
+REREAD_READING_ID = "6a000000-0000-4000-8000-000000000000"
+FIRST_READING_IDS = MappingProxyType(
+    {
+        FIRST_TIED_REREAD_PAGE_ID: "6b000000-0000-4000-8000-000000000001",
+        SECOND_TIED_REREAD_PAGE_ID: "6b000000-0000-4000-8000-000000000002",
+        EARLIER_REREAD_PAGE_ID: "6b000000-0000-4000-8000-000000000003",
+    }
+)
+FAILED_REREAD = RereadOutcome(RereadState.FAILED, 1, FAILURE_MESSAGE)
+RETRIED_REREAD = RereadOutcome(RereadState.WAITING, 1, None)
+REREAD_BEING_READ = RereadRequest(RereadState.READING, None)
+WAITING_REREAD = RereadRequest(RereadState.WAITING, None)
 
 
 @dataclass(frozen=True)
@@ -147,6 +167,13 @@ class ChangeUnderAClaim:
 CHANGES_UNDER_A_CLAIM = (
     ChangeUnderAClaim("ending-its-attempt", lambda catalog, claim: catalog.end_attempt(claim, FAILED_OUTCOME)),
     ChangeUnderAClaim("completing-its-page", lambda catalog, claim: catalog.complete_page(claim, NEW_READING)),
+)
+CHANGES_UNDER_A_REREAD_CLAIM = (
+    ChangeUnderAClaim("ending-its-attempt", lambda catalog, claim: catalog.end_reread_attempt(claim, FAILED_REREAD)),
+    ChangeUnderAClaim(
+        "completing-its-re-read",
+        lambda catalog, claim: catalog.complete_reread(claim, replace(LATER_READING, id=REREAD_READING_ID)),
+    ),
 )
 
 
@@ -220,13 +247,22 @@ def claim_the_next_page(catalog: SqliteCatalog) -> PageClaim:
     return claim
 
 
+def read_example_page(catalog: SqliteCatalog, page_id: str, *, uploaded_at: datetime) -> None:
+    add_example_page(catalog, page_id, uploaded_at=uploaded_at)
+    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=FIRST_READING_IDS[page_id]))
+
+
+def reread_the_next_page(catalog: SqliteCatalog) -> PageClaim:
+    return claim_the_next_page(catalog)
+
+
 class AbandonedTransaction(Exception):
     pass
 
 
 @dataclass(frozen=True)
 class RequeuedPages:
-    requeued_count: int
+    interrupted_readings: InterruptedReadings
     page_statuses: list[str]
 
 
@@ -261,6 +297,41 @@ class PageReadTwice:
 class RemovedPageWithAReading:
     reading_before: ReadingRecord | None
     reading_after: ReadingRecord | None
+
+
+@dataclass(frozen=True)
+class ClaimedRereads:
+    claims: list[tuple[str, bool]]
+    rereads: list[tuple[str, str, RereadRequest | None]]
+    claim_once_none_waits: PageClaim | None
+
+
+@dataclass(frozen=True)
+class RequestedReread:
+    page: PageRecord | None
+    attempts_when_claimed: int
+
+
+@dataclass(frozen=True)
+class EndedReread:
+    is_changed: bool
+    page: PageRecord | None
+    next_claim: PageClaim | None
+
+
+@dataclass(frozen=True)
+class CompletedReread:
+    is_changed: bool
+    page: PageRecord | None
+    first_reading: ReadingRecord | None
+    reread_reading: ReadingRecord | None
+
+
+@dataclass(frozen=True)
+class InterruptedRereads:
+    interrupted_readings: InterruptedReadings
+    interrupted_reread: RereadRequest | None
+    next_claim: PageClaim | None
 
 
 @dataclass(frozen=True)
@@ -369,8 +440,10 @@ class TestTheSqliteCatalog:
                             captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
                         )
                     catalog = SqliteCatalog(database)
-                    requeued_count = catalog.requeue_interrupted_pages()
-                    return RequeuedPages(requeued_count, [page.status for page in catalog.list_pages(DOCUMENT_ID)])
+                    interrupted_readings = catalog.requeue_interrupted_pages()
+                    return RequeuedPages(
+                        interrupted_readings, [page.status for page in catalog.list_pages(DOCUMENT_ID)]
+                    )
 
             def test_should_queue_again_the_pages_being_read_and_only_those(
                 self, requeued_pages: RequeuedPages
@@ -378,7 +451,45 @@ class TestTheSqliteCatalog:
                 assert requeued_pages.page_statuses == ["queued", "queued", "queued", "done", "error"]
 
             def test_should_count_the_pages_it_queued_again(self, requeued_pages: RequeuedPages) -> None:
-                assert requeued_pages.requeued_count == 2
+                assert requeued_pages.interrupted_readings == InterruptedReadings(
+                    requeued_page_count=2, waiting_again_reread_count=0
+                )
+
+        class TestWhenAReReadIsBeingRead:
+            @pytest.fixture
+            def interrupted_rereads(self, tmp_path: Path) -> InterruptedRereads:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    read_example_page(catalog, FIRST_TIED_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    reread_the_next_page(catalog)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, LATER_MOMENT)
+                    interrupted_readings = catalog.requeue_interrupted_pages()
+                    interrupted_page = catalog.get_page(EARLIER_REREAD_PAGE_ID)
+                    return InterruptedRereads(
+                        interrupted_readings=interrupted_readings,
+                        interrupted_reread=None if interrupted_page is None else interrupted_page.reread,
+                        next_claim=catalog.claim_next_page(),
+                    )
+
+            def test_should_make_its_request_wait_again(self, interrupted_rereads: InterruptedRereads) -> None:
+                assert interrupted_rereads.interrupted_reread == WAITING_REREAD
+
+            def test_should_count_it_among_the_re_reads_that_wait_again_and_not_among_the_queued_pages(
+                self, interrupted_rereads: InterruptedRereads
+            ) -> None:
+                assert interrupted_rereads.interrupted_readings == InterruptedReadings(
+                    requeued_page_count=0, waiting_again_reread_count=1
+                )
+
+            def test_should_keep_its_place_in_the_line_since_it_was_requested_first(
+                self, interrupted_rereads: InterruptedRereads
+            ) -> None:
+                next_claim = interrupted_rereads.next_claim
+                assert next_claim is not None
+                assert next_claim.page_id == EARLIER_REREAD_PAGE_ID
 
     class TestTheAddDocumentMethod:
         class TestWhenTwoAreAddedOneAfterTheOther:
@@ -661,6 +772,22 @@ class TestTheSqliteCatalog:
             def test_should_remove_its_reading_with_it(self, removed_page: RemovedPageWithAReading) -> None:
                 assert (removed_page.reading_before is not None, removed_page.reading_after) == (True, None)
 
+        class TestWhenThePageHasAReReadRequest:
+            @pytest.fixture
+            def next_claim(self, tmp_path: Path) -> PageClaim | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    catalog.remove_page(EARLIER_REREAD_PAGE_ID)
+                    return catalog.claim_next_page()
+
+            def test_should_remove_its_request_with_it_so_that_nothing_is_left_to_re_read(
+                self, next_claim: PageClaim | None
+            ) -> None:
+                assert next_claim is None
+
     class TestTheClearPagePositionsMethod:
         class TestWhenSomeOfItsPagesHaveAPosition:
             @pytest.fixture
@@ -708,6 +835,218 @@ class TestTheSqliteCatalog:
 
             def test_should_claim_none_once_every_queued_page_is_claimed(self, claimed_pages: ClaimedPages) -> None:
                 assert claimed_pages.claim_once_none_is_queued is None
+
+        class TestWhenReReadsWaitAndAPageIsQueuedAfterThem:
+            @pytest.fixture
+            def claimed_rereads(self, tmp_path: Path) -> ClaimedRereads:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    read_example_page(catalog, SECOND_TIED_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    read_example_page(catalog, FIRST_TIED_REREAD_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, LATER_MOMENT)
+                    catalog.request_reread(SECOND_TIED_REREAD_PAGE_ID, FIRST_MOMENT)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, FIRST_MOMENT)
+                    add_example_page(catalog, FRESH_SCAN_PAGE_ID, uploaded_at=LATEST_MOMENT)
+                    claims = [claim_the_next_page(catalog) for _ in range(len(FIRST_READING_IDS) + 1)]
+                    return ClaimedRereads(
+                        claims=[(claim.page_id, claim.is_reread) for claim in claims],
+                        rereads=[
+                            (page.id, page.status, page.reread)
+                            for page in sorted(catalog.list_pages(DOCUMENT_ID), key=lambda page: page.id)
+                            if page.id in FIRST_READING_IDS
+                        ],
+                        claim_once_none_waits=catalog.claim_next_page(),
+                    )
+
+            def test_should_claim_the_queued_page_first_whatever_the_moments_then_the_requests_by_moment_then_by_page(
+                self, claimed_rereads: ClaimedRereads
+            ) -> None:
+                assert claimed_rereads.claims == [
+                    (FRESH_SCAN_PAGE_ID, False),
+                    (FIRST_TIED_REREAD_PAGE_ID, True),
+                    (SECOND_TIED_REREAD_PAGE_ID, True),
+                    (EARLIER_REREAD_PAGE_ID, True),
+                ]
+
+            def test_should_mark_each_claimed_request_as_being_read_and_leave_its_page_read(
+                self, claimed_rereads: ClaimedRereads
+            ) -> None:
+                assert claimed_rereads.rereads == [
+                    (FIRST_TIED_REREAD_PAGE_ID, "done", REREAD_BEING_READ),
+                    (SECOND_TIED_REREAD_PAGE_ID, "done", REREAD_BEING_READ),
+                    (EARLIER_REREAD_PAGE_ID, "done", REREAD_BEING_READ),
+                ]
+
+            def test_should_claim_none_once_no_request_waits(self, claimed_rereads: ClaimedRereads) -> None:
+                assert claimed_rereads.claim_once_none_waits is None
+
+        class TestWhenAReReadWaitsOnAPageThatIsNotRead:
+            @pytest.fixture
+            def claim(self, tmp_path: Path) -> PageClaim | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    database.execute("UPDATE pages SET status = 'error' WHERE id = ?", (EARLIER_REREAD_PAGE_ID,))
+                    return catalog.claim_next_page()
+
+            def test_should_claim_none_so_that_the_ocr_loop_never_holds_a_claim_it_cannot_complete(
+                self, claim: PageClaim | None
+            ) -> None:
+                assert claim is None
+
+    class TestTheRequestRereadMethod:
+        class TestWhenThePageHasNoRequest:
+            @pytest.fixture
+            def page(self, tmp_path: Path) -> PageRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    return catalog.get_page(EARLIER_REREAD_PAGE_ID)
+
+            def test_should_make_its_request_wait_and_leave_the_page_read(self, page: PageRecord | None) -> None:
+                assert page is not None
+                assert (page.status, page.reread) == ("done", WAITING_REREAD)
+
+        class TestWhenItsRequestFailed:
+            @pytest.fixture
+            def requested_reread(self, tmp_path: Path) -> RequestedReread:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    catalog.end_reread_attempt(reread_the_next_page(catalog), FAILED_REREAD)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, LATER_MOMENT)
+                    page = catalog.get_page(EARLIER_REREAD_PAGE_ID)
+                    return RequestedReread(page, reread_the_next_page(catalog).attempts)
+
+            def test_should_make_it_wait_again_without_its_error(self, requested_reread: RequestedReread) -> None:
+                page = requested_reread.page
+                assert page is not None
+                assert page.reread == WAITING_REREAD
+
+            def test_should_clear_its_attempts(self, requested_reread: RequestedReread) -> None:
+                assert requested_reread.attempts_when_claimed == 0
+
+    class TestTheEndRereadAttemptMethod:
+        class TestWhenItsReReadFails:
+            @pytest.fixture
+            def ended_reread(self, tmp_path: Path) -> EndedReread:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    is_changed = catalog.end_reread_attempt(reread_the_next_page(catalog), FAILED_REREAD)
+                    return EndedReread(is_changed, catalog.get_page(EARLIER_REREAD_PAGE_ID), catalog.claim_next_page())
+
+            def test_should_record_the_failure_on_the_request(self, ended_reread: EndedReread) -> None:
+                page = ended_reread.page
+                assert page is not None
+                assert page.reread == RereadRequest(RereadState.FAILED, FAILURE_MESSAGE)
+
+            def test_should_leave_the_page_read_with_its_own_error_and_attempts_and_its_current_reading(
+                self, ended_reread: EndedReread
+            ) -> None:
+                page = ended_reread.page
+                assert page is not None
+                assert (page.status, page.error, page.attempts, page.reading_id) == (
+                    "done",
+                    None,
+                    0,
+                    FIRST_READING_IDS[EARLIER_REREAD_PAGE_ID],
+                )
+
+            def test_should_say_that_it_did(self, ended_reread: EndedReread) -> None:
+                assert ended_reread.is_changed is True
+
+            def test_should_leave_nothing_to_claim_until_it_is_requested_again(self, ended_reread: EndedReread) -> None:
+                assert ended_reread.next_claim is None
+
+        class TestWhenItsReReadIsTriedAgain:
+            @pytest.fixture
+            def ended_reread(self, tmp_path: Path) -> EndedReread:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    read_example_page(catalog, FIRST_TIED_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, LATER_MOMENT)
+                    is_changed = catalog.end_reread_attempt(reread_the_next_page(catalog), RETRIED_REREAD)
+                    return EndedReread(is_changed, catalog.get_page(EARLIER_REREAD_PAGE_ID), catalog.claim_next_page())
+
+            def test_should_keep_its_place_in_the_line(self, ended_reread: EndedReread) -> None:
+                next_claim = ended_reread.next_claim
+                assert next_claim is not None
+                assert next_claim.page_id == EARLIER_REREAD_PAGE_ID
+
+            def test_should_count_its_attempt_on_the_request(self, ended_reread: EndedReread) -> None:
+                next_claim = ended_reread.next_claim
+                assert next_claim is not None
+                assert next_claim.attempts == RETRIED_REREAD.attempt_count
+
+    class TestTheCompleteRereadMethod:
+        class TestWhenItsClaimIsCurrent:
+            @pytest.fixture
+            def completed_reread(self, tmp_path: Path) -> CompletedReread:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT)
+                    is_changed = catalog.complete_reread(
+                        reread_the_next_page(catalog), replace(LATER_READING, id=REREAD_READING_ID)
+                    )
+                    return CompletedReread(
+                        is_changed=is_changed,
+                        page=catalog.get_page(NEW_PAGE_ID),
+                        first_reading=catalog.get_reading(READING_ID),
+                        reread_reading=catalog.get_reading(REREAD_READING_ID),
+                    )
+
+            def test_should_make_the_new_reading_the_current_one_with_its_numbers_and_summary(
+                self, completed_reread: CompletedReread
+            ) -> None:
+                page = completed_reread.page
+                assert page is not None
+                assert (page.reading_id, page.detected_numbers, page.ocr) == (
+                    REREAD_READING_ID,
+                    LATER_NUMBERS,
+                    LATER_READING.summary,
+                )
+
+            def test_should_record_the_new_reading_of_the_page(self, completed_reread: CompletedReread) -> None:
+                reread_reading = completed_reread.reread_reading
+                assert reread_reading is not None
+                assert reread_reading.page_id == NEW_PAGE_ID
+
+            def test_should_keep_the_record_of_the_reading_it_replaces(self, completed_reread: CompletedReread) -> None:
+                first_reading = completed_reread.first_reading
+                assert first_reading is not None
+                assert first_reading.id == READING_ID
+
+            def test_should_delete_its_request(self, completed_reread: CompletedReread) -> None:
+                page = completed_reread.page
+                assert page is not None
+                assert page.reread is None
+
+            def test_should_leave_the_page_read_without_error_or_attempts(
+                self, completed_reread: CompletedReread
+            ) -> None:
+                page = completed_reread.page
+                assert page is not None
+                assert (page.status, page.error, page.attempts, page.generation) == ("done", None, 0, FIRST_GENERATION)
+
+            def test_should_say_that_it_did(self, completed_reread: CompletedReread) -> None:
+                assert completed_reread.is_changed is True
 
     class TestTheRecordScanMethod:
         class TestWhenAPageOfAnOlderLibraryHasNoRecordOfItsScan:
@@ -794,6 +1133,21 @@ class TestTheSqliteCatalog:
                 assert [(page.status, page.error, page.attempts, page.generation) for page in pages] == [
                     ("queued", None, 0, SECOND_GENERATION)
                 ]
+
+        class TestWhenThePageHasAReReadRequest:
+            @pytest.fixture
+            def page(self, tmp_path: Path) -> PageRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    catalog.requeue_page(EARLIER_REREAD_PAGE_ID)
+                    return catalog.get_page(EARLIER_REREAD_PAGE_ID)
+
+            def test_should_delete_the_request_since_the_page_is_read_anyway(self, page: PageRecord | None) -> None:
+                assert page is not None
+                assert (page.status, page.reread) == ("queued", None)
 
         class TestWhenThePageHasAReading:
             @pytest.fixture
@@ -1044,3 +1398,92 @@ class TestTheSqliteCatalog:
                     (page.status, page.generation, page.attempts, page.error, page.detected_numbers)
                     for page in changed_page.pages
                 ] == [("queued", FIRST_GENERATION, RETRIED_OUTCOME.attempt_count, None, ())]
+
+    class TestWhenAReReadClaimIsNoLongerCurrent:
+        @pytest.fixture(
+            params=CHANGES_UNDER_A_REREAD_CLAIM, ids=[change.description for change in CHANGES_UNDER_A_REREAD_CLAIM]
+        )
+        def change_under_a_claim(self, request: pytest.FixtureRequest) -> ChangeUnderAClaim:
+            change: ChangeUnderAClaim = request.param
+            return change
+
+        class TestWhenItsPageWasTurnedMeanwhile:
+            @pytest.fixture
+            def changed_page(self, tmp_path: Path, change_under_a_claim: ChangeUnderAClaim) -> ChangedPage:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT)
+                    stale_claim = reread_the_next_page(catalog)
+                    catalog.update_page(NEW_PAGE_ID, PageChanges(rotation=QUARTER_TURN_DEGREES))
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    is_changed = change_under_a_claim.apply(catalog, stale_claim)
+                    return ChangedPage(
+                        is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(REREAD_READING_ID)
+                    )
+
+            def test_should_say_that_it_changed_nothing(self, changed_page: ChangedPage) -> None:
+                assert changed_page.is_changed is False
+
+            def test_should_record_no_reading(self, changed_page: ChangedPage) -> None:
+                assert changed_page.reading is None
+
+            def test_should_leave_the_page_queued_under_its_new_generation_without_a_request_with_its_reading(
+                self, changed_page: ChangedPage
+            ) -> None:
+                assert [
+                    (page.status, page.generation, page.reread, page.reading_id) for page in changed_page.pages
+                ] == [("queued", SECOND_GENERATION, None, READING_ID)]
+
+        class TestWhenItsPageWasRemovedMeanwhile:
+            @pytest.fixture
+            def changed_page(self, tmp_path: Path, change_under_a_claim: ChangeUnderAClaim) -> ChangedPage:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT)
+                    stale_claim = reread_the_next_page(catalog)
+                    catalog.remove_page(NEW_PAGE_ID)
+                    is_changed = change_under_a_claim.apply(catalog, stale_claim)
+                    return ChangedPage(
+                        is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(REREAD_READING_ID)
+                    )
+
+            def test_should_say_that_it_changed_nothing(self, changed_page: ChangedPage) -> None:
+                assert changed_page.is_changed is False
+
+            def test_should_record_no_reading(self, changed_page: ChangedPage) -> None:
+                assert changed_page.reading is None
+
+        class TestWhenItsAttemptHasAlreadyEnded:
+            @pytest.fixture
+            def changed_page(self, tmp_path: Path, change_under_a_claim: ChangeUnderAClaim) -> ChangedPage:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT)
+                    claim = reread_the_next_page(catalog)
+                    catalog.end_reread_attempt(claim, RETRIED_REREAD)
+                    is_changed = change_under_a_claim.apply(catalog, claim)
+                    return ChangedPage(
+                        is_changed, catalog.list_pages(DOCUMENT_ID), catalog.get_reading(REREAD_READING_ID)
+                    )
+
+            def test_should_say_that_it_changed_nothing(self, changed_page: ChangedPage) -> None:
+                assert changed_page.is_changed is False
+
+            def test_should_record_no_reading(self, changed_page: ChangedPage) -> None:
+                assert changed_page.reading is None
+
+            def test_should_leave_the_page_read_and_its_request_waiting_as_its_ended_attempt_left_it(
+                self, changed_page: ChangedPage
+            ) -> None:
+                assert [(page.status, page.reading_id, page.reread) for page in changed_page.pages] == [
+                    ("done", READING_ID, WAITING_REREAD)
+                ]

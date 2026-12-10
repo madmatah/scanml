@@ -79,6 +79,8 @@ ScanMyLib/
   .database-copies/             # the api's own: copies of its database, which bring the library back
     scanmylib-<YYYYMMDD>T<HHMMSS>Z.db  # a copy, named by the moment it was taken, in UTC
     unfinished-copy.partial     # a copy being written, renamed once it is whole
+    earlier-<YYYYMMDD>T<HHMMSS>Z/  # the copies of an earlier database, set aside when the api started on a new one
+    earlier-<YYYYMMDD>T<HHMMSS>Z.pending/  # such a set-aside not yet synced, which the next start finishes
   <slug>/                       # one folder per document, slug from title at creation (stable)
     document.md                 # assembled Markdown: YAML front matter + pages in reading order
     document.json               # metadata + ordered page list + coverage/gaps (+ per-page info)
@@ -312,6 +314,22 @@ file under a name of that exact form is a copy, never a symbolic link: the api l
   database is unchanged since the copy before, so that the owner sees that copy complete. At the stop, once nothing
   else writes, the api lets a copy in progress finish, then takes a last copy if the database
   changed since the one before, so that a library moved right after the stop holds everything.
+- **A new database:** when the api starts without a database, as after the loss of the state directory, and the
+  folder holds copies, it moves them into `earlier-<moment>/`, named by the moment of the start in the copies' own
+  form, such as `earlier-20261210T031500Z/`, before it creates the new database, and logs a warning that names that
+  folder. It moves the copies alone, regular files of the copies' exact name, and leaves a folder or a symbolic link
+  at such a name where it stands. Otherwise the new database's copies would take their place as the latest, though they may be all that
+  remains of the database that was lost. The copies are first moved into `earlier-<moment>.pending/`, a name that no
+  copy and no finished set-aside takes; that folder and the folder of the copies are synced, then it is renamed
+  `earlier-<moment>/` and the folder of the copies synced again, all before the new database is created, so that a
+  power loss never leaves a new database beside copies back at the top level. A set-aside that fails, as when anything
+  already stands at the name `earlier-<moment>`, stops the start before the database is created, so that the next
+  start, still without a database, tries again: it first finishes, in the same steps, each `earlier-<moment>.pending/`
+  that a failed sync left, and syncs the folder of the copies even when no copy is left to move, so that a rename whose
+  sync failed lasts too. It never opens a finished `earlier-<moment>/`, so that one that cannot be read never stops a
+  start. The api never removes a set-aside folder, pending or finished. A start on the database it
+  created sets nothing aside, and a missing folder, or a symbolic link or a file at its name, holds no copy to set
+  aside.
 
 The policy, when a copy is due and how the folder keeps it, names no engine: SQLite's adapter makes the copy behind a
 port of the application, and another engine would bring its own. The api keeps every copy for now: keeping the latest

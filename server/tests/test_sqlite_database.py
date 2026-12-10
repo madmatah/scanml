@@ -1,4 +1,5 @@
-"""The SQLite database: the creation of its schema, and the in-place upgrade of a database made by an older api."""
+"""The SQLite database: the creation of its schema, the in-place upgrade of a database made by an older api, and
+whether a database stands at its path before it opens."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from scanmylib.adapters.filesystem.store import HardLinksUnavailable
 from scanmylib.adapters.sqlite import database
-from scanmylib.adapters.sqlite.database import SCHEMA_VERSION, Database
+from scanmylib.adapters.sqlite.database import SCHEMA_VERSION, Database, is_database_present
 from scanmylib.app import create_app
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
@@ -581,6 +582,25 @@ class TestTheSqliteDatabase:
 
                 def test_should_make_no_copy(self, opening: Opening) -> None:
                     assert list(opening.path.parent.glob("*.bak")) == []
+
+    class TestTheIsDatabasePresentFunction:
+        class TestWhenNoDatabaseWasOpenedAtThePath:
+            @pytest.fixture
+            def is_present(self, tmp_path: Path) -> bool:
+                return is_database_present(tmp_path / "scanmylib.db")
+
+            def test_should_say_that_none_is_so_that_a_start_knows_its_database_is_new(self, is_present: bool) -> None:
+                assert is_present is False
+
+        class TestWhenADatabaseWasOpenedAtThePath:
+            @pytest.fixture
+            def is_present(self, tmp_path: Path) -> bool:
+                path = tmp_path / "scanmylib.db"
+                Database(path).close()
+                return is_database_present(path)
+
+            def test_should_say_that_one_is(self, is_present: bool) -> None:
+                assert is_present is True
 
     class TestWhenAPageHasReadings:
         @pytest.fixture(

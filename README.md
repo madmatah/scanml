@@ -268,7 +268,8 @@ The library also holds `.database-copies/`, a hidden folder that belongs to the 
 the database, so that the library folder alone holds everything that restoring a copy (planned) will bring back. Each
 copy is named by the moment it was taken, in UTC (`scanmylib-20261210T031500Z.db`), and the api writes a new one
 within five minutes of a change. A file named `unfinished-copy.partial` there is a copy still being written: never
-take it for one.
+take it for one. A folder named `earlier-<moment>` there holds the copies of an earlier database, which the api set
+aside when it started without one.
 
 ## Backup
 
@@ -293,7 +294,12 @@ take it for one.
   without the web sessions, written aside then renamed, so that a backup or a sync tool may copy the folder at any
   moment. Restoring the database from a copy (planned) will ask the web UI to sign in again, since a copy holds no
   web session. The api keeps every copy for now: keeping the latest copy and one per day over the last seven days is
-  planned.
+  planned. When the api starts without a database, as after the loss of `DATA_DIR/state`, it first moves the copies
+  it finds into a folder of their own, `.database-copies/earlier-<moment>/`, and its log names that folder: the copies
+  of the new database never take their place, and the api never removes them. If they cannot be moved, the api does
+  not start, and its log says why; it tries again at its next start, which first finishes a set-aside that the failure
+  left unfinished, in `.database-copies/earlier-<moment>.pending/`, so that the copies moved before it stay moved
+  through a power loss.
 - `DATA_DIR/state`: the database (page order, manual settings) and the access token, which no copy in the library
   holds. Each deployment also copies it into `DATA_DIR/backups/`.
 - `ANDROID_DIR/keystore`: the app's signing key. Without it, a new version of the app cannot update the installed one.

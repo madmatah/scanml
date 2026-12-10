@@ -1,10 +1,13 @@
 """The folder of the database's copies (adapters/filesystem/database_copy_folder.py): which names are copies, the aside
-file, a copy kept under the name of its moment, and a folder that is a symbolic link or a file."""
+file, a copy kept under the name of its moment, a folder that is a symbolic link or a file, and the copies of an
+earlier database set aside."""
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+import os
+import stat
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePath
 from typing import NamedTuple
@@ -12,13 +15,25 @@ from typing import NamedTuple
 import pytest
 
 from scanmylib.adapters.filesystem.database_copy_folder import DATABASE_COPIES_DIR, FilesystemDatabaseCopyFolder
+from support import identify
 
 ASIDE_NAME = "unfinished-copy.partial"
 MOMENT = datetime(2026, 12, 10, 3, 15, 0, 250_000, tzinfo=timezone(timedelta(hours=2)))
 LATER_IN_THE_SAME_SECOND = MOMENT + timedelta(milliseconds=500)
 COPY_NAME = "scanmylib-20261210T011500Z.db"
+OLDER_COPY_NAME = "scanmylib-20261208T220000Z.db"
+EARLIER_COPIES_NAME = "earlier-20261210T011500Z"
+FOREIGN_NAME = "notes.txt"
+PENDING_EARLIER_COPIES_NAME = "earlier-20261210T011500Z.pending"
+#: A set-aside of an earlier start, finished, which its owner made unreadable.
+UNREADABLE_EARLIER_COPIES_NAME = "earlier-20261201T000000Z"
+UNREADABLE_MODE = 0o000
+READABLE_MODE = 0o755
 FIRST_COPY = b"the first copy"
 SECOND_COPY = b"the second copy, of the same second"
+OLDER_COPY = b"an older copy"
+FOREIGN_FILE = b"a file of someone else"
+A_LATER_START = MOMENT + timedelta(minutes=1)
 LEFTOVER = b"what a stopped api left"
 OUTSIDE_THE_LIBRARY = b"a file outside the library"
 SYNC_OF_A_FOLDER = "scanmylib.adapters.filesystem.database_copy_folder.sync_directory"
@@ -90,6 +105,63 @@ def refuse_folder_syncs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def read_files(folder: Path) -> dict[str, bytes]:
     return {name.name: name.read_bytes() for name in folder.iterdir()}
+
+
+def list_names(folder: Path) -> list[str]:
+    return sorted(name.name for name in folder.iterdir())
+
+
+class SyncedDirectory(NamedTuple):
+    identity: tuple[int, int]
+    names: list[str]
+
+
+def record_directory_syncs(monkeypatch: pytest.MonkeyPatch) -> list[SyncedDirectory]:
+    """Record each directory a sync reaches with the names it holds then: a sync that ran before a move would make
+    nothing of it durable."""
+    synced: list[SyncedDirectory] = []
+    sync = os.fsync
+
+    def record_then_sync(descriptor: int) -> None:
+        status = os.fstat(descriptor)
+        if stat.S_ISDIR(status.st_mode):
+            synced.append(SyncedDirectory((status.st_dev, status.st_ino), sorted(os.listdir(descriptor))))
+        sync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", record_then_sync)
+    return synced
+
+
+class SetAside(NamedTuple):
+    earlier_copies: PurePath | None
+    earlier_files: dict[str, bytes]
+    top_level_names: list[str]
+    synced_directories: list[SyncedDirectory]
+    folder_identity: tuple[int, int]
+    earlier_copies_identity: tuple[int, int]
+
+
+class NothingSetAside(NamedTuple):
+    earlier_copies: PurePath | None
+    names: list[str]
+
+
+class OutsideTheLibraryLeftAlone(NamedTuple):
+    earlier_copies: PurePath | None
+    files_outside: dict[str, bytes]
+
+
+class NamesAfterASetAside(NamedTuple):
+    top_level_names: list[str]
+    earlier_names: list[str]
+
+
+class RetriedSetAside(NamedTuple):
+    names_after_the_failure: list[str]
+    earlier_copies: PurePath | None
+    synced_folders: list[SyncedFolder]
+    top_level_names: list[str]
+    earlier_names: list[str]
 
 
 class TestTheFilesystemDatabaseCopyFolder:
@@ -375,3 +447,225 @@ class TestTheFilesystemDatabaseCopyFolder:
             def test_should_fail(self, act: Callable[[], object]) -> None:
                 with pytest.raises(NotADirectoryError, match="a symbolic link or a file stands at the name"):
                     act()
+
+    class TestTheSetAsideCopiesMethod:
+        class TestWhenTheFolderHoldsCopiesBesideOtherFiles:
+            @pytest.fixture
+            def set_aside(self, library_root: Path, copies_folder: Path, monkeypatch: pytest.MonkeyPatch) -> SetAside:
+                copies_folder.mkdir()
+                (copies_folder / COPY_NAME).write_bytes(FIRST_COPY)
+                (copies_folder / OLDER_COPY_NAME).write_bytes(OLDER_COPY)
+                (copies_folder / FOREIGN_NAME).write_bytes(FOREIGN_FILE)
+                (copies_folder / ASIDE_NAME).write_bytes(LEFTOVER)
+                synced_directories = record_directory_syncs(monkeypatch)
+                earlier_copies = FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+                earlier_folder = copies_folder / EARLIER_COPIES_NAME
+                return SetAside(
+                    earlier_copies=earlier_copies,
+                    earlier_files=read_files(earlier_folder),
+                    top_level_names=list_names(copies_folder),
+                    synced_directories=synced_directories,
+                    folder_identity=identify(copies_folder),
+                    earlier_copies_identity=identify(earlier_folder),
+                )
+
+            def test_should_give_the_folder_named_by_its_moment_in_utc_to_the_second(
+                self, set_aside: SetAside, copies_folder: Path
+            ) -> None:
+                assert set_aside.earlier_copies == copies_folder / EARLIER_COPIES_NAME
+
+            def test_should_move_every_copy_into_it_as_it_was(self, set_aside: SetAside) -> None:
+                assert set_aside.earlier_files == {COPY_NAME: FIRST_COPY, OLDER_COPY_NAME: OLDER_COPY}
+
+            def test_should_leave_the_files_that_are_no_copies_where_they_are(self, set_aside: SetAside) -> None:
+                assert set_aside.top_level_names == sorted([ASIDE_NAME, EARLIER_COPIES_NAME, FOREIGN_NAME])
+
+            def test_should_sync_the_folder_of_the_earlier_copies_once_they_are_in_it(
+                self, set_aside: SetAside
+            ) -> None:
+                moved_in = SyncedDirectory(set_aside.earlier_copies_identity, sorted([COPY_NAME, OLDER_COPY_NAME]))
+                assert moved_in in set_aside.synced_directories
+
+            def test_should_sync_the_folder_of_the_copies_once_they_left_it_so_that_no_copy_is_back_after_a_power_loss(
+                self, set_aside: SetAside
+            ) -> None:
+                moved_out = SyncedDirectory(set_aside.folder_identity, set_aside.top_level_names)
+                assert moved_out in set_aside.synced_directories
+
+        class TestWhenTheFolderHoldsNoCopy:
+            @pytest.fixture
+            def nothing_set_aside(self, library_root: Path, copies_folder: Path) -> NothingSetAside:
+                copies_folder.mkdir()
+                (copies_folder / FOREIGN_NAME).write_bytes(FOREIGN_FILE)
+                (copies_folder / ASIDE_NAME).write_bytes(LEFTOVER)
+                earlier_copies = FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+                return NothingSetAside(earlier_copies, list_names(copies_folder))
+
+            def test_should_give_no_folder(self, nothing_set_aside: NothingSetAside) -> None:
+                assert nothing_set_aside.earlier_copies is None
+
+            def test_should_make_nothing_so_that_a_fresh_library_gains_no_empty_folder(
+                self, nothing_set_aside: NothingSetAside
+            ) -> None:
+                assert nothing_set_aside.names == sorted([ASIDE_NAME, FOREIGN_NAME])
+
+        class TestWhenTheFolderIsMissing:
+            @pytest.fixture
+            def nothing_set_aside(self, library_root: Path) -> NothingSetAside:
+                earlier_copies = FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+                return NothingSetAside(earlier_copies, list_names(library_root))
+
+            def test_should_give_no_folder(self, nothing_set_aside: NothingSetAside) -> None:
+                assert nothing_set_aside.earlier_copies is None
+
+            def test_should_make_nothing_since_the_folder_comes_with_the_first_copy(
+                self, nothing_set_aside: NothingSetAside
+            ) -> None:
+                assert nothing_set_aside.names == []
+
+        class TestWhenAFileStandsAtTheFolderSName:
+            @pytest.fixture
+            def earlier_copies(self, library_root: Path, copies_folder: Path) -> PurePath | None:
+                copies_folder.write_bytes(OUTSIDE_THE_LIBRARY)
+                return FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+
+            def test_should_give_no_folder_since_the_api_never_writes_a_copy_into_a_file(
+                self, earlier_copies: PurePath | None
+            ) -> None:
+                assert earlier_copies is None
+
+        class TestWhenASymbolicLinkStandsAtTheFolderSName:
+            @pytest.fixture
+            def outside_the_library(
+                self, tmp_path: Path, library_root: Path, copies_folder: Path
+            ) -> OutsideTheLibraryLeftAlone:
+                elsewhere = tmp_path / "elsewhere"
+                elsewhere.mkdir()
+                (elsewhere / COPY_NAME).write_bytes(OUTSIDE_THE_LIBRARY)
+                copies_folder.symlink_to(elsewhere, target_is_directory=True)
+                earlier_copies = FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+                return OutsideTheLibraryLeftAlone(earlier_copies, read_files(elsewhere))
+
+            def test_should_give_no_folder_since_the_api_never_writes_a_copy_through_a_link(
+                self, outside_the_library: OutsideTheLibraryLeftAlone
+            ) -> None:
+                assert outside_the_library.earlier_copies is None
+
+            def test_should_have_changed_nothing_where_the_link_leads(
+                self, outside_the_library: OutsideTheLibraryLeftAlone
+            ) -> None:
+                assert outside_the_library.files_outside == {COPY_NAME: OUTSIDE_THE_LIBRARY}
+
+        class TestWhenSomethingStandsAtTheNameOfTheFolderOfTheEarlierCopies:
+            @pytest.fixture
+            def set_aside_copies(self, library_root: Path, copies_folder: Path) -> Callable[[], object]:
+                copies_folder.mkdir()
+                (copies_folder / COPY_NAME).write_bytes(FIRST_COPY)
+                (copies_folder / EARLIER_COPIES_NAME).write_bytes(FOREIGN_FILE)
+                folder = FilesystemDatabaseCopyFolder(library_root)
+                return lambda: folder.set_aside_copies(MOMENT)
+
+            def test_should_fail(self, set_aside_copies: Callable[[], object]) -> None:
+                with pytest.raises(FileExistsError, match=EARLIER_COPIES_NAME):
+                    set_aside_copies()
+
+            class TestWhenTheSetAsideHasFailed:
+                @pytest.fixture
+                def names(self, set_aside_copies: Callable[[], object], copies_folder: Path) -> list[str]:
+                    with contextlib.suppress(FileExistsError):
+                        set_aside_copies()
+                    return list_names(copies_folder)
+
+                def test_should_have_moved_no_copy_so_that_the_next_start_finds_them_all_to_set_aside(
+                    self, names: list[str]
+                ) -> None:
+                    assert names == sorted([COPY_NAME, EARLIER_COPIES_NAME])
+
+        class TestWhenSomethingElseThanAFileStandsAtTheNameOfACopy:
+            @pytest.fixture(params=[make_folder_at, link_to_a_copy_at], ids=["a folder", "a symbolic link to a copy"])
+            def names_after_the_set_aside(
+                self, request: pytest.FixtureRequest, tmp_path: Path, library_root: Path, copies_folder: Path
+            ) -> NamesAfterASetAside:
+                copies_folder.mkdir()
+                (copies_folder / COPY_NAME).write_bytes(FIRST_COPY)
+                request.param(copies_folder / OLDER_COPY_NAME, tmp_path / "elsewhere")
+                FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+                return NamesAfterASetAside(
+                    top_level_names=list_names(copies_folder),
+                    earlier_names=list_names(copies_folder / EARLIER_COPIES_NAME),
+                )
+
+            def test_should_leave_it_where_it_is_so_that_only_a_file_the_api_wrote_is_moved(
+                self, names_after_the_set_aside: NamesAfterASetAside
+            ) -> None:
+                assert names_after_the_set_aside.top_level_names == sorted([EARLIER_COPIES_NAME, OLDER_COPY_NAME])
+
+            def test_should_move_the_copies_beside_it(self, names_after_the_set_aside: NamesAfterASetAside) -> None:
+                assert names_after_the_set_aside.earlier_names == [COPY_NAME]
+
+        class TestWhenASyncFailedOnceTheCopiesWereMoved:
+            @pytest.fixture
+            def retried_set_aside(
+                self, library_root: Path, copies_folder: Path, monkeypatch: pytest.MonkeyPatch
+            ) -> RetriedSetAside:
+                copies_folder.mkdir()
+                (copies_folder / COPY_NAME).write_bytes(FIRST_COPY)
+                folder = FilesystemDatabaseCopyFolder(library_root)
+                refuse_folder_syncs(monkeypatch)
+                with contextlib.suppress(OSError):
+                    folder.set_aside_copies(MOMENT)
+                names_after_the_failure = list_names(copies_folder)
+                synced_folders = record_folder_syncs(monkeypatch)
+                earlier_copies = folder.set_aside_copies(A_LATER_START)
+                return RetriedSetAside(
+                    names_after_the_failure=names_after_the_failure,
+                    earlier_copies=earlier_copies,
+                    synced_folders=synced_folders,
+                    top_level_names=list_names(copies_folder),
+                    earlier_names=list_names(copies_folder / EARLIER_COPIES_NAME),
+                )
+
+            def test_should_have_left_the_moved_copies_under_the_pending_name_so_that_no_start_takes_them_as_finished(
+                self, retried_set_aside: RetriedSetAside
+            ) -> None:
+                assert retried_set_aside.names_after_the_failure == [PENDING_EARLIER_COPIES_NAME]
+
+            def test_should_give_no_folder_since_no_copy_is_left_to_move(
+                self, retried_set_aside: RetriedSetAside
+            ) -> None:
+                assert retried_set_aside.earlier_copies is None
+
+            def test_should_sync_the_pending_folder_and_the_folder_of_the_copies_then_rename_it_and_sync_again(
+                self, retried_set_aside: RetriedSetAside, copies_folder: Path
+            ) -> None:
+                assert retried_set_aside.synced_folders[:3] == [
+                    SyncedFolder(copies_folder / PENDING_EARLIER_COPIES_NAME, [COPY_NAME]),
+                    SyncedFolder(copies_folder, [PENDING_EARLIER_COPIES_NAME]),
+                    SyncedFolder(copies_folder, [EARLIER_COPIES_NAME]),
+                ]
+
+            def test_should_finish_it_under_the_name_of_the_start_that_moved_the_copies(
+                self, retried_set_aside: RetriedSetAside
+            ) -> None:
+                assert retried_set_aside.top_level_names == [EARLIER_COPIES_NAME]
+
+            def test_should_keep_every_copy_it_holds(self, retried_set_aside: RetriedSetAside) -> None:
+                assert retried_set_aside.earlier_names == [COPY_NAME]
+
+        class TestWhenAFinishedSetAsideOfAnEarlierStartCannotBeRead:
+            @pytest.fixture
+            def earlier_copies(self, library_root: Path, copies_folder: Path) -> Iterator[PurePath | None]:
+                copies_folder.mkdir()
+                (copies_folder / COPY_NAME).write_bytes(FIRST_COPY)
+                unreadable = copies_folder / UNREADABLE_EARLIER_COPIES_NAME
+                unreadable.mkdir()
+                unreadable.chmod(UNREADABLE_MODE)
+                try:
+                    yield FilesystemDatabaseCopyFolder(library_root).set_aside_copies(MOMENT)
+                finally:
+                    unreadable.chmod(READABLE_MODE)
+
+            def test_should_still_set_the_copies_aside_since_a_start_never_opens_a_finished_set_aside(
+                self, earlier_copies: PurePath | None, copies_folder: Path
+            ) -> None:
+                assert earlier_copies == copies_folder / EARLIER_COPIES_NAME

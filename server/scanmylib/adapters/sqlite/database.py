@@ -165,6 +165,11 @@ CREATE TABLE reading_files (
 }
 
 
+def is_database_present(path: Path) -> bool:
+    """Opening a database creates its file, so whether one stood there is read before it opens."""
+    return path.exists()
+
+
 class Database:
     """Thin wrapper around one sqlite3 connection."""
 

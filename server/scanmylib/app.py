@@ -20,13 +20,14 @@ from .adapters.ocr_sandbox.client import OcrClient
 from .adapters.ocr_sandbox.engine import SandboxOcrEngine
 from .adapters.pillow_images import PillowImages
 from .adapters.sqlite.catalog import SqliteCatalog
-from .adapters.sqlite.database import Database
+from .adapters.sqlite.database import Database, is_database_present
 from .adapters.sqlite.database_copier import SqliteDatabaseCopier
 from .adapters.sqlite.web_sessions import SqliteWebSessions
 from .adapters.system_clock import SystemClock
 from .application.access import Access
 from .application.clock import Clock
 from .application.database_copies import DatabaseCopies
+from .application.earlier_database_copies import set_aside_copies_of_an_earlier_database
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
 from .application.publisher import Publisher
@@ -54,6 +55,12 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         # Before the database opens: a library that cannot hold the store stops the api with its database as it was,
         # not upgraded, so that the previous release still opens it.
         store.prepare()
+        database_copy_folder = FilesystemDatabaseCopyFolder(settings.library_dir)
+        # Before the database is created: a start whose set-aside fails leaves no database, so the next start still
+        # sees a new one and tries again.
+        set_aside_copies_of_an_earlier_database(
+            database_copy_folder, clock, is_database_new=not is_database_present(settings.db_path)
+        )
         db = Database(settings.db_path)
         catalog = SqliteCatalog(db)
         images = PillowImages()
@@ -78,7 +85,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         store_reconciliation = StoreReconciliation(catalog, files, store, library, clock)
         database_copies = DatabaseCopies(
             SqliteDatabaseCopier(db),
-            FilesystemDatabaseCopyFolder(settings.library_dir),
+            database_copy_folder,
             clock,
             interval_seconds=settings.database_copy_interval_seconds,
         )

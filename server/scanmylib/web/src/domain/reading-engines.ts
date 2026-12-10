@@ -184,3 +184,18 @@ export const filterPages = <Page extends ReadPage>(
       return pages.filter((page) => stalePageMarkOf(page, staleMarks) !== null);
   }
 };
+
+export interface RereadLabels {
+  readonly engine: string | null;
+  readonly reading: string | null;
+}
+
+// A re-read records no engine: the current engine reads it, whichever it is when the page's turn comes.
+export const labelReread = (
+  currentEngine: EngineIdentity | null,
+  readingEngine: EngineIdentity | null,
+): RereadLabels => {
+  const engine = currentEngine === null ? null : shownNameOf(currentEngine);
+  if (readingEngine === null) return { engine, reading: null };
+  return { engine, reading: versionBesideCurrent(readingEngine, currentEngine) ?? shownNameOf(readingEngine) };
+};

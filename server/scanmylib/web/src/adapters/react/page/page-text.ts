@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next';
 
 import type { DateFormatting, NumberFormatting } from '../../../domain/formatting.ts';
 import type { PageDetails, PageReading } from '../../../domain/page-details.ts';
+import { type EngineIdentity, labelReread, type RereadLabels } from '../../../domain/reading-engines.ts';
 import { formatDateTime, formatSeconds, quoted } from '../../i18next/formatted-text.ts';
 import { numberSourceLabel, pageStatusLabel, pageTitle } from '../../i18next/page-labels.ts';
 
@@ -104,4 +105,61 @@ export const numberHelp = (t: TFunction, page: PageDetails): string => {
 
 export const scanDescription = (t: TFunction, page: PageDetails): string => {
   return t('Original scan, {{page}}', { page: pageTitle(t, page).toLowerCase() });
+};
+
+export interface RereadWaitingNotice {
+  readonly kind: 'waiting';
+  readonly title: string;
+  readonly body: string;
+}
+
+export interface RereadFailedNotice {
+  readonly kind: 'failed';
+  readonly title: string;
+  readonly body: string;
+  readonly tryAgainLabel: string;
+  readonly detail: string | null;
+}
+
+export type RereadNotice = RereadWaitingNotice | RereadFailedNotice;
+
+const rereadWaitingTitle = (t: TFunction, labels: RereadLabels): string => {
+  if (labels.engine === null) return t('Waiting to be re-read.');
+  return t('Waiting to be re-read with {{engine}}.', { engine: labels.engine });
+};
+
+const rereadFailedTitle = (t: TFunction, labels: RereadLabels): string => {
+  if (labels.engine === null) return t('The re-read failed.');
+  return t('The re-read with {{engine}} failed.', { engine: labels.engine });
+};
+
+const keptReadingText = (t: TFunction, labels: RereadLabels): string => {
+  if (labels.reading === null) return t('The page keeps its current reading.');
+  return t('The page keeps its {{reading}} reading.', { reading: labels.reading });
+};
+
+export const buildRereadNotice = (
+  t: TFunction,
+  page: PageDetails,
+  currentEngine: EngineIdentity | null,
+): RereadNotice | null => {
+  if (page.reread === null) return null;
+  const labels = labelReread(currentEngine, page.readingEngine);
+  switch (page.reread.state) {
+    case 'waiting':
+    case 'reading':
+      return {
+        kind: 'waiting',
+        title: rereadWaitingTitle(t, labels),
+        body: t('The book keeps this page’s current text until then.'),
+      };
+    case 'failed':
+      return {
+        kind: 'failed',
+        title: rereadFailedTitle(t, labels),
+        body: keptReadingText(t, labels),
+        tryAgainLabel: t('Try again'),
+        detail: page.reread.error === '' ? null : page.reread.error,
+      };
+  }
 };

@@ -4,10 +4,18 @@ import { before, beforeEach, describe, it } from 'node:test';
 
 import frenchCatalog from '../../../../locales/fr.json' with { type: 'json' };
 import { samplePageDetails } from '../../../domain/page-details.test-support.ts';
+import { sampleEngine } from '../../../domain/reading-engines.test-support.ts';
 import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
 import type { Localization } from '../../i18next/localization.ts';
-import { type DetailRow, detailRows, numberHelp, scanDescription } from './page-text.ts';
+import {
+  buildRereadNotice,
+  type DetailRow,
+  detailRows,
+  numberHelp,
+  type RereadNotice,
+  scanDescription,
+} from './page-text.ts';
 
 const NARROW_NO_BREAK_SPACE = '\u202f';
 
@@ -202,6 +210,173 @@ describe('The page text', () => {
         });
       });
     }
+  });
+
+  describe('The buildRereadNotice() function', () => {
+    const currentEngine = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
+    const readingEngine = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
+    const error = 'The engine stopped before the end of this page.';
+    const waitingReread = { state: 'waiting', error: null } as const;
+    const failedReread = { state: 'failed', error } as const;
+
+    describe('When the read page waits for its re-read', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        notice = buildRereadNotice(
+          english.i18next.t,
+          samplePageDetails({ readingEngine, reread: waitingReread }),
+          currentEngine,
+        );
+      });
+
+      it('should say that it waits for the current engine, and that the book keeps its text', () => {
+        assert.deepEqual(notice, {
+          kind: 'waiting',
+          title: 'Waiting to be re-read with PaddleOCR-VL 1.8.',
+          body: 'The book keeps this page’s current text until then.',
+        });
+      });
+    });
+
+    describe('When the read page is being re-read', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        const reread = { state: 'reading', error: null } as const;
+        notice = buildRereadNotice(english.i18next.t, samplePageDetails({ readingEngine, reread }), currentEngine);
+      });
+
+      it('should show the waiting notice, since the page is read in seconds and keeps its text meanwhile', () => {
+        assert.deepEqual(notice, {
+          kind: 'waiting',
+          title: 'Waiting to be re-read with PaddleOCR-VL 1.8.',
+          body: 'The book keeps this page’s current text until then.',
+        });
+      });
+    });
+
+    describe('When the re-read of the read page failed', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        notice = buildRereadNotice(
+          english.i18next.t,
+          samplePageDetails({ readingEngine, reread: failedReread }),
+          currentEngine,
+        );
+      });
+
+      it('should say which re-read failed, which reading the page keeps, and the reason as the api gives it', () => {
+        assert.deepEqual(notice, {
+          kind: 'failed',
+          title: 'The re-read with PaddleOCR-VL 1.8 failed.',
+          body: 'The page keeps its 1.6 reading.',
+          tryAgainLabel: 'Try again',
+          detail: error,
+        });
+      });
+    });
+
+    describe('When the current engine is unknown', () => {
+      let notices: (RereadNotice | null)[];
+      beforeEach(() => {
+        const { t } = english.i18next;
+        notices = [
+          buildRereadNotice(t, samplePageDetails({ readingEngine, reread: waitingReread }), null),
+          buildRereadNotice(t, samplePageDetails({ readingEngine, reread: failedReread }), null),
+        ];
+      });
+
+      it('should name no engine, and the reading in full', () => {
+        assert.deepEqual(notices, [
+          {
+            kind: 'waiting',
+            title: 'Waiting to be re-read.',
+            body: 'The book keeps this page’s current text until then.',
+          },
+          {
+            kind: 'failed',
+            title: 'The re-read failed.',
+            body: 'The page keeps its PaddleOCR-VL 1.6 reading.',
+            tryAgainLabel: 'Try again',
+            detail: error,
+          },
+        ]);
+      });
+    });
+
+    describe('When an engine of another family read the page', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        const otherEngine = sampleEngine({ name: 'tesseract', model: 'Tesseract-5', pipelineVersion: '5' });
+        const page = samplePageDetails({ readingEngine: otherEngine, reread: failedReread });
+        notice = buildRereadNotice(english.i18next.t, page, currentEngine);
+      });
+
+      it('should name the reading in full', () => {
+        assert.equal(notice?.body, 'The page keeps its Tesseract 5 reading.');
+      });
+    });
+
+    describe('When the page has no recorded reading', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        const page = samplePageDetails({ readingEngine: null, reread: failedReread });
+        notice = buildRereadNotice(english.i18next.t, page, currentEngine);
+      });
+
+      it('should say that the page keeps its current reading', () => {
+        assert.equal(notice?.body, 'The page keeps its current reading.');
+      });
+    });
+
+    describe('When the api gives no reason for the failure', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        const page = samplePageDetails({ readingEngine, reread: { state: 'failed', error: '' } });
+        notice = buildRereadNotice(english.i18next.t, page, currentEngine);
+      });
+
+      it('should show no detail line', () => {
+        assert.deepEqual(notice, {
+          kind: 'failed',
+          title: 'The re-read with PaddleOCR-VL 1.8 failed.',
+          body: 'The page keeps its 1.6 reading.',
+          tryAgainLabel: 'Try again',
+          detail: null,
+        });
+      });
+    });
+
+    describe('When the page has no re-read', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        notice = buildRereadNotice(english.i18next.t, samplePageDetails({ reread: null }), currentEngine);
+      });
+
+      it('should show no notice', () => {
+        assert.equal(notice, null);
+      });
+    });
+
+    describe('When the UI is in French', () => {
+      let notice: RereadNotice | null;
+      beforeEach(() => {
+        notice = buildRereadNotice(
+          french.i18next.t,
+          samplePageDetails({ readingEngine, reread: failedReread }),
+          currentEngine,
+        );
+      });
+
+      it('should write the notice with the French catalog, the engine and the reading in place', () => {
+        assert.deepEqual(notice, {
+          kind: 'failed',
+          title: frenchCatalog['The re-read with {{engine}} failed.'].replace('{{engine}}', 'PaddleOCR-VL 1.8'),
+          body: frenchCatalog['The page keeps its {{reading}} reading.'].replace('{{reading}}', '1.6'),
+          tryAgainLabel: frenchCatalog['Try again'],
+          detail: error,
+        });
+      });
+    });
   });
 
   describe('The scanDescription() function', () => {

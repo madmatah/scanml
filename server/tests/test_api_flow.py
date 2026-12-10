@@ -1837,9 +1837,13 @@ class TestAPage:
             assert patch_with_its_rotation.documents_after == patch_with_its_rotation.documents_before
 
     class TestWhenItIsReprocessed:
-        def test_should_queue_it_again(self, reprocessed_page: ReprocessedPage) -> None:
+        def test_should_keep_it_read_and_waiting_for_its_re_read(self, reprocessed_page: ReprocessedPage) -> None:
             reprocessing = reprocessed_page.reprocessing
-            assert (reprocessing.status, reprocessing.body["status"]) == (202, "queued")
+            assert (reprocessing.status, reprocessing.body["status"], reprocessing.body["reread"]) == (
+                202,
+                "done",
+                {"state": "waiting", "error": None},
+            )
 
         def test_should_send_it_to_the_sandbox_again(self, reprocessed_page: ReprocessedPage) -> None:
             assert reprocessed_page.parse_request_count == 2

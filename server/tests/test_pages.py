@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -18,7 +18,8 @@ from scanmylib.domain.pages import (
     should_detect_orientation,
     summarize_ocr,
 )
-from scanmylib.domain.records import OcrSummary, PageClaim, PageRecord
+from scanmylib.domain.records import OcrSummary, PageClaim, PageRecord, RereadRequest, RereadState
+from support import make_page_record
 
 OFFSET = timezone(timedelta(hours=2))
 CAPTURED_AT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=OFFSET)
@@ -38,39 +39,9 @@ CLAIMED_GENERATION = 4
 LATER_GENERATION = 5
 
 
-def make_page(*, status: str, generation: int) -> PageRecord:
-    return PageRecord(
-        id=PAGE_ID,
-        document_id=DOCUMENT_ID,
-        key=PAGE_KEY,
-        scan_ext="jpg",
-        scan_record=None,
-        reading_id=None,
-        reading_engine=None,
-        session_id=None,
-        seq=None,
-        captured_at=CAPTURED_AT.isoformat(),
-        captured_ts=CAPTURED_AT.timestamp(),
-        uploaded_at=CAPTURED_AT.isoformat(),
-        width=1200,
-        height=1600,
-        status=status,
-        error=None,
-        attempts=0,
-        generation=generation,
-        rotation=0,
-        excluded=False,
-        hint_number=None,
-        manual_number=None,
-        detected_numbers=(),
-        ocr=None,
-        position=None,
-        number=None,
-        number_source=None,
-        duplicate_of=None,
-        in_document=False,
-        placement=None,
-        rank=0,
+def make_page(*, status: str, generation: int, reread: RereadRequest | None = None) -> PageRecord:
+    return make_page_record(
+        page_id=PAGE_ID, document_id=DOCUMENT_ID, key=PAGE_KEY, status=status, generation=generation, reread=reread
     )
 
 
@@ -84,7 +55,10 @@ READING_CLAIM = PageClaim(
     scan_ext="jpg",
     rotation=0,
     unwarp=False,
+    is_reread=False,
 )
+REREAD_CLAIM = replace(READING_CLAIM, is_reread=True)
+REREAD_BEING_READ = RereadRequest(RereadState.READING, None)
 
 
 @dataclass(frozen=True)
@@ -184,6 +158,67 @@ class TestThePages:
                 def is_current(self, request: pytest.FixtureRequest) -> bool:
                     page = make_page(status=request.param, generation=CLAIMED_GENERATION)
                     return is_claim_current(READING_CLAIM, page)
+
+                def test_should_no_longer_hold_the_claim(self, is_current: bool) -> None:
+                    assert is_current is False
+
+        class TestWhenTheClaimIsForAReread:
+            class TestWhenThePageIsReadUnderTheClaimsGenerationAndItsRequestIsBeingRead:
+                @pytest.fixture
+                def is_current(self) -> bool:
+                    page = make_page(status="done", generation=CLAIMED_GENERATION, reread=REREAD_BEING_READ)
+                    return is_claim_current(REREAD_CLAIM, page)
+
+                def test_should_keep_the_claim_current_so_that_its_reading_becomes_the_page_s(
+                    self, is_current: bool
+                ) -> None:
+                    assert is_current is True
+
+            class TestWhenThePageChangedSinceItWasClaimed:
+                @pytest.fixture
+                def is_current(self) -> bool:
+                    page = make_page(status="done", generation=LATER_GENERATION, reread=REREAD_BEING_READ)
+                    return is_claim_current(REREAD_CLAIM, page)
+
+                def test_should_no_longer_hold_the_claim_so_that_a_reading_of_its_earlier_state_is_dropped(
+                    self, is_current: bool
+                ) -> None:
+                    assert is_current is False
+
+            class TestWhenItsRequestIsNoLongerBeingRead:
+                @pytest.fixture(
+                    params=[
+                        RereadRequest(RereadState.WAITING, None),
+                        RereadRequest(RereadState.FAILED, FAILURE_MESSAGE),
+                    ],
+                    ids=["a request waiting again", "a request whose re-read failed"],
+                )
+                def is_current(self, request: pytest.FixtureRequest) -> bool:
+                    page = make_page(status="done", generation=CLAIMED_GENERATION, reread=request.param)
+                    return is_claim_current(REREAD_CLAIM, page)
+
+                def test_should_no_longer_hold_the_claim(self, is_current: bool) -> None:
+                    assert is_current is False
+
+            class TestWhenThePageHasNoRequestAnyMore:
+                @pytest.fixture
+                def is_current(self) -> bool:
+                    page = make_page(status="done", generation=CLAIMED_GENERATION)
+                    return is_claim_current(REREAD_CLAIM, page)
+
+                def test_should_no_longer_hold_the_claim_so_that_a_re_read_already_landed_lands_once(
+                    self, is_current: bool
+                ) -> None:
+                    assert is_current is False
+
+            class TestWhenThePageIsNoLongerRead:
+                @pytest.fixture(
+                    params=["queued", "processing", "error"],
+                    ids=["a page queued again", "a page being read", "a page whose reading failed"],
+                )
+                def is_current(self, request: pytest.FixtureRequest) -> bool:
+                    page = make_page(status=request.param, generation=CLAIMED_GENERATION, reread=REREAD_BEING_READ)
+                    return is_claim_current(REREAD_CLAIM, page)
 
                 def test_should_no_longer_hold_the_claim(self, is_current: bool) -> None:
                     assert is_current is False

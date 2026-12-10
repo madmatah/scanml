@@ -429,8 +429,8 @@ class TestTheSqliteDatabase:
                 Database(fresh_path).close()
                 return UpgradedDatabase(path=path, fresh_path=fresh_path, backup_path=tmp_path / "scanmylib.db.v1.bak")
 
-            def test_should_bring_it_to_the_current_schema_version_3(self, upgraded_database: UpgradedDatabase) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 3
+            def test_should_bring_it_to_the_current_schema_version_4(self, upgraded_database: UpgradedDatabase) -> None:
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 4
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedDatabase) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -484,10 +484,10 @@ class TestTheSqliteDatabase:
                     document_rows_before=document_rows_before,
                 )
 
-            def test_should_bring_it_to_the_current_schema_version_3(
+            def test_should_bring_it_to_the_current_schema_version_4(
                 self, upgraded_database: UpgradedFromVersion2
             ) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 3
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 4
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion2) -> None:
                 assert read_columns_indexes_and_foreign_keys(

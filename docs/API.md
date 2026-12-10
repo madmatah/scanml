@@ -62,6 +62,8 @@ against its own.
 ```
 
 `ocr.state` is the sandbox engine state, or `"unreachable"` when the socket does not answer.
+`queue` counts the pages in each `status`, so a page that waits for its re-read, or is being re-read, counts as
+`done`.
 
 `GET /api/pairing` →
 `{"url": "http://192.168.1.10:8765", "token": "…", "pair_uri": "scanmylib://pair?…", "apk_available": true, "apk_url": "http://192.168.1.10:8765/download/scanmylib.apk"}`
@@ -194,6 +196,7 @@ Page object:
   "width": 2480, "height": 3508,
   "ocr": { "engine": "paddleocr-vl-1.8", "duration_s": 2.3, "at": "…", "images": 2, "chars": 2345 },  // null until done
   "reading_engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },  // null until the page has a reading
+  "reread": { "state": "waiting", "error": null },  // null unless the page is to be read again (see below)
   "thumb_url": "/api/pages/1a2b…/thumb",
   "image_url": "/api/pages/1a2b…/image"
 }
@@ -205,7 +208,7 @@ Page object:
 | GET | `/api/pages/{id}` | – | Page + `"markdown"` (page markdown as stored on disk) |
 | GET | `/api/pages/{id}/html` | – | `{"html": "<sanitized HTML>"}` (image URLs point to `/api/documents/{doc}/files/images/…`) |
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
-| POST | `/api/pages/{id}/reprocess` | – | `202` Page (status back to `queued`); the new reading becomes the page's current one, and the earlier ones stay in the store |
+| POST | `/api/pages/{id}/reprocess` | – | `202` Page. A `done` page stays `done`, in its document, with a `reread` that waits; a page whose re-read waits or is being read keeps it as it is, its place in the line included, and one whose re-read failed waits again, at the end of the line, with its attempts cleared. Any other page goes back to `queued` for its reading. Either way, the new reading becomes the page's current one, and the earlier ones stay in the store |
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
@@ -218,8 +221,19 @@ pipeline version as the engine declared them in its result (each cleaned to
 at most 64 characters of `A–Z a–z 0–9 . _ + -` and space, or null when the
 result declared none: an adopted reading may name nothing). It is the identity
 that the document's `readings` compare with the current engine's
-([Readings](#readings)), stays as it is while the page is queued again, until
-a new reading replaces it, and is null only while the page has no reading.
+([Readings](#readings)), stays as it is while the page is queued again or
+re-read, until a new reading replaces it, and is null only while the page has
+no reading.
+
+`reread` is a read page's request to be read again, `null` when it has none.
+Its `state` is `waiting`, `reading` or `failed`, and its `error` says why the
+re-read failed, `null` unless it `failed`. Throughout, the page keeps its
+`status` (`done`), its `error` (`null`), its current reading, its text and its
+place in `document.md`, and its document its `stats`, `coverage` and
+`updated_at`, until the new reading lands, which deletes the request, or the
+page's rotation changes, which queues the page for its reading and drops the
+request. So a failed re-read reads apart from a failed first reading, whose
+`status` is `error`.
 
 ## Page order
 
@@ -242,7 +256,7 @@ before page 1, and an unnumbered plate scanned after page 12 stays between
 pages 12 and 13. A `position` never changes `number`, `page_label`, the
 coverage or the duplicates. `placement` is `null` for the pages that are not
 `in_document`; their `position`, if any, applies again when they come back
-(e.g. after reprocessing).
+(e.g. once read after a change of rotation).
 
 `PUT /api/documents/{id}/order` — body `{"page_ids": [...]}`: the ids of
 **exactly** the pages currently `in_document` (placed and unplaced), each
@@ -342,9 +356,20 @@ and nothing else.
 ## Behavior notes
 
 - Upload is accepted even when the OCR sandbox is down; pages stay `queued`.
-- The OCR loop processes pages FIFO by `uploaded_at`; on sandbox `503` it waits
-  and retries without counting a failure; on `500` it retries a page at most 3
-  times, then sets `status="error"`.
-- On startup, pages left `processing` are re-queued.
+- The OCR loop processes pages FIFO by `uploaded_at`, then, once no page is
+  `queued`, the re-reads that wait, in the order they were requested: a scan
+  uploaded while re-reads wait is read before them, and a re-read under way
+  finishes first. On sandbox `503` it waits and retries without counting a
+  failure; on `500` it retries a page at most 3 times, then sets
+  `status="error"`, or, for a re-read, `reread.state="failed"` with the page
+  still `done`. A re-read retried automatically, or asked again while it waits
+  or is being read, keeps its place in the line; a failed re-read asked again
+  goes to the end of the line. A scan that is unreadable or that the sandbox
+  refuses fails at once, its re-read likewise.
+- On startup, pages left `processing` are re-queued, and re-reads left
+  `reading` wait again, in their place.
+- A re-read never changes its document's `updated_at`, so a book keeps its
+  place in `GET /api/documents`; a first reading, a change of rotation, an
+  upload and every edit move it to the top.
 - When pages get queued, the api calls the sandbox's `POST /v1/load` to pre-warm.
 - Errors use FastAPI's default shape: `{"detail": "…"}`.

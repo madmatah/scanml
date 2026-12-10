@@ -49,7 +49,15 @@ from ..domain.records import (
     PageUpload,
     ScanRecord,
 )
-from .catalog import Catalog, NewPage, NewReading, QueueCounts
+from ..domain.rereads import (
+    RereadOutcome,
+    conclude_failed_reread,
+    conclude_released_reread,
+    is_read_again_by_a_reread,
+    needs_new_reread_request,
+    updates_its_document,
+)
+from .catalog import Catalog, InterruptedReadings, NewPage, NewReading, QueueCounts
 from .clock import Clock
 from .debounce import DebouncedBatch
 from .library_files import LibraryFiles
@@ -94,15 +102,16 @@ class LibraryService:
 
     # -- lifecycle -----------------------------------------------------------
 
-    def start(self) -> int:
+    def start(self) -> InterruptedReadings:
         """Prepare folders, recover an interrupted run, start the assembly batch.
 
-        Returns the number of pages that were being processed and are re-queued.
+        Returns the number of pages that were being processed and are re-queued, and of re-reads that were being read
+        and wait again.
         """
         self._files.prepare()
         self._thumbnails.prepare()
         with self._catalog.open_transaction():
-            requeued_count = self._catalog.requeue_interrupted_pages()
+            interrupted_readings = self._catalog.requeue_interrupted_pages()
             document_ids = self._catalog.list_document_ids()
             for document_id in document_ids:
                 self._refresh_layout(document_id)
@@ -110,7 +119,7 @@ class LibraryService:
         for document_id in document_ids:
             self._assembly.schedule(document_id)
         self._assembly.schedule()
-        return requeued_count
+        return interrupted_readings
 
     async def aclose(self) -> None:
         await self._assembly.aclose()
@@ -360,15 +369,27 @@ class LibraryService:
         await asyncio.to_thread(self._thumbnails.store, page.id, thumbnail)
 
     def reprocess_page(self, page_id: str) -> PageRecord:
-        """Queue the page for OCR again (its current outputs stay until replaced)."""
+        """Read the page again: a read page stays read and in its book until its re-read lands, and any other page is
+        queued for its reading (its current outputs stay until replaced)."""
+        page = self.require_page(page_id)
+        if is_read_again_by_a_reread(page):
+            self._request_reread(page)
+        else:
+            self._queue_for_reading_again(page)
+        self._work_queued()
+        return self.require_page(page_id)
+
+    def _request_reread(self, page: PageRecord) -> None:
+        if needs_new_reread_request(page.reread):
+            with self._catalog.open_transaction():
+                self._catalog.request_reread(page.id, self._clock.now())
+
+    def _queue_for_reading_again(self, page: PageRecord) -> None:
         with self._catalog.open_transaction():
-            page = self.require_page(page_id)
-            self._catalog.requeue_page(page_id)
+            self._catalog.requeue_page(page.id)
             self._touch(page.document_id)
             self._refresh_layout(page.document_id)
         self._assembly.schedule(page.document_id)
-        self._work_queued()
-        return self.require_page(page_id)
 
     def reorder_pages(self, document_id: str, page_ids: Sequence[str]) -> DocumentRecord:
         """Put the pages of the reading order in the given order.
@@ -436,20 +457,32 @@ class LibraryService:
             claim = self._catalog.claim_next_page()
             if claim is None:
                 return None
-            self._refresh_layout(claim.document_id)
+            if updates_its_document(claim):
+                self._refresh_layout(claim.document_id)
         return claim
 
     def locate_claimed_scan(self, claim: PageClaim) -> PurePath:
         return self._files.locate_scan(claim.slug, claim.key, claim.scan_ext)
 
     def release_page(self, claim: PageClaim) -> None:
-        self._end_attempt(claim, conclude_released_attempt(claim.attempts))
+        if claim.is_reread:
+            self._end_reread_attempt(claim, conclude_released_reread(claim.attempts))
+        else:
+            self._end_attempt(claim, conclude_released_attempt(claim.attempts))
 
     def fail_page(self, claim: PageClaim, message: str, *, retry: bool) -> bool:
         """Record a failed attempt; returns True if the page will be retried."""
+        if claim.is_reread:
+            reread_outcome = conclude_failed_reread(claim.attempts, message, is_retryable=retry)
+            self._end_reread_attempt(claim, reread_outcome)
+            return reread_outcome.is_retried
         outcome = conclude_failed_attempt(claim.attempts, message, is_retryable=retry)
         self._end_attempt(claim, outcome)
         return outcome.status == "queued"
+
+    def _end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> None:
+        with self._catalog.open_transaction():
+            self._catalog.end_reread_attempt(claim, outcome)
 
     def _end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> None:
         with self._catalog.open_transaction():
@@ -498,9 +531,8 @@ class LibraryService:
                     files=stored_reading.files,
                 )
                 with self._catalog.open_transaction():
-                    if not self._catalog.complete_page(claim, reading):
+                    if not self._record_reading(claim, reading):
                         return False
-                    self._touch(claim.document_id)
                     self._refresh_layout(claim.document_id)
             except asyncio.CancelledError:
                 self._documents_with_a_canceled_completion.add(claim.document_id)
@@ -511,6 +543,14 @@ class LibraryService:
                 await self._put_back_current_reading(claim, page)
                 raise
         self._assembly.schedule(claim.document_id)
+        return True
+
+    def _record_reading(self, claim: PageClaim, reading: NewReading) -> bool:
+        if claim.is_reread:
+            return self._catalog.complete_reread(claim, reading)
+        if not self._catalog.complete_page(claim, reading):
+            return False
+        self._touch(claim.document_id)
         return True
 
     async def _put_back_current_reading(self, claim: PageClaim, page: PageRecord) -> None:

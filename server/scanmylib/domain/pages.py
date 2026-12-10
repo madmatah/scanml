@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from . import timestamps
-from .records import OcrSummary, PageClaim, PageRecord
+from .records import OcrSummary, PageClaim, PageRecord, RereadState
 
 MAX_OCR_RETRIES = 3
 MIN_PAGE_NUMBER = 1
@@ -37,7 +37,11 @@ def conclude_released_attempt(attempt_count: int) -> AttemptOutcome:
 
 
 def is_claim_current(claim: PageClaim, page: PageRecord) -> bool:
-    return page.generation == claim.generation and page.status == "processing"
+    if page.generation != claim.generation:
+        return False
+    if claim.is_reread:
+        return page.status == "done" and page.reread is not None and page.reread.state is RereadState.READING
+    return page.status == "processing"
 
 
 def propose_page_keys(captured_at: datetime, page_id: str) -> tuple[str, ...]:

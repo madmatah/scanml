@@ -2,31 +2,40 @@
 by capture time, then by id; a list of ids comes in no particular order. A document or a page that does not exist reads
 as None. A slug is taken when a document has it, and a key when a page of the same document has it. The queue counts the
 pages in each status, zero for a status that no page has. Requeueing the interrupted pages queues again every page whose
-reading was under way, and returns how many there were. Storing a layout gives each page of the document its placement,
-which the layout holds for every one of them, and the document its summary. Adding a document records it as created and
-last updated at the moment given, touching it records the moment of its last update, and removing it removes its pages
-with it. Adding a page records it queued for reading, with the record of its scan, which a page of an older library
-lacks until its scan is in the store: recording a scan then gives such a page the record of its own, and keeps the
-rest of the page as it is. Updating a document or a page raises ValueError when its changes
+reading was under way, makes wait again every re-read request that was being read, under the moment it was requested,
+and returns how many pages it queued again and how many re-reads wait again. Storing a layout gives each page of the
+document its placement, which the layout holds for every one of them, and the document its summary. Adding a document
+records it as created and last updated at the moment given, touching it records the moment of its last update, and
+removing it removes its pages with it. Adding a page records it queued for reading, with the record of its scan, which a
+page of an older library lacks until its scan is in the store: recording a scan then gives such a page the record of its
+own, and keeps the rest of the page as it is. Updating a document or a page raises ValueError when its changes
 hold no field, and otherwise sets the fields they hold, at least one, and keeps the others; a manual number of None
 clears the page's. Setting the positions of pages gives each its own, None clearing it, and clearing those of a document
 returns how many of its pages had one. Claiming takes the queued page uploaded first, then the one of smallest id, marks
-it as being read, and returns its claim, or None when no page is queued. A claim is current while its page is being read
-under the claim's generation: only then does ending its attempt record the outcome, or completing its page record its
-reading, and each says whether it did. Completing a page records the reading with its files, makes it the page's
-current reading, and marks the page read, with its attempts cleared and, as its own, the reading's detected numbers and
-summary: all of it together, or nothing when the claim is no longer current. Adopting a reading records, with its
-files, the reading that the OCR output of a page of an older library already is, and makes it the page's current
-reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its summary
-included, and a reading whose rotation or summary is unknown is recorded without one. A reading that does not exist
-reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current one
-and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads alone,
-with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues it
-for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
-current; it keeps its current reading. A
-transaction's changes take effect together when its block ends, or none of them when it raises, and a transaction
-opened inside another joins it. The catalog is called from the event loop's thread only, and nothing is awaited inside
-a transaction, so that a transaction is atomic for the other coroutines.
+it as being read, and returns its claim; when no page is queued, it takes the waiting re-read request made first, then
+the one of the smallest page id, marks it as being read, and returns the claim of a re-read, with the page's generation
+and the request's attempts; and it returns None when neither is there. A claim is current while its page is being read
+under the claim's generation, and a re-read's claim while its page is read, under the claim's generation, and its
+request is being read: only then does ending its attempt record the outcome, or completing its page or its re-read
+record its reading, and each says whether it did. Completing a page records the reading with its files, makes it the
+page's current reading, and marks the page read, with its attempts cleared and, as its own, the reading's detected
+numbers and summary: all of it together, or nothing when the claim is no longer current. Completing a re-read records
+the reading with its files and makes it the page's current reading, with its detected numbers and summary as the page's
+own, and deletes the request: all of it together, or nothing when the claim is no longer current, and the page's status,
+error and attempts stay as they are. Ending a re-read's attempt records its request's state, attempts and error, and
+leaves its page as it is. Requesting a re-read of a page makes its request wait under the moment given, with its
+attempts and error cleared, in place of the request it had. A request goes with its page. Adopting a reading records,
+with its files, the reading that the OCR output of a page of an older library already is, and makes it the page's
+current reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its
+summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading that does not
+exist reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current
+one and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads
+alone, with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues
+it for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
+current, and deletes its re-read request; it keeps its current reading. A transaction's changes take effect together
+when its block ends, or none of them when it raises, and a transaction opened inside another joins it. The catalog is
+called from the event loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic
+for the other coroutines.
 
 Two ports share this contract, so that each holds only what its client calls.
 """
@@ -54,6 +63,7 @@ from ..domain.records import (
     ReadingRecord,
     ScanRecord,
 )
+from ..domain.rereads import RereadOutcome
 from .scan_images import ScanInfo
 
 
@@ -63,6 +73,12 @@ class QueueCounts:
     processing_count: int
     error_count: int
     done_count: int
+
+
+@dataclass(frozen=True)
+class InterruptedReadings:
+    requeued_page_count: int
+    waiting_again_reread_count: int
 
 
 @dataclass(frozen=True)
@@ -101,7 +117,7 @@ class Catalog(Protocol):
     def list_page_ids(self, document_id: str) -> list[str]: ...
     def is_key_taken(self, document_id: str, key: str) -> bool: ...
     def count_queue(self) -> QueueCounts: ...
-    def requeue_interrupted_pages(self) -> int: ...
+    def requeue_interrupted_pages(self) -> InterruptedReadings: ...
     def store_layout(self, document_id: str, placements: Mapping[str, Placement], summary: LayoutSummary) -> None: ...
     def add_document(self, document_id: str, slug: str, document: NewDocument, created_at: datetime) -> None: ...
     def update_document(self, document_id: str, changes: DocumentChanges) -> None: ...
@@ -115,6 +131,9 @@ class Catalog(Protocol):
     def claim_next_page(self) -> PageClaim | None: ...
     def end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> bool: ...
     def complete_page(self, claim: PageClaim, reading: NewReading) -> bool: ...
+    def request_reread(self, page_id: str, requested_at: datetime) -> None: ...
+    def end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool: ...
+    def complete_reread(self, claim: PageClaim, reading: NewReading) -> bool: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_current_readings(self, document_id: str) -> list[ReadingRecord]: ...
     def requeue_page(self, page_id: str) -> None: ...

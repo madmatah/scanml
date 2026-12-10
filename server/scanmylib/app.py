@@ -89,7 +89,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
             clock,
             interval_seconds=settings.database_copy_interval_seconds,
         )
-        requeued = library.start()
+        interrupted_readings = library.start()
 
         def start_reading_pages() -> None:
             ocr_loop.start()
@@ -104,11 +104,13 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
             settings=http_api_settings, library=library, access=access, ocr=ocr_engine, previews=HtmlPreviews()
         )
         log.info(
-            "ScanMyLib %s: library %s, OCR socket %s, %d interrupted page(s) re-queued",
+            "ScanMyLib %s: library %s, OCR socket %s, %d interrupted page(s) re-queued, %d interrupted re-read(s)"
+            " waiting again",
             __version__,
             settings.library_dir,
             settings.ocr_socket,
-            requeued,
+            interrupted_readings.requeued_page_count,
+            interrupted_readings.waiting_again_reread_count,
         )
         try:
             yield

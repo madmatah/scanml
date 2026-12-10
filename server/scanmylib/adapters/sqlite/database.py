@@ -1,4 +1,5 @@
-"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, their readings, web sessions.
+"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, their readings and re-read requests, web
+sessions.
 
 The connection is only used from the event loop thread (sqlite3 enforces
 it), and no coroutine awaits inside a transaction, so every transaction is
@@ -19,7 +20,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BUSY_TIMEOUT_MILLISECONDS = 5000
 
 _SCHEMA = """
@@ -122,6 +123,19 @@ CREATE TABLE sessions (
     created_at         TEXT NOT NULL,
     expires_ts         REAL NOT NULL
 );
+
+-- A read page's request to be read again: the page stays read, and in its book, until its new reading lands, which
+-- deletes the request.
+CREATE TABLE rereads (
+    page_id       TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+    state         TEXT NOT NULL CHECK (state IN ('waiting', 'reading', 'failed')),
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    error         TEXT,
+    -- orders the waiting requests:
+    requested_ts  REAL NOT NULL
+);
+
+CREATE INDEX rereads_by_state ON rereads (state, requested_ts);
 """
 
 #: Upgrade from schema version N to N + 1 (computed columns are filled by
@@ -161,6 +175,17 @@ CREATE TABLE reading_files (
     size_bytes  INTEGER NOT NULL,
     PRIMARY KEY (reading_id, path)
 );
+""",
+    # Re-read requests, none until a read page is asked to be read again.
+    3: """
+CREATE TABLE rereads (
+    page_id       TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+    state         TEXT NOT NULL CHECK (state IN ('waiting', 'reading', 'failed')),
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    error         TEXT,
+    requested_ts  REAL NOT NULL
+);
+CREATE INDEX rereads_by_state ON rereads (state, requested_ts);
 """,
 }
 

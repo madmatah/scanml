@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ...domain.readings import EngineIdentity, ReadingsSummary
-from ...domain.records import DocumentRecord, PageRecord
+from ...domain.records import DocumentRecord, PageRecord, RereadRequest, RereadState
 
 _OCR_FIELDS = ("engine", "duration_s", "at", "images", "chars")
 
@@ -64,9 +64,14 @@ def page_json(page: PageRecord) -> dict[str, object]:
         "height": height,
         "ocr": {name: page.ocr.get(name) for name in _OCR_FIELDS} if done and page.ocr else None,
         "reading_engine": None if page.reading_engine is None else _engine_identity_json(page.reading_engine),
+        "reread": None if page.reread is None else _reread_json(page.reread),
         "thumb_url": f"/api/pages/{page.id}/thumb",
         "image_url": f"/api/pages/{page.id}/image",
     }
+
+
+def _reread_json(request: RereadRequest) -> dict[str, object]:
+    return {"state": request.state.value, "error": request.error if request.state is RereadState.FAILED else None}
 
 
 def _engine_identity_json(identity: EngineIdentity) -> dict[str, object]:

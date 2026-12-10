@@ -25,6 +25,7 @@ from scanmylib.adapters.sqlite.database import SCHEMA_VERSION, Database, is_data
 from scanmylib.app import create_app
 from scanmylib.config import Settings
 from scanmylib.devtools.fake_ocr import FakeOcrServer
+from scanmylib.domain.pages import MAX_OCR_RETRIES
 from support import AUTH, TOKEN
 from version_2_library import VERSION_2_PAGE_COLUMNS, VERSION_2_SCHEMA
 
@@ -235,6 +236,218 @@ def make_version_2_database(path: Path) -> None:
         insert_version_2_rows(connection.execute)
 
 
+# The schema of version 3, as created by the api before the re-read requests (verbatim).
+VERSION_3_SCHEMA = """
+CREATE TABLE documents (
+    id          TEXT PRIMARY KEY,
+    slug        TEXT NOT NULL UNIQUE,
+    title       TEXT NOT NULL,
+    author      TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL CHECK (kind IN ('book', 'document')),
+    notes       TEXT NOT NULL DEFAULT '',
+    unwarp      INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    updated_ts  REAL NOT NULL,
+    -- computed from the pages by ordering.compute_layout (JSON):
+    -- {"stats": {...}, "coverage": {...}, "cover_page_id": ..., "pages_in_document": n}
+    layout      TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE pages (
+    id               TEXT PRIMARY KEY,
+    document_id      TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    key              TEXT NOT NULL,
+    scan_ext         TEXT NOT NULL,
+    session_id       TEXT,
+    seq              INTEGER,
+    captured_at      TEXT NOT NULL,
+    captured_ts      REAL NOT NULL,
+    uploaded_at      TEXT NOT NULL,
+    uploaded_ts      REAL NOT NULL,
+    width            INTEGER NOT NULL,
+    height           INTEGER NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('queued', 'processing', 'done', 'error')),
+    error            TEXT,
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    -- bumped each time the page is queued again, so that a result computed
+    -- for an outdated request (old rotation, deleted page...) is discarded
+    generation       INTEGER NOT NULL DEFAULT 0,
+    rotation         INTEGER NOT NULL DEFAULT 0 CHECK (rotation IN (0, 90, 180, 270)),
+    excluded         INTEGER NOT NULL DEFAULT 0,
+    hint_number      INTEGER,
+    manual_number    INTEGER,
+    detected_numbers TEXT NOT NULL DEFAULT '[]',
+    ocr              TEXT,
+    -- place on the number line chosen by the user (page n at n, roman front
+    -- matter v at v - 10000), set by PUT /api/documents/{id}/order:
+    position         REAL,
+    -- computed by ordering.compute_layout:
+    number           INTEGER,
+    number_end       INTEGER,
+    front_matter     INTEGER NOT NULL DEFAULT 0,
+    number_source    TEXT,
+    page_label       TEXT,
+    duplicate_of     TEXT,
+    in_document      INTEGER NOT NULL DEFAULT 0,
+    placement        TEXT,
+    rank             INTEGER NOT NULL DEFAULT 0,
+    -- null until the page's scan is in the store:
+    scan_sha256      TEXT,
+    scan_size_bytes  INTEGER,
+    -- the page's current reading, null until one is in the store:
+    reading_id       TEXT REFERENCES readings(id) ON DELETE SET NULL,
+    UNIQUE (document_id, key)
+);
+
+CREATE INDEX pages_by_document ON pages (document_id, rank);
+CREATE INDEX pages_by_status ON pages (status, uploaded_ts);
+CREATE INDEX pages_by_reading ON pages (reading_id);
+
+-- One OCR result of a page, whose files the store keeps and which never changes once written.
+CREATE TABLE readings (
+    id                       TEXT PRIMARY KEY,
+    page_id                  TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    -- what the result declares of its engine, each null when it declares none:
+    engine_name              TEXT,
+    engine_model             TEXT,
+    engine_pipeline_version  TEXT,
+    -- the page's rotation when it was read, null when unknown:
+    rotation                 INTEGER CHECK (rotation IN (0, 90, 180, 270)),
+    detected_numbers         TEXT NOT NULL DEFAULT '[]',
+    summary                  TEXT,
+    created_at               TEXT NOT NULL,
+    created_ts               REAL NOT NULL
+);
+
+CREATE INDEX readings_by_page ON readings (page_id);
+
+CREATE TABLE reading_files (
+    reading_id  TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+    -- relative to the reading's folder in the store:
+    path        TEXT NOT NULL,
+    sha256      TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    PRIMARY KEY (reading_id, path)
+);
+
+CREATE TABLE sessions (
+    id_hash            TEXT PRIMARY KEY,
+    token_fingerprint  TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    expires_ts         REAL NOT NULL
+);
+"""
+
+VERSION_3_DOCUMENT_ID = "6f3c0000-0000-4000-8000-000000000001"
+VERSION_3_PAGE_COLUMNS = "id, status, error, attempts, generation, rotation, reading_id, uploaded_ts"
+FAILED_READING_ERROR = "The engine stopped before the end of this page."
+
+
+class Version3Page(NamedTuple):
+    id: str
+    status: str
+    error: str | None
+    attempts: int
+    rotation: int
+    reading_id: str | None
+    reading_rotation: int | None
+    uploaded_ts: float
+
+
+def make_version_3_page(
+    number: int,
+    status: str,
+    *,
+    rotation: int,
+    reading_rotation: int | None,
+    is_read: bool = True,
+    attempts: int = 0,
+    error: str | None = None,
+) -> Version3Page:
+    return Version3Page(
+        id=f"0c000000-0000-4000-8000-{number:012d}",
+        status=status,
+        error=error,
+        attempts=attempts,
+        rotation=rotation,
+        reading_id=f"7c000000-0000-4000-8000-{number:012d}" if is_read else None,
+        reading_rotation=reading_rotation,
+        uploaded_ts=1792000060.0 + number,
+    )
+
+
+QUEUED_TO_BE_READ_AGAIN = make_version_3_page(1, "queued", rotation=90, reading_rotation=90, attempts=1)
+BEING_READ_AGAIN = make_version_3_page(2, "processing", rotation=0, reading_rotation=0)
+FAILED_TO_BE_READ_AGAIN = make_version_3_page(
+    3, "error", rotation=180, reading_rotation=180, attempts=MAX_OCR_RETRIES + 1, error=FAILED_READING_ERROR
+)
+QUEUED_AFTER_ITS_ROTATION_CHANGED = make_version_3_page(4, "queued", rotation=270, reading_rotation=0)
+QUEUED_WITH_A_READING_OF_UNKNOWN_ROTATION = make_version_3_page(5, "queued", rotation=0, reading_rotation=None)
+QUEUED_NEVER_READ = make_version_3_page(6, "queued", rotation=0, reading_rotation=None, is_read=False)
+VERSION_3_PAGES = [
+    QUEUED_TO_BE_READ_AGAIN,
+    BEING_READ_AGAIN,
+    FAILED_TO_BE_READ_AGAIN,
+    QUEUED_AFTER_ITS_ROTATION_CHANGED,
+    QUEUED_WITH_A_READING_OF_UNKNOWN_ROTATION,
+    QUEUED_NEVER_READ,
+]
+PAGES_READ_AGAIN = [QUEUED_TO_BE_READ_AGAIN, BEING_READ_AGAIN, FAILED_TO_BE_READ_AGAIN]
+PAGES_NOT_READ_AGAIN = [
+    QUEUED_AFTER_ITS_ROTATION_CHANGED,
+    QUEUED_WITH_A_READING_OF_UNKNOWN_ROTATION,
+    QUEUED_NEVER_READ,
+]
+
+
+def make_version_3_database(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.executescript(f"BEGIN IMMEDIATE; {VERSION_3_SCHEMA} PRAGMA user_version = 3; COMMIT;")
+        connection.execute(
+            "INSERT INTO documents (id, slug, title, author, kind, created_at, updated_at, updated_ts)"
+            " VALUES (?, 'example-book', 'Example Book', 'Jane Doe', 'book', '2026-10-12T20:00:00+02:00',"
+            " '2026-10-12T20:10:00+02:00', 1792000000.0)",
+            (VERSION_3_DOCUMENT_ID,),
+        )
+        for seq, page in enumerate(VERSION_3_PAGES):
+            connection.execute(
+                "INSERT INTO pages (id, document_id, key, scan_ext, seq, captured_at, captured_ts, uploaded_at,"
+                " uploaded_ts, width, height, status, error, attempts, generation, rotation, rank, reading_id)"
+                " VALUES (?, ?, ?, 'jpg', ?, '2026-10-12T20:00:00+02:00', 1792000000.0, '2026-10-12T20:01:00+02:00',"
+                " ?, 1200, 1600, ?, ?, ?, 1, ?, ?, ?)",
+                (
+                    page.id,
+                    VERSION_3_DOCUMENT_ID,
+                    make_key(seq, page.id),
+                    seq,
+                    page.uploaded_ts,
+                    page.status,
+                    page.error,
+                    page.attempts,
+                    page.rotation,
+                    seq,
+                    page.reading_id,
+                ),
+            )
+            if page.reading_id is not None:
+                connection.execute(
+                    "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
+                    " created_at, created_ts) VALUES (?, ?, 'fake-ocr', 'FakeOCR', '1', ?,"
+                    " '2026-10-12T20:05:00+02:00', 1792000300.0)",
+                    (page.reading_id, page.id, page.reading_rotation),
+                )
+
+
+def read_reread_requests(path: Path) -> list[tuple[object, ...]]:
+    with closing(sqlite3.connect(path)) as connection:
+        return connection.execute(
+            "SELECT page_id, state, attempts, error, requested_ts FROM rereads ORDER BY page_id"
+        ).fetchall()
+
+
 def read_rows(path: Path, table: str, columns: str) -> list[tuple[object, ...]]:
     with closing(sqlite3.connect(path)) as connection:
         query = f"SELECT {columns} FROM {table} ORDER BY id"  # noqa: S608 (names from this file's constants, no outside text)
@@ -314,6 +527,13 @@ class UpgradedFromVersion2(NamedTuple):
     backup_path: Path
     page_rows_before: list[tuple[object, ...]]
     document_rows_before: list[tuple[object, ...]]
+
+
+class UpgradedFromVersion3(NamedTuple):
+    path: Path
+    fresh_path: Path
+    backup_path: Path
+    page_rows_before: list[tuple[object, ...]]
 
 
 class Opening(NamedTuple):
@@ -530,6 +750,79 @@ class TestTheSqliteDatabase:
                 assert read_page_columns(upgraded_database.backup_path).isdisjoint(
                     {"scan_sha256", "scan_size_bytes", "reading_id"}
                 )
+
+        class TestWhenTheFileHoldsAVersion3Database:
+            @pytest.fixture
+            def upgraded_database(self, tmp_path: Path) -> UpgradedFromVersion3:
+                path = tmp_path / "scanmylib.db"
+                make_version_3_database(path)
+                page_rows_before = read_rows(path, "pages", VERSION_3_PAGE_COLUMNS)
+                Database(path).close()
+                fresh_path = tmp_path / "fresh.db"
+                Database(fresh_path).close()
+                return UpgradedFromVersion3(
+                    path=path,
+                    fresh_path=fresh_path,
+                    backup_path=tmp_path / "scanmylib.db.v3.bak",
+                    page_rows_before=page_rows_before,
+                )
+
+            def test_should_bring_it_to_the_current_schema_version_4(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 4
+
+            def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion3) -> None:
+                assert read_columns_indexes_and_foreign_keys(
+                    upgraded_database.path
+                ) == read_columns_indexes_and_foreign_keys(upgraded_database.fresh_path)
+
+            def test_should_make_a_waiting_re_read_of_each_page_queued_or_being_read_again_under_its_own_rotation(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                requests = read_reread_requests(upgraded_database.path)
+                waiting_requests = [request for request in requests if request[1] == "waiting"]
+                assert waiting_requests == [
+                    (page.id, "waiting", page.attempts, None, page.uploaded_ts)
+                    for page in (QUEUED_TO_BE_READ_AGAIN, BEING_READ_AGAIN)
+                ]
+
+            def test_should_make_a_failed_re_read_that_keeps_the_error_and_the_attempts_of_a_page_that_failed(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                requests = read_reread_requests(upgraded_database.path)
+                failed_requests = [request for request in requests if request[1] == "failed"]
+                page = FAILED_TO_BE_READ_AGAIN
+                assert failed_requests == [(page.id, "failed", page.attempts, FAILED_READING_ERROR, page.uploaded_ts)]
+
+            def test_should_put_the_pages_read_again_back_in_their_book_as_read_with_their_current_reading(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                page_rows = read_rows(upgraded_database.path, "pages", VERSION_3_PAGE_COLUMNS)
+                read_again_ids = {page.id for page in PAGES_READ_AGAIN}
+                assert [row for row in page_rows if row[0] in read_again_ids] == [
+                    (page.id, "done", None, 0, 1, page.rotation, page.reading_id, page.uploaded_ts)
+                    for page in PAGES_READ_AGAIN
+                ]
+
+            def test_should_leave_a_page_queued_by_a_rotation_by_an_unknown_one_or_never_read_as_it_was(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                page_rows = read_rows(upgraded_database.path, "pages", VERSION_3_PAGE_COLUMNS)
+                other_ids = {page.id for page in PAGES_NOT_READ_AGAIN}
+                rows_before = [row for row in upgraded_database.page_rows_before if row[0] in other_ids]
+                assert (len(rows_before), [row for row in page_rows if row[0] in other_ids]) == (3, rows_before)
+
+            def test_should_keep_a_copy_of_the_version_3_database_for_the_previous_api_version(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                assert read_user_version(upgraded_database.backup_path) == 3
+
+            def test_should_keep_the_pages_of_the_copy_as_the_previous_api_version_left_them(
+                self, upgraded_database: UpgradedFromVersion3
+            ) -> None:
+                page_rows = read_rows(upgraded_database.backup_path, "pages", VERSION_3_PAGE_COLUMNS)
+                assert page_rows == upgraded_database.page_rows_before
 
         class TestWhenTheUpgradeFails:
             @pytest.fixture

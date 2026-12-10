@@ -36,6 +36,8 @@ const pageBody = (): Record<string, unknown> => {
     width: 1011,
     height: 800,
     ocr: readingBody(),
+    reading_engine: { name: 'example-engine', model: 'ExampleOCR-1.8', pipeline_version: 'v1.8' },
+    reread: null,
     thumb_url: `/api/pages/${SAMPLE_PAGE_ID}/thumb`,
     image_url: `/api/pages/${SAMPLE_PAGE_ID}/image`,
     markdown: 'Example text.',
@@ -72,6 +74,8 @@ const DECODED_PAGE: PageDetails = {
     illustrationCount: 2,
     characterCount: 1234,
   },
+  readingEngine: { name: 'example-engine', model: 'ExampleOCR-1.8', pipelineVersion: 'v1.8' },
+  reread: null,
   imageUrl: `/api/pages/${SAMPLE_PAGE_ID}/image`,
   markdown: 'Example text.',
 };
@@ -126,6 +130,63 @@ describe('The page details decoder', () => {
           illustrationCount: null,
           characterCount: null,
         });
+      });
+    });
+
+    describe('When the read page waits for its re-read', () => {
+      let page: PageDetails;
+      beforeEach(() => {
+        page = decodePageDetails({ ...pageBody(), reread: { state: 'waiting', error: null } });
+      });
+
+      it('should give its re-read as waiting, with no error', () => {
+        assert.deepEqual(page.reread, { state: 'waiting', error: null });
+      });
+    });
+
+    describe('When the re-read of the read page failed', () => {
+      const error = 'The engine stopped before the end of this page.';
+      let page: PageDetails;
+      beforeEach(() => {
+        page = decodePageDetails({ ...pageBody(), reread: { state: 'failed', error } });
+      });
+
+      it('should give its re-read as failed, with the reason the api gives', () => {
+        assert.deepEqual(page.reread, { state: 'failed', error });
+      });
+    });
+
+    describe('When the page has no reading yet', () => {
+      let page: PageDetails;
+      beforeEach(() => {
+        page = decodePageDetails({ ...pageBody(), status: 'queued', ocr: null, reading_engine: null });
+      });
+
+      it('should give no engine for its reading', () => {
+        assert.equal(page.readingEngine, null);
+      });
+    });
+
+    describe('When the reading names only some parts of its engine', () => {
+      let page: PageDetails;
+      beforeEach(() => {
+        const readingEngine = { name: null, model: 'ExampleOCR-1.6', pipeline_version: null };
+        page = decodePageDetails({ ...pageBody(), reading_engine: readingEngine });
+      });
+
+      it('should keep the absence of the others', () => {
+        assert.deepEqual(page.readingEngine, { name: null, model: 'ExampleOCR-1.6', pipelineVersion: null });
+      });
+    });
+
+    describe('When the re-read is in a state this UI does not know', () => {
+      let act: () => PageDetails;
+      beforeEach(() => {
+        act = () => decodePageDetails({ ...pageBody(), reread: { state: 'paused', error: null } });
+      });
+
+      it('should refuse it, naming the state, so that no notice says what the api did not', () => {
+        assert.throws(act, { name: 'ResponseShapeError', message: "The api's answer holds no valid reread.state" });
       });
     });
 

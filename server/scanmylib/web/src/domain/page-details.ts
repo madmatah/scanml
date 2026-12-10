@@ -1,4 +1,14 @@
 import type { PageSummary } from './document-details.ts';
+import type { EngineIdentity } from './reading-engines.ts';
+
+export const REREAD_STATES = ['waiting', 'reading', 'failed'] as const;
+
+export type RereadState = (typeof REREAD_STATES)[number];
+
+export interface PageReread {
+  readonly state: RereadState;
+  readonly error: string | null;
+}
 
 export interface PageReading {
   readonly engine: string | null;
@@ -32,6 +42,8 @@ export interface PageDetails {
   readonly width: number;
   readonly height: number;
   readonly reading: PageReading | null;
+  readonly readingEngine: EngineIdentity | null;
+  readonly reread: PageReread | null;
   readonly imageUrl: string;
   readonly markdown: string;
 }
@@ -52,6 +64,11 @@ const HIGHEST_PAGE_NUMBER = 9999;
 // The api reads the text of a page in the background: until it is done, the page changes on its own.
 export const isBeingRead = (status: string): boolean => {
   return status === 'queued' || status === 'processing';
+};
+
+export const hasPendingReading = (page: PageDetails): boolean => {
+  const isRereadPending = page.reread !== null && page.reread.state !== 'failed';
+  return isBeingRead(page.status) || isRereadPending;
 };
 
 // The pages around this one in the document's order, which the api lists as its reading order.

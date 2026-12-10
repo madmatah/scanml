@@ -1,4 +1,5 @@
 import type { PageDetails } from './page-details.ts';
+import { sampleEngine } from './reading-engines.test-support.ts';
 
 export const SAMPLE_PAGE_ID = 'de215798-031a-4b20-a867-49c12e3baabe';
 export const SAMPLE_DOCUMENT_ID = '95bbeb79-4351-432f-a53c-d3658892ff50';
@@ -34,6 +35,8 @@ export const samplePageDetails = (changes: Partial<PageDetails> = {}): PageDetai
       illustrationCount: 2,
       characterCount: 1234,
     },
+    readingEngine: sampleEngine(),
+    reread: null,
     imageUrl: `/api/pages/${SAMPLE_PAGE_ID}/image`,
     markdown: 'Example text.',
     ...changes,

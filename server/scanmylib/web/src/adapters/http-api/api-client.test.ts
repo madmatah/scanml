@@ -108,6 +108,8 @@ const pageBody = (): Record<string, unknown> => {
     width: 800,
     height: 1011,
     ocr: null,
+    reading_engine: null,
+    reread: null,
     image_url: `/api/pages/${PAGE_ID}/image`,
     markdown: '',
   };

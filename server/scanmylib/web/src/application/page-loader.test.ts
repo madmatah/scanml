@@ -188,6 +188,97 @@ describe('The page loader', () => {
       });
     });
 
+    describe('When the read page waits for its re-read', () => {
+      const waitingReread = { state: 'waiting', error: null } as const;
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        void arrangement.loader.load();
+        await arrangement.pageReads.calls[0]?.answer(samplePageDetails({ reread: waitingReread }));
+        await arrangement.documentReads.calls[0]?.answer(documentWith('Math Notes'));
+        await arrangement.htmlReads.calls[0]?.answer(SANITIZED_HTML);
+      });
+
+      it('should read it again a few seconds later, so that its new reading shows once it lands', () => {
+        assert.deepEqual(arrangement.scheduler.pendingDelaysMilliseconds(), [REFRESH_INTERVAL_MILLISECONDS]);
+      });
+
+      describe('When its new reading has landed at the refresh', () => {
+        beforeEach(async () => {
+          arrangement.scheduler.runPending();
+          await settle();
+          await showReadPage(arrangement, 1, 'Example text, read again.');
+        });
+
+        it('should not refresh it any more, since nothing changes', () => {
+          assert.deepEqual(arrangement.scheduler.pendingDelaysMilliseconds(), []);
+        });
+
+        it('should read the HTML of its new text', () => {
+          assert.equal(arrangement.htmlReads.calls.length, 2);
+        });
+      });
+
+      describe('When its new reading has landed at the refresh but the HTML of its new text cannot be read', () => {
+        beforeEach(async () => {
+          arrangement.scheduler.runPending();
+          await settle();
+          await arrangement.pageReads.calls[1]?.answer(samplePageDetails({ markdown: 'Example text, read again.' }));
+          await arrangement.documentReads.calls[1]?.answer(documentWith('Math Notes'));
+          await arrangement.htmlReads.calls[1]?.fail(new NetworkError());
+        });
+
+        it('should read it again a few seconds later, since the screen still shows it waiting', () => {
+          assert.deepEqual(arrangement.scheduler.pendingDelaysMilliseconds(), [REFRESH_INTERVAL_MILLISECONDS]);
+        });
+
+        describe('When the next refresh reads it whole', () => {
+          beforeEach(async () => {
+            arrangement.scheduler.runPending();
+            await settle();
+            await showReadPage(arrangement, 2, 'Example text, read again.');
+          });
+
+          it('should show its new reading', () => {
+            assert.deepEqual(phasesOf(arrangement.loads), ['Example text.', 'Example text, read again.']);
+          });
+        });
+      });
+
+      describe('When its re-read still waits at the refresh', () => {
+        beforeEach(async () => {
+          arrangement.scheduler.runPending();
+          await settle();
+          await arrangement.pageReads.calls[1]?.answer(samplePageDetails({ reread: waitingReread }));
+          await arrangement.documentReads.calls[1]?.answer(documentWith('Math Notes'));
+        });
+
+        it('should show it again with the HTML it read, since its text has not changed', () => {
+          assert.deepEqual(
+            {
+              htmlReadCount: arrangement.htmlReads.calls.length,
+              sanitizedHtml: arrangement.loads.map((load) => (load.phase === 'loaded' ? load.sanitizedHtml : null)),
+            },
+            { htmlReadCount: 1, sanitizedHtml: [SANITIZED_HTML, SANITIZED_HTML] },
+          );
+        });
+      });
+
+      describe('When its re-read failed at the refresh', () => {
+        beforeEach(async () => {
+          arrangement.scheduler.runPending();
+          await settle();
+          const failedReread = { state: 'failed', error: 'The engine stopped.' } as const;
+          await arrangement.pageReads.calls[1]?.answer(samplePageDetails({ reread: failedReread }));
+          await arrangement.documentReads.calls[1]?.answer(documentWith('Math Notes'));
+        });
+
+        it('should not refresh it any more, since it waits for the user to try again', () => {
+          assert.deepEqual(arrangement.scheduler.pendingDelaysMilliseconds(), []);
+        });
+      });
+    });
+
     describe('When the first load fails', () => {
       const failure = new ApiError(SERVER_ERROR, 'storage unavailable');
       let arrangement: Arrangement;

@@ -1,6 +1,7 @@
 import type { DocumentDetails, DocumentWithPages, PageSummary } from '../../domain/document-details.ts';
-import type { DocumentReadings, EngineIdentity, EngineReadings } from '../../domain/reading-engines.ts';
+import type { DocumentReadings, EngineReadings } from '../../domain/reading-engines.ts';
 import { readDocumentSummary } from './document-summary-decoder.ts';
+import { readEngineIdentity, readNullableEngineIdentity } from './engine-identity-decoder.ts';
 import { type ResponseFields, readResponseFields } from './response-fields.ts';
 
 const readDocumentDetails = (document: ResponseFields): DocumentDetails => {
@@ -11,19 +12,6 @@ const readDocumentDetails = (document: ResponseFields): DocumentDetails => {
     unwarp: document.boolean('unwarp'),
     folder: document.string('folder'),
   };
-};
-
-const readEngineIdentity = (engine: ResponseFields): EngineIdentity => {
-  return {
-    name: engine.nullableString('name'),
-    model: engine.nullableString('model'),
-    pipelineVersion: engine.nullableString('pipeline_version'),
-  };
-};
-
-const readNullableEngineIdentity = (holder: ResponseFields, name: string): EngineIdentity | null => {
-  const engine = holder.nullableObject(name);
-  return engine === null ? null : readEngineIdentity(engine);
 };
 
 const readEngineReadings = (entry: ResponseFields): EngineReadings => {

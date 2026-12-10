@@ -33,6 +33,7 @@ from ..domain.pages import (
     AttemptOutcome,
     conclude_failed_attempt,
     conclude_released_attempt,
+    is_claim_current,
     propose_page_keys,
     summarize_ocr,
 )
@@ -464,7 +465,7 @@ class LibraryService:
         """Store an OCR result; returns False if the page changed meanwhile (result dropped)."""
         async with self._lock(claim.document_id):
             page = self.get_page(claim.page_id)
-            if page is None or page.generation != claim.generation or page.status != "processing":
+            if page is None or not is_claim_current(claim, page):
                 return False
             address = ReadingAddress(claim.document_id, claim.page_id, build_reading_id(secrets.token_bytes(16)))
             stored_reading = await asyncio.to_thread(

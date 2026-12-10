@@ -234,6 +234,12 @@ current reading, the one its document's folder shows, and the readings that no p
 unnamed, in a place on the disk that emptying the trash does not free. An adopted reading takes the detected numbers,
 the summary and the rotation of the restored row, which may describe an earlier reading than the one adopted: a page
 read again between the backup of the database and the rollback keeps its newer text with them, until it is read again.
+An api refuses a database of a newer schema version than its own ("unsupported database schema version"), so a
+rollback to an older api always puts back a database of that api's version: the backup of the state that
+`scripts/deploy.sh` took right before the restart, or the copy that the upgrade saved, such as `scanmylib.db.v3.bak`
+for the upgrade to the re-read requests. Every change made to the database after that backup is lost with it, the
+re-read requests included: a page that the upgrade brought back to its book, since the older api had queued it to be
+read again, is queued or in error again, as the older api left it.
 
 `<key>` = `<captured_at as YYYYMMDD-HHMMSS>_<first 8 hex chars of page_id>` — stable, sorts by capture time.
 

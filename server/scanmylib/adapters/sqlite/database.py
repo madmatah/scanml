@@ -176,7 +176,10 @@ CREATE TABLE reading_files (
     PRIMARY KEY (reading_id, path)
 );
 """,
-    # Re-read requests, none until a read page is asked to be read again.
+    # Re-read requests. An older api read a page again by queuing it with its current reading kept, so a page queued,
+    # being read or failed whose current reading was read under its own rotation was being read again: it goes back to
+    # its book, with a request that waits or failed. The older api recorded no moment of its request, so the page's
+    # upload stands for it. A page queued by a change of rotation, or whose reading's rotation is unknown, stays queued.
     3: """
 CREATE TABLE rereads (
     page_id       TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
@@ -186,6 +189,15 @@ CREATE TABLE rereads (
     requested_ts  REAL NOT NULL
 );
 CREATE INDEX rereads_by_state ON rereads (state, requested_ts);
+INSERT INTO rereads (page_id, state, attempts, error, requested_ts)
+    SELECT pages.id, 'waiting', pages.attempts, NULL, pages.uploaded_ts
+    FROM pages JOIN readings ON readings.id = pages.reading_id
+    WHERE pages.status IN ('queued', 'processing') AND readings.rotation = pages.rotation;
+INSERT INTO rereads (page_id, state, attempts, error, requested_ts)
+    SELECT pages.id, 'failed', pages.attempts, pages.error, pages.uploaded_ts
+    FROM pages JOIN readings ON readings.id = pages.reading_id
+    WHERE pages.status = 'error' AND readings.rotation = pages.rotation;
+UPDATE pages SET status = 'done', error = NULL, attempts = 0 WHERE id IN (SELECT page_id FROM rereads);
 """,
 }
 

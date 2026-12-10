@@ -95,12 +95,19 @@ tree. The scripts of `scripts/` are tools: their logic lives in `scripts/lib/`, 
     a file. So no other code compares contents to remove a name: a publication sends such a copy to the trash.
 
   The api's own files in `LIBRARY_DIR/.database-copies/`, the folder of the database's copies, which holds no
-  document, go without the trash in two cases only, each matched by its exact name at the folder's top level and never
-  reached through a symbolic link, since the api wrote them and neither holds what no other file does:
+  document, go without the trash in three cases only, each matched by its exact name at the folder's top level and
+  never reached through a symbolic link, since the api wrote them and, while the database stays the one they copy,
+  none holds what the copies it keeps do not:
   - **the unfinished copy at its aside name, `unfinished-copy.partial`,** which a stopped api left there, or which a
     copy that failed discards: it is no copy yet;
   - **a copy that a newer copy replaces under the same name,** when both are taken within the same second: the newer
-    holds all the older held.
+    holds all the older held;
+  - **the api's own older copies of the database,** named by the copies' exact pattern,
+    `scanmylib-<YYYYMMDD>T<HHMMSS>Z.db`, which its retention removes after each copy it keeps, all but the copy just
+    written and the newest copy of each of the seven days before its day: the copies it keeps still hold what an older
+    copy of the same database held, up to the day. A database put back in place of a newer one, as a rollback of a
+    deployment does, is no new database and sets nothing aside, so its first copy removes the newer one's other
+    copies of that day.
 
   SQLite's own files never stand there, since the copy is built in the state directory, so the rule names none. A
   folder `earlier-<moment>/` there, into which a start on a new database moved the copies of an earlier one, is never

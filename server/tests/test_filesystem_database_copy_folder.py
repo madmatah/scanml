@@ -1,6 +1,6 @@
 """The folder of the database's copies (adapters/filesystem/database_copy_folder.py): which names are copies, the aside
-file, a copy kept under the name of its moment, a folder that is a symbolic link or a file, and the copies of an
-earlier database set aside."""
+file, a copy kept under the name of its moment, a copy removed by it, a folder that is a symbolic link or a file, and
+the copies of an earlier database set aside."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ MOMENT = datetime(2026, 12, 10, 3, 15, 0, 250_000, tzinfo=timezone(timedelta(hou
 LATER_IN_THE_SAME_SECOND = MOMENT + timedelta(milliseconds=500)
 COPY_NAME = "scanmylib-20261210T011500Z.db"
 OLDER_COPY_NAME = "scanmylib-20261208T220000Z.db"
+OLDER_MOMENT = datetime(2026, 12, 9, 0, 0, 0, tzinfo=timezone(timedelta(hours=2)))
 EARLIER_COPIES_NAME = "earlier-20261210T011500Z"
 FOREIGN_NAME = "notes.txt"
 PENDING_EARLIER_COPIES_NAME = "earlier-20261210T011500Z.pending"
@@ -393,6 +394,30 @@ class TestTheFilesystemDatabaseCopyFolder:
             def test_should_leave_the_folder_empty_without_an_error(self, names: list[str]) -> None:
                 assert names == []
 
+    class TestTheRemoveMethod:
+        class TestWhenTheFolderHoldsCopiesBesideOtherFiles:
+            @pytest.fixture
+            def names(self, library_root: Path, copies_folder: Path) -> list[str]:
+                copies_folder.mkdir()
+                for name in [COPY_NAME, OLDER_COPY_NAME, FOREIGN_NAME, ASIDE_NAME]:
+                    (copies_folder / name).write_bytes(FIRST_COPY)
+                FilesystemDatabaseCopyFolder(library_root).remove(OLDER_MOMENT)
+                return list_names(copies_folder)
+
+            def test_should_take_only_the_copy_of_that_moment(self, names: list[str]) -> None:
+                assert names == sorted([COPY_NAME, FOREIGN_NAME, ASIDE_NAME])
+
+        class TestWhenTheCopyIsAlreadyGone:
+            @pytest.fixture
+            def names(self, library_root: Path, copies_folder: Path) -> list[str]:
+                copies_folder.mkdir()
+                (copies_folder / COPY_NAME).write_bytes(FIRST_COPY)
+                FilesystemDatabaseCopyFolder(library_root).remove(OLDER_MOMENT)
+                return list_names(copies_folder)
+
+            def test_should_leave_the_folder_as_it_was_without_an_error(self, names: list[str]) -> None:
+                assert names == [COPY_NAME]
+
     class TestWhenSomethingElseThanAFolderStandsAtTheFolderSName:
         @pytest.fixture(
             params=[
@@ -400,8 +425,15 @@ class TestTheFilesystemDatabaseCopyFolder:
                 lambda folder, aside: folder.prepare_aside(),
                 lambda folder, aside: folder.keep(aside, MOMENT),
                 lambda folder, aside: folder.discard(aside),
+                lambda folder, aside: folder.remove(MOMENT),
             ],
-            ids=["listing the copies", "preparing the aside file", "keeping a copy", "discarding the aside file"],
+            ids=[
+                "listing the copies",
+                "preparing the aside file",
+                "keeping a copy",
+                "discarding the aside file",
+                "removing a copy",
+            ],
         )
         def operation(self, request: pytest.FixtureRequest) -> Operation:
             operation: Operation = request.param
@@ -415,6 +447,7 @@ class TestTheFilesystemDatabaseCopyFolder:
                 elsewhere = tmp_path / "elsewhere"
                 elsewhere.mkdir()
                 (elsewhere / ASIDE_NAME).write_bytes(OUTSIDE_THE_LIBRARY)
+                (elsewhere / COPY_NAME).write_bytes(OUTSIDE_THE_LIBRARY)
                 copies_folder.symlink_to(elsewhere, target_is_directory=True)
                 folder = FilesystemDatabaseCopyFolder(library_root)
                 return OutsideTheLibrary(lambda: operation(folder, copies_folder / ASIDE_NAME), elsewhere)
@@ -435,7 +468,7 @@ class TestTheFilesystemDatabaseCopyFolder:
                 def test_should_have_changed_nothing_where_the_link_leads(
                     self, files_outside: dict[str, bytes]
                 ) -> None:
-                    assert files_outside == {ASIDE_NAME: OUTSIDE_THE_LIBRARY}
+                    assert files_outside == {ASIDE_NAME: OUTSIDE_THE_LIBRARY, COPY_NAME: OUTSIDE_THE_LIBRARY}
 
         class TestWhenAFileStandsThere:
             @pytest.fixture

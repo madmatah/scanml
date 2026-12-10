@@ -1,7 +1,8 @@
 """The copies of the database in the library, through the HTTP API and on the disk: a change copied within an
 interval and no copy while nothing changes, each copy whole and without web sessions, a copy that fails without
-stopping the api nor leaving an unfinished copy, the last copy at the stop, and the copies of an earlier database set
-aside when the api starts on a new one."""
+stopping the api nor leaving an unfinished copy, the last copy at the stop, the latest copy and one per day over the
+seven days before it kept, a removal that fails warned of without another copy, and the copies of an earlier database
+set aside when the api starts on a new one."""
 
 from __future__ import annotations
 
@@ -14,13 +15,14 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePath
 from typing import NamedTuple
 
 import pytest
 from fastapi.testclient import TestClient
 
+from scanmylib.adapters.filesystem.database_copy_folder import FilesystemDatabaseCopyFolder
 from scanmylib.adapters.sqlite.database_copier import SqliteDatabaseCopier
 from scanmylib.app import create_app
 from scanmylib.application.clock import Clock
@@ -29,6 +31,7 @@ from scanmylib.devtools.fake_ocr import FakeOcrServer
 from support import (
     AUTH,
     TOKEN,
+    AdjustableClock,
     FixedClock,
     RunningApi,
     build_client,
@@ -57,16 +60,40 @@ CHANGE_COUNT = 30
 CHECK_COUNT = 3
 ASIDE_NAME = "unfinished-copy.partial"
 PART_OF_A_COPY = b"the first pages of a copy"
+REFUSED_REMOVAL = PermissionError(errno.EACCES, "the copy cannot be removed")
 MOMENT = datetime(2026, 12, 10, 4, 15, 30, 250_000, tzinfo=timezone(timedelta(hours=2)))
-AN_HOUR_LATER = MOMENT + timedelta(hours=1)
+A_DAY_LATER = MOMENT + timedelta(days=1)
 COPY_AT_THE_MOMENT = "scanmylib-20261210T021530Z.db"
-COPY_AN_HOUR_LATER = "scanmylib-20261210T031530Z.db"
+COPY_A_DAY_LATER = "scanmylib-20261211T021530Z.db"
 EARLIER_COPIES_NAME = "earlier-20261210T021530Z"
 #: Copies that a database whose state directory was lost left in the library.
 EARLIER_DATABASE_COPIES = {
     "scanmylib-20261208T190000Z.db": b"a copy of the earlier database, two days old",
     "scanmylib-20261209T190000Z.db": b"a copy of the earlier database, a day old",
 }
+MOMENT_DAY = datetime(2026, 12, 10, tzinfo=MOMENT.tzinfo)
+SEEDED_DAY_COUNT = 10
+RETAINED_DAY_COUNT = 7
+FOREIGN_NAME = "notes.txt"
+
+
+def name_copy(taken_at: datetime) -> str:
+    return f"scanmylib-{taken_at.astimezone(UTC):%Y%m%dT%H%M%SZ}.db"
+
+
+def name_copy_of_a_day_before(day_count: int, hour: int) -> str:
+    return name_copy(MOMENT_DAY - timedelta(days=day_count) + timedelta(hours=hour))
+
+
+EARLIER_COPY_OF_THE_MOMENT_DAY = name_copy(MOMENT_DAY + timedelta(hours=3))
+MORNING_COPIES = [name_copy_of_a_day_before(day_count, 8) for day_count in range(1, SEEDED_DAY_COUNT + 1)]
+EVENING_COPIES = [name_copy_of_a_day_before(day_count, 20) for day_count in range(1, SEEDED_DAY_COUNT + 1)]
+EVENING_COPIES_OF_THE_SEVEN_DAYS_BEFORE = EVENING_COPIES[:RETAINED_DAY_COUNT]
+STUCK_COPY_MOMENT = MOMENT_DAY - timedelta(days=SEEDED_DAY_COUNT) + timedelta(hours=8)
+STUCK_COPY = name_copy(STUCK_COPY_MOMENT)
+#: A day younger than the stuck copy, so that the retention comes to it after the stuck one.
+NEXT_OLD_COPY = name_copy(STUCK_COPY_MOMENT + timedelta(days=1))
+REMOVE_A_COPY = FilesystemDatabaseCopyFolder.remove
 
 
 class CopyReading(NamedTuple):
@@ -87,6 +114,13 @@ def running_api_copying_every(
         settings = replace(prepared, database_copy_interval_seconds=interval_seconds)
         with build_client(settings, clock) as client:
             yield RunningApi(client, fake_ocr, settings)
+
+
+def start_and_stop_the_api_at(directory: Path, moment: datetime) -> None:
+    # The api copies once at least, at its first check or else at the stop, which waits for a copy in progress: the
+    # folder holds that copy, pruned, once the api has stopped.
+    with running_api_copying_every(directory, Settings().database_copy_interval_seconds, FixedClock(moment)):
+        pass
 
 
 def seed_earlier_database_copies(library: Path) -> None:
@@ -121,9 +155,18 @@ def read_copy(copy_bytes: bytes) -> CopyReading:
         )
 
 
+def read_copy_files(library: Path) -> dict[str, bytes]:
+    copy_files: dict[str, bytes] = {}
+    for copy in list_copies(library):
+        # A copy listed may be gone before it is read, removed by the retention once a newer one of its day is kept.
+        with contextlib.suppress(FileNotFoundError):
+            copy_files[copy.name] = copy.read_bytes()
+    return copy_files
+
+
 def read_latest_copy(library: Path) -> CopyReading | None:
-    copies = list_copies(library)
-    return read_copy(copies[-1].read_bytes()) if copies else None
+    copy_files = read_copy_files(library)
+    return read_copy(copy_files[max(copy_files)]) if copy_files else None
 
 
 def holds_title(reading: CopyReading | None, title: str) -> bool:
@@ -168,6 +211,12 @@ def write_part_of_a_copy_then_fail(copier: SqliteDatabaseCopier, target: PurePat
     raise OSError(errno.ENOSPC, "no space left on the device")
 
 
+def refuse_to_remove_the_stuck_copy(folder: FilesystemDatabaseCopyFolder, taken_at: datetime) -> None:
+    if name_copy(taken_at) == STUCK_COPY:
+        raise REFUSED_REMOVAL
+    REMOVE_A_COPY(folder, taken_at)
+
+
 def count_live_sessions(settings: Settings) -> int:
     with closing(sqlite3.connect(settings.db_path)) as connection:
         count: int = connection.execute("SELECT count(*) FROM sessions").fetchone()[0]
@@ -193,6 +242,12 @@ class UnchangedDatabase(NamedTuple):
 class FailedStartedCopy(NamedTuple):
     names_before: list[str]
     names_after: list[str]
+
+
+class FailedRetention(NamedTuple):
+    warnings: list[str]
+    names_once_it_failed: list[str]
+    names_after_the_checks: list[str]
 
 
 class FailedCopies(NamedTuple):
@@ -284,13 +339,13 @@ class TestTheCopiesOfTheDatabase:
                 copies_read: dict[str, bytes] = {}
                 for change in range(CHANGE_COUNT):
                     change_title(api, document_id, f"{TITLE}, change {change}")
-                    copies_read.update((copy.name, copy.read_bytes()) for copy in list_copies(api.settings.library_dir))
+                    copies_read.update(read_copy_files(api.settings.library_dir))
                     time.sleep(SHORT_INTERVAL_SECONDS / 2)
                 last_title = f"{TITLE}, change {CHANGE_COUNT - 1}"
                 read_until(
                     lambda: read_latest_copy(api.settings.library_dir), lambda reading: holds_title(reading, last_title)
                 )
-                copies_read.update((copy.name, copy.read_bytes()) for copy in list_copies(api.settings.library_dir))
+                copies_read.update(read_copy_files(api.settings.library_dir))
             return [read_copy(copy_bytes).integrity for copy_bytes in copies_read.values()]
 
         def test_should_find_each_copy_whole(self, integrity_checks: list[str]) -> None:
@@ -394,23 +449,77 @@ class TestTheCopiesOfTheDatabase:
         def failed_copy(cls, tmp_path_factory: pytest.TempPathFactory) -> FailedStartedCopy:
             directory = tmp_path_factory.mktemp("api")
             copies_folder = directory / "library" / COPIES_DIR
-            with running_api_copying_every(directory, SHORT_INTERVAL_SECONDS) as api:
-                wait_for(lambda: list_copies(api.settings.library_dir))
+            start_and_stop_the_api_at(directory, MOMENT)
+            for name in [EARLIER_COPY_OF_THE_MOMENT_DAY, *MORNING_COPIES, *EVENING_COPIES]:
+                (copies_folder / name).write_bytes(b"a copy seeded in the library")
             names_before = list_names(copies_folder)
             with (
                 capturing_the_database_copies_log() as records,
                 pytest.MonkeyPatch.context() as patch,
             ):
                 patch.setattr(SqliteDatabaseCopier, "write_copy", write_part_of_a_copy_then_fail)
-                with running_api_copying_every(directory, SHORT_INTERVAL_SECONDS):
+                with running_api_copying_every(directory, SHORT_INTERVAL_SECONDS, FixedClock(MOMENT)):
                     wait_for(lambda: select_messages(records, logging.WARNING))
             return FailedStartedCopy(names_before, list_names(copies_folder))
 
         def test_should_leave_no_unfinished_copy_behind(self, failed_copy: FailedStartedCopy) -> None:
             assert ASIDE_NAME not in failed_copy.names_after
 
-        def test_should_leave_the_copies_already_taken_as_they_were(self, failed_copy: FailedStartedCopy) -> None:
+        def test_should_remove_none_of_the_copies_already_taken_since_no_new_copy_holds_what_they_hold(
+            self, failed_copy: FailedStartedCopy
+        ) -> None:
             assert failed_copy.names_after == failed_copy.names_before
+
+    class TestWhenTheRetentionFailsToRemoveACopy:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def failed_retention(cls, tmp_path_factory: pytest.TempPathFactory) -> FailedRetention:
+            directory = tmp_path_factory.mktemp("api")
+            copies_folder = directory / "library" / COPIES_DIR
+            start_and_stop_the_api_at(directory, MOMENT)
+            for name in [STUCK_COPY, NEXT_OLD_COPY]:
+                (copies_folder / name).write_bytes(b"a copy seeded in the library")
+            clock = AdjustableClock(A_DAY_LATER)
+            with (
+                capturing_the_database_copies_log() as records,
+                counting_the_checks() as revisions_read,
+                pytest.MonkeyPatch.context() as patch,
+            ):
+                patch.setattr(FilesystemDatabaseCopyFolder, "remove", refuse_to_remove_the_stuck_copy)
+                with running_api_copying_every(directory, SHORT_INTERVAL_SECONDS, clock):
+                    wait_for(lambda: select_messages(records, logging.WARNING))
+                    # The next check starts once the retention that warned has gone through every copy.
+                    wait_for_checks(revisions_read, 1)
+                    names_once_it_failed = list_names(copies_folder)
+                    clock.move_to(A_DAY_LATER + timedelta(hours=1))
+                    wait_for_checks(revisions_read, CHECK_COUNT)
+                    names_after_the_checks = list_names(copies_folder)
+                return FailedRetention(
+                    warnings=select_messages(records, logging.WARNING),
+                    names_once_it_failed=names_once_it_failed,
+                    names_after_the_checks=names_after_the_checks,
+                )
+
+        def test_should_warn_of_the_copy_that_could_not_be_removed_rather_than_of_the_copy_taken(
+            self, failed_retention: FailedRetention
+        ) -> None:
+            stuck_moment = STUCK_COPY_MOMENT.astimezone(UTC).isoformat()
+            assert failed_retention.warnings == [
+                f"cannot remove the copy of the database taken at {stuck_moment}: {REFUSED_REMOVAL}"
+            ]
+
+        def test_should_still_remove_the_copies_after_it_so_that_one_stuck_copy_never_keeps_the_others(
+            self, failed_retention: FailedRetention
+        ) -> None:
+            old_copies_left = [
+                name for name in failed_retention.names_once_it_failed if name in {STUCK_COPY, NEXT_OLD_COPY}
+            ]
+            assert old_copies_left == [STUCK_COPY]
+
+        def test_should_take_no_other_copy_while_the_database_is_unchanged_so_that_the_copies_never_pile_up(
+            self, failed_retention: FailedRetention
+        ) -> None:
+            assert failed_retention.names_after_the_checks == failed_retention.names_once_it_failed
 
     class TestWhenTheApiStopsAfterAChange:
         @pytest.fixture(scope="class")
@@ -429,6 +538,25 @@ class TestTheCopiesOfTheDatabase:
             self, latest_copy: CopyReading | None
         ) -> None:
             assert latest_copy is not None and latest_copy.titles == [CHANGED_TITLE]
+
+    class TestWhenTheLibraryHoldsCopiesOverMoreThanSevenDays:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def names_in_the_folder(cls, tmp_path_factory: pytest.TempPathFactory) -> list[str]:
+            directory = tmp_path_factory.mktemp("api")
+            copies_folder = directory / "library" / COPIES_DIR
+            start_and_stop_the_api_at(directory, MOMENT)
+            for name in [EARLIER_COPY_OF_THE_MOMENT_DAY, *MORNING_COPIES, *EVENING_COPIES, FOREIGN_NAME]:
+                (copies_folder / name).write_bytes(b"a copy seeded in the library")
+            start_and_stop_the_api_at(directory, MOMENT)
+            return sorted(name.name for name in copies_folder.iterdir())
+
+        def test_should_keep_the_copy_just_written_and_the_newest_of_each_of_the_seven_days_before_and_nothing_else(
+            self, names_in_the_folder: list[str]
+        ) -> None:
+            assert names_in_the_folder == sorted(
+                [COPY_AT_THE_MOMENT, *EVENING_COPIES_OF_THE_SEVEN_DAYS_BEFORE, FOREIGN_NAME]
+            )
 
     class TestWhenTheApiStartsOnANewDatabaseWhileTheLibraryHoldsCopies:
         @pytest.fixture(scope="class")
@@ -527,7 +655,7 @@ class TestTheCopiesOfTheDatabase:
             with (
                 capturing_the_earlier_database_copies_log() as set_aside_records,
                 capturing_the_database_copies_log() as copy_records,
-                running_api_copying_every(directory, default_interval_seconds, FixedClock(AN_HOUR_LATER)) as api,
+                running_api_copying_every(directory, default_interval_seconds, FixedClock(A_DAY_LATER)) as api,
             ):
                 copies_folder = api.settings.library_dir / COPIES_DIR
                 wait_for(lambda: len(list_copies(api.settings.library_dir)) == 2)
@@ -539,7 +667,7 @@ class TestTheCopiesOfTheDatabase:
         def test_should_keep_the_first_run_s_copy_at_the_top_level_beside_the_new_one(
             self, restart: RestartOnAnExistingDatabase
         ) -> None:
-            assert restart.names_in_the_folder == [COPY_AT_THE_MOMENT, COPY_AN_HOUR_LATER]
+            assert restart.names_in_the_folder == [COPY_AT_THE_MOMENT, COPY_A_DAY_LATER]
 
         def test_should_set_nothing_aside_and_warn_of_nothing(self, restart: RestartOnAnExistingDatabase) -> None:
             assert restart.warnings == []

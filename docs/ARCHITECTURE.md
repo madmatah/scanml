@@ -281,7 +281,7 @@ file under a name of that exact form is a copy, never a symbolic link: the api l
 - **When:** the api checks every four minutes, each check timed from the start of the one before, and copies when the
   database was written since its last copy, and at its first check after it starts, since a crash may have left
   changes that the run before did not copy. A change of a book therefore reaches a copy within four minutes and the
-  time one copy takes, under five minutes while a check, its copy included, takes under a minute. A check that takes
+  time one copy takes, under five minutes while a check, its copy and its retention included, takes under a minute. A check that takes
   longer is logged as a warning, which says how long it took, so that copies falling behind the five minutes show;
   the next check then starts at once when the check outlasted the interval, and otherwise four minutes after the
   start of the one before, as timed on the api's event loop, whose own time a clock set back or forward never
@@ -298,11 +298,19 @@ file under a name of that exact form is a copy, never a symbolic link: the api l
   own files stay in the state directory, and a leftover of a crash there is cleared before the next copy.
 - **Whole at its name:** the finished copy is written at `unfinished-copy.partial`, in the same folder, synced, renamed
   to its name, and the folder is synced: no unfinished file ever stands at a copy's name, so a backup or a sync tool
-  may read the folder at any moment. The first copy makes the folder and syncs the library's root, so that a power
-  loss never takes the folder with a copy reported kept; a root that cannot be synced leaves no folder, so that the
-  next copy makes it, and syncs the root, again. A copy taken within the same second as an earlier one replaces it,
-  and the aside
-  file that a stopped api left is cleared before the next copy.
+  may read the folder at any moment. The first copy makes the folder, and each copy kept then syncs the library's
+  root, whether or not it made the folder, so that a power loss never takes the folder with a copy reported kept, even
+  a folder that a stopped api made and never synced. A copy taken within the same second as an earlier one replaces it,
+  and the aside file that a stopped api left is cleared before the next copy.
+- **Retention:** after each copy it keeps, the api keeps the copy just written and the newest copy of each of the seven
+  days before its day, and removes its other copies, so that the folder holds at most eight. The days are those of the
+  server's time zone, the owner's, at the offset of the copy just written. A copy dated after the copy just written,
+  as a clock set back leaves, is removed too, since the copy just written holds all it held: a new database sets the
+  earlier copies aside first. The retention removes only names of the copies' exact form, at the folder's top level,
+  never a file of someone else, the aside file or a set-aside folder, and a copy that failed removes nothing. A
+  removal that fails is logged as a warning of its own, which names the copy, and the other removals go on, so that
+  one copy that cannot be removed never keeps the others; the copy it follows stays kept, so that no check copies
+  again an unchanged database, and the retention runs again after the next copy.
 - **Failures:** a copy that fails is logged as a warning, its aside file removed, and tried again at the next check;
   the api goes on answering. A symbolic link or a file at the folder's name fails every copy, so that none is written
   through a link.
@@ -332,8 +340,7 @@ file under a name of that exact form is a copy, never a symbolic link: the api l
   aside.
 
 The policy, when a copy is due and how the folder keeps it, names no engine: SQLite's adapter makes the copy behind a
-port of the application, and another engine would bring its own. The api keeps every copy for now: keeping the latest
-copy and one per day over the last seven days, and restoring a copy, are planned.
+port of the application, and another engine would bring its own. Restoring a copy is planned.
 
 ## Page numbering & ordering (out-of-order, multi-session scanning)
 

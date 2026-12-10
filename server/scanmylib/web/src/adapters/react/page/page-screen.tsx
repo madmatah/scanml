@@ -10,7 +10,7 @@ import type { Scheduler } from '../../../application/scheduler.ts';
 import { groupPages, hasPlacedPages, type PageSummary } from '../../../domain/document-details.ts';
 import type { DateFormatting, NumberFormatting } from '../../../domain/formatting.ts';
 import {
-  isBeingRead,
+  hasPendingReading,
   type PageDetails,
   type PageNeighbors,
   turnedLeft,
@@ -381,7 +381,7 @@ const PageToolbar: FC<PageToolbarProps> = ({
           </span>
           <span className="label-short">{page.isExcluded ? t('Put back') : t('Exclude')}</span>
         </ActionButton>
-        <ActionButton className="btn" isUnavailable={isBusy || isBeingRead(page.status)} onActivate={onReadAgain}>
+        <ActionButton className="btn" isUnavailable={isBusy || hasPendingReading(page)} onActivate={onReadAgain}>
           <Icon name="refresh" />
           {t('Read the text again')}
         </ActionButton>

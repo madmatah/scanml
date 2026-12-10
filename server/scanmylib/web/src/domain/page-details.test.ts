@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { samplePage } from './document-details.test-support.ts';
 import { samplePageDetails } from './page-details.test-support.ts';
 import {
+  hasPendingReading,
   isBeingRead,
   type PageDetails,
   type PageNeighbors,
@@ -32,6 +33,66 @@ describe('The page details', () => {
 
         it(rule, () => {
           assert.equal(isRead, expected);
+        });
+      });
+    }
+  });
+
+  describe('The hasPendingReading() function', () => {
+    const rows: { situation: string; changes: Partial<PageDetails>; expected: boolean; rule: string }[] = [
+      {
+        situation: 'When the page waits for its text',
+        changes: { status: 'queued', reading: null, readingEngine: null },
+        expected: true,
+        rule: 'should be true, since its text comes on its own',
+      },
+      {
+        situation: 'When the text of the page is being read',
+        changes: { status: 'processing', reading: null, readingEngine: null },
+        expected: true,
+        rule: 'should be true, since its text comes on its own',
+      },
+      {
+        situation: 'When the page is read and has no re-read',
+        changes: { status: 'done', reread: null },
+        expected: false,
+        rule: 'should be false, since nothing changes it',
+      },
+      {
+        situation: 'When the page could not be read',
+        changes: { status: 'error', reading: null, readingEngine: null },
+        expected: false,
+        rule: 'should be false, since it waits for the user',
+      },
+      {
+        situation: 'When the read page waits for its re-read',
+        changes: { status: 'done', reread: { state: 'waiting', error: null } },
+        expected: true,
+        rule: 'should be true, since its new reading comes on its own',
+      },
+      {
+        situation: 'When the read page is being re-read',
+        changes: { status: 'done', reread: { state: 'reading', error: null } },
+        expected: true,
+        rule: 'should be true, since its new reading comes on its own',
+      },
+      {
+        situation: 'When the re-read of the read page failed',
+        changes: { status: 'done', reread: { state: 'failed', error: 'The engine stopped.' } },
+        expected: false,
+        rule: 'should be false, since it waits for the user to try again',
+      },
+    ];
+
+    for (const { situation, changes, expected, rule } of rows) {
+      describe(situation, () => {
+        let isPending: boolean;
+        beforeEach(() => {
+          isPending = hasPendingReading(samplePageDetails(changes));
+        });
+
+        it(rule, () => {
+          assert.equal(isPending, expected);
         });
       });
     }

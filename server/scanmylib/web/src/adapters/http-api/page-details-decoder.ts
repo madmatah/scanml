@@ -1,4 +1,5 @@
-import type { PageDetails, PageReading } from '../../domain/page-details.ts';
+import { type PageDetails, type PageReading, type PageReread, REREAD_STATES } from '../../domain/page-details.ts';
+import { readNullableEngineIdentity } from './engine-identity-decoder.ts';
 import { type ResponseFields, readResponseFields } from './response-fields.ts';
 
 const readPageReading = (reading: ResponseFields): PageReading => {
@@ -11,9 +12,17 @@ const readPageReading = (reading: ResponseFields): PageReading => {
   };
 };
 
+const readPageReread = (reread: ResponseFields): PageReread => {
+  return {
+    state: reread.oneOf('state', REREAD_STATES),
+    error: reread.nullableString('error'),
+  };
+};
+
 export const decodePageDetails = (body: unknown): PageDetails => {
   const page = readResponseFields(body);
   const reading = page.nullableObject('ocr');
+  const reread = page.nullableObject('reread');
   return {
     id: page.string('id'),
     documentId: page.string('document_id'),
@@ -38,6 +47,8 @@ export const decodePageDetails = (body: unknown): PageDetails => {
     width: page.number('width'),
     height: page.number('height'),
     reading: reading === null ? null : readPageReading(reading),
+    readingEngine: readNullableEngineIdentity(page, 'reading_engine'),
+    reread: reread === null ? null : readPageReread(reread),
     imageUrl: page.apiPath('image_url'),
     markdown: page.string('markdown'),
   };

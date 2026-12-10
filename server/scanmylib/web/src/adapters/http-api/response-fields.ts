@@ -14,6 +14,7 @@ export interface ResponseFields {
   nullableObject(name: string): ResponseFields | null;
   string(name: string): string;
   nullableString(name: string): string | null;
+  oneOf<Choice extends string>(name: string, choices: readonly Choice[]): Choice;
   number(name: string): number;
   nullableNumber(name: string): number | null;
   boolean(name: string): boolean;
@@ -63,6 +64,8 @@ const readFields = (json: unknown, path: string): ResponseFields => {
     nullableObject: (name) => (fields[name] === null ? null : readFields(fields[name], pathOf(name))),
     string: (name) => read(name, isString),
     nullableString: (name) => read(name, (field): field is string | null => field === null || isString(field)),
+    oneOf: <Choice extends string>(name: string, choices: readonly Choice[]): Choice =>
+      read(name, (field): field is Choice => choices.some((choice) => choice === field)),
     number: (name) => read(name, isNumber),
     nullableNumber: (name) => read(name, (field): field is number | null => field === null || isNumber(field)),
     boolean: (name) => read(name, isBoolean),

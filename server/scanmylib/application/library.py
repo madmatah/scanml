@@ -39,7 +39,7 @@ from ..domain.pages import (
     propose_page_keys,
     summarize_ocr,
 )
-from ..domain.reading_journal import ReadingChange, choose_new_reading_cause
+from ..domain.reading_journal import ReadingChange, ReadingChangeRecord, choose_new_reading_cause
 from ..domain.readings import build_reading_id
 from ..domain.records import (
     Conflict,
@@ -169,6 +169,10 @@ class LibraryService:
         if page is None:
             raise NotFound("page not found")
         return page
+
+    def list_reading_changes(self, page_id: str) -> list[ReadingChangeRecord]:
+        self.require_page(page_id)
+        return self._catalog.list_reading_changes(page_id)
 
     def count_queue(self) -> QueueCounts:
         return self._catalog.count_queue()

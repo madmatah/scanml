@@ -55,7 +55,7 @@ from typing import Protocol
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
-from ..domain.reading_journal import ReadingChange
+from ..domain.reading_journal import ReadingChange, ReadingChangeRecord
 from ..domain.readings import EngineIdentity
 from ..domain.records import (
     DocumentChanges,
@@ -143,6 +143,7 @@ class Catalog(Protocol):
     def list_current_readings(self, document_id: str) -> list[ReadingRecord]: ...
     def requeue_page(self, page_id: str) -> None: ...
     def record_reading_change(self, change: ReadingChange) -> None: ...
+    def list_reading_changes(self, page_id: str) -> list[ReadingChangeRecord]: ...
 
 
 class ReconciledCatalog(Protocol):

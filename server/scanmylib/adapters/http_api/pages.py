@@ -1,4 +1,4 @@
-"""Page routes: upload, corrections, reprocessing, images."""
+"""Page routes: upload, corrections, reprocessing, the journal of its readings, images."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from ...domain.text import is_uuid
 from ..pillow_images import MAX_UPLOAD_BYTES, SCAN_MEDIA_TYPES
 from .dependencies import ServicesDep, require_auth, require_uuid
 from .schemas import PagePatchBody
-from .serializers import page_json
+from .serializers import journal_json, page_json
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -128,6 +128,11 @@ async def page_html(page_id: str, services: ServicesDep) -> dict[str, object]:
 @router.patch("/api/pages/{page_id}")
 async def patch_page(page_id: str, body: PagePatchBody, services: ServicesDep) -> dict[str, object]:
     return page_json(await services.library.patch_page(page_id, body.changes()))
+
+
+@router.get("/api/pages/{page_id}/journal")
+async def page_journal(page_id: str, services: ServicesDep) -> dict[str, object]:
+    return journal_json(page_id, services.library.list_reading_changes(page_id))
 
 
 @router.post("/api/pages/{page_id}/reprocess", status_code=202)

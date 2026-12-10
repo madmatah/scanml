@@ -1,7 +1,8 @@
-"""JSON shapes of the Document and Page objects (docs/API.md)."""
+"""JSON shapes of the Document and Page objects, and of a page's journal (docs/API.md)."""
 
 from __future__ import annotations
 
+from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity, ReadingsSummary
 from ...domain.records import DocumentRecord, PageRecord, RereadRequest, RereadState
 
@@ -72,6 +73,25 @@ def page_json(page: PageRecord) -> dict[str, object]:
 
 def _reread_json(request: RereadRequest) -> dict[str, object]:
     return {"state": request.state.value, "error": request.error if request.state is RereadState.FAILED else None}
+
+
+def journal_json(page_id: str, changes: list[ReadingChangeRecord]) -> dict[str, object]:
+    return {
+        "page_id": page_id,
+        "changes": [
+            {
+                "from_reading": None if change.from_reading is None else _journal_reading_json(change.from_reading),
+                "to_reading": _journal_reading_json(change.to_reading),
+                "cause": change.cause.value,
+                "changed_at": change.changed_at,
+            }
+            for change in changes
+        ],
+    }
+
+
+def _journal_reading_json(reading: JournalReading) -> dict[str, object]:
+    return {"id": reading.id, "engine": _engine_identity_json(reading.engine)}
 
 
 def _engine_identity_json(identity: EngineIdentity) -> dict[str, object]:

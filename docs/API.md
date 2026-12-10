@@ -209,6 +209,7 @@ Page object:
 | GET | `/api/pages/{id}/html` | – | `{"html": "<sanitized HTML>"}` (image URLs point to `/api/documents/{doc}/files/images/…`) |
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
 | POST | `/api/pages/{id}/reprocess` | – | `202` Page. A `done` page stays `done`, in its document, with a `reread` that waits; a page whose re-read waits or is being read keeps it as it is, its place in the line included, and one whose re-read failed waits again, at the end of the line, with its attempts cleared. Any other page goes back to `queued` for its reading. Either way, the new reading becomes the page's current one, and the earlier ones stay in the store |
+| GET | `/api/pages/{id}/journal` | – | the journal of the page's readings, a line for each change of its current reading ([Journal](#journal)); `404` unknown page |
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
@@ -234,6 +235,48 @@ place in `document.md`, and its document its `stats`, `coverage` and
 page's rotation changes, which queues the page for its reading and drops the
 request. So a failed re-read reads apart from a failed first reading, whose
 `status` is `error`.
+
+### Journal
+
+`GET /api/pages/{id}/journal` gives the journal of a page's readings: a line
+for each change of its current reading, oldest first.
+
+```json
+{
+  "page_id": "1a2b3c4d-…",
+  "changes": [
+    {
+      "from_reading": null,
+      "to_reading": { "id": "…", "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" } },
+      "cause": "first_reading",
+      "changed_at": "…"
+    },
+    {
+      "from_reading": { "id": "…", "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" } },
+      "to_reading": { "id": "…", "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" } },
+      "cause": "reread",
+      "changed_at": "…"
+    }
+  ]
+}
+```
+
+`from_reading` is the reading the page left, `null` when it had none, and
+`to_reading` the reading it took. Each carries its id and the identity of its
+engine, cleaned as `reading_engine` is. `cause` is one of:
+
+- `first_reading`: a page without a current reading is read;
+- `reread`: a read page's re-read lands;
+- `rotation`: a page queued again by a change of its rotation is read, and so
+  is a page that has a current reading and was queued again before its
+  database kept the journal, whose cause nothing recorded;
+- `adoption`: the OCR output of a library written before the store becomes
+  the first reading of a page that had none, when the api starts.
+
+`changed_at` is the moment the reading became current. A reading that a page
+already had when its database was upgraded to keep the journal has no line,
+since nothing recorded its cause or its moment. A page's lines go with the
+page when it is deleted.
 
 ## Page order
 

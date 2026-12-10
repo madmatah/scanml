@@ -16,6 +16,7 @@ import {
   turnedLeft,
   turnedRight,
 } from '../../../domain/page-details.ts';
+import type { EngineIdentity } from '../../../domain/reading-engines.ts';
 import { numberSourceLabel, pageShortLabel, pageStatusLabel, pageTitle } from '../../i18next/page-labels.ts';
 import { ConfirmDialog } from '../dialogs/confirm-dialog.tsx';
 import { PlacementChip, shownPlacement } from '../document/placement-chip.tsx';
@@ -27,7 +28,7 @@ import { LoadingState } from '../shell/loading-state.tsx';
 import { documentPath, PATHS, pagePath } from '../shell/navigation.ts';
 import type { Toasts } from '../shell/toasts.ts';
 import { useRouteId } from '../shell/use-route-id.ts';
-import { detailRows, numberHelp } from './page-text.ts';
+import { buildRereadNotice, detailRows, numberHelp } from './page-text.ts';
 import { ScanPane } from './scan-pane.tsx';
 import { TextPane } from './text-pane.tsx';
 import { usePageNumberField } from './use-page-number-field.ts';
@@ -129,7 +130,12 @@ const PageView: FC<PageViewProps> = ({
         <span aria-current="page">{pageTitle(t, page)}</span>
       </nav>
       <PageHeader page={page} documentPages={shownDocument.pages} neighbors={shownNeighbors} />
-      <PageNotices page={page} />
+      <PageNotices
+        page={page}
+        currentEngine={shownDocument.readings.currentEngine}
+        isBusy={isBusy}
+        onTryAgain={onReadAgain}
+      />
       <PageToolbar
         page={page}
         isBusy={isBusy}
@@ -254,12 +260,40 @@ const NeighborLink: FC<NeighborLinkProps> = ({ neighbor, rel, children }) => {
   );
 };
 
-const PageNotices: FC<{ readonly page: PageDetails }> = ({ page }) => {
+interface PageNoticesProps {
+  readonly page: PageDetails;
+  readonly currentEngine: EngineIdentity | null;
+  readonly isBusy: boolean;
+  readonly onTryAgain: () => void;
+}
+
+const PageNotices: FC<PageNoticesProps> = ({ page, currentEngine, isBusy, onTryAgain }) => {
   const { t } = useTranslation();
+  const reread = buildRereadNotice(t, page, currentEngine);
   const hasError = page.status === 'error';
   const isDuplicate = page.duplicateOf !== null && page.duplicateOf !== '';
   return (
-    <div className="page-notices" hidden={!hasError && !isDuplicate && !page.isExcluded}>
+    <div className="page-notices" hidden={reread === null && !hasError && !isDuplicate && !page.isExcluded}>
+      {reread?.kind === 'waiting' && (
+        <div className="notice notice-waiting">
+          <Icon name="refresh" />
+          <p>
+            <strong>{reread.title}</strong> {reread.body}
+          </p>
+        </div>
+      )}
+      {reread?.kind === 'failed' && (
+        <div className="notice notice-danger">
+          <Icon name="alert" />
+          <p>
+            <strong>{reread.title}</strong> {reread.body}{' '}
+            <ActionButton className="link-button" isUnavailable={isBusy} onActivate={onTryAgain}>
+              {reread.tryAgainLabel}
+            </ActionButton>
+            {reread.detail !== null && <span className="notice-detail">{reread.detail}</span>}
+          </p>
+        </div>
+      )}
       {hasError && (
         <div className="notice notice-danger">
           <Icon name="alert" />

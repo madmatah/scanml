@@ -12,10 +12,12 @@ import {
   filterPages,
   hasReadings,
   labelEngineReadings,
+  labelReread,
   markStalePages,
   type PageFilter,
   pageFilterInEffect,
   type ReadPage,
+  type RereadLabels,
   type StalePageMark,
   stalePageMarkOf,
 } from './reading-engines.ts';
@@ -580,5 +582,78 @@ describe('The reading engines', () => {
         assert.deepEqual(shownPageIds, ['first-read-by-an-older-engine', 'second-read-by-an-older-engine']);
       });
     });
+  });
+
+  describe('The labelReread() function', () => {
+    const rows: {
+      situation: string;
+      currentEngine: EngineIdentity | null;
+      readingEngine: EngineIdentity | null;
+      expected: RereadLabels;
+      rule: string;
+    }[] = [
+      {
+        situation: 'When an older version of the current engine’s family read the page',
+        currentEngine: CURRENT_ENGINE,
+        readingEngine: OLDER_ENGINE,
+        expected: { engine: 'PaddleOCR-VL 1.8', reading: '1.6' },
+        rule: 'should name the current engine, and the reading by its version alone',
+      },
+      {
+        situation: 'When an engine of another family read the page',
+        currentEngine: CURRENT_ENGINE,
+        readingEngine: sampleEngine({ model: 'Tesseract-5' }),
+        expected: { engine: 'PaddleOCR-VL 1.8', reading: 'Tesseract 5' },
+        rule: 'should name the reading in full, since its version alone would not say which engine it is',
+      },
+      {
+        situation: 'When the current engine read the page',
+        currentEngine: CURRENT_ENGINE,
+        readingEngine: CURRENT_ENGINE,
+        expected: { engine: 'PaddleOCR-VL 1.8', reading: 'PaddleOCR-VL 1.8' },
+        rule: 'should name the reading in full, as the current engine',
+      },
+      {
+        situation: 'When the current engine is unknown',
+        currentEngine: null,
+        readingEngine: OLDER_ENGINE,
+        expected: { engine: null, reading: 'PaddleOCR-VL 1.6' },
+        rule: 'should name no engine, and the reading in full, since no family is known to compare with',
+      },
+      {
+        situation: 'When the current engine names nothing',
+        currentEngine: UNKNOWN_ENGINE,
+        readingEngine: OLDER_ENGINE,
+        expected: { engine: null, reading: 'PaddleOCR-VL 1.6' },
+        rule: 'should name no engine, and the reading in full',
+      },
+      {
+        situation: 'When the page has no recorded reading',
+        currentEngine: CURRENT_ENGINE,
+        readingEngine: null,
+        expected: { engine: 'PaddleOCR-VL 1.8', reading: null },
+        rule: 'should name no reading',
+      },
+      {
+        situation: 'When the reading names no engine',
+        currentEngine: CURRENT_ENGINE,
+        readingEngine: UNKNOWN_ENGINE,
+        expected: { engine: 'PaddleOCR-VL 1.8', reading: null },
+        rule: 'should name no reading',
+      },
+    ];
+
+    for (const { situation, currentEngine, readingEngine, expected, rule } of rows) {
+      describe(situation, () => {
+        let labels: RereadLabels;
+        beforeEach(() => {
+          labels = labelReread(currentEngine, readingEngine);
+        });
+
+        it(rule, () => {
+          assert.deepEqual(labels, expected);
+        });
+      });
+    }
   });
 });

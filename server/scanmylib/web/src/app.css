@@ -854,6 +854,29 @@ textarea.input {
   color: var(--danger);
 }
 
+.notice-waiting .icon {
+  color: var(--info);
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: var(--accent-hover);
+}
+
+.link-button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .notice-detail {
   display: block;
   margin-top: var(--space-1);

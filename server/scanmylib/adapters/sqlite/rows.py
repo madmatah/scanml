@@ -18,6 +18,7 @@ from ...domain.records import (
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    ReadingSettings,
     RereadRequest,
     RereadState,
     ScanRecord,
@@ -149,6 +150,7 @@ def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> 
         page_id=row["page_id"],
         engine=_read_engine_columns(row),
         rotation=row["rotation"],
+        settings=_read_settings_columns(row),
         detected_numbers=tuple(json.loads(row["detected_numbers"])),
         summary=json.loads(row["summary"]) if row["summary"] else None,
         created_at=row["created_at"],
@@ -156,6 +158,16 @@ def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> 
             ReadingFile(path=file_row["path"], sha256=file_row["sha256"], size_bytes=file_row["size_bytes"])
             for file_row in file_rows
         ),
+    )
+
+
+def _read_settings_columns(row: sqlite3.Row) -> ReadingSettings | None:
+    if row["max_side_pixels"] is None:
+        return None
+    return ReadingSettings(
+        should_unwarp=bool(row["unwarp"]),
+        should_detect_orientation=bool(row["detect_orientation"]),
+        max_side_pixels=row["max_side_pixels"],
     )
 
 

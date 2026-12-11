@@ -27,7 +27,8 @@ leaves its page as it is. Requesting a re-read of a page makes its request wait 
 attempts and error cleared, in place of the request it had. A request goes with its page. Adopting a reading records,
 with its files, the reading that the OCR output of a page of an older library already is, and makes it the page's
 current reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its
-summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading that does not
+summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading is recorded
+with the settings it was asked for, or without any when they are unknown, and reads with them. A reading that does not
 exist reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current
 one and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads
 alone, with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues
@@ -66,6 +67,7 @@ from ..domain.records import (
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    ReadingSettings,
     ScanRecord,
 )
 from ..domain.rereads import RereadOutcome
@@ -105,6 +107,7 @@ class NewReading:
     id: str
     engine: EngineIdentity
     rotation: int | None
+    settings: ReadingSettings | None
     detected_numbers: tuple[str, ...]
     summary: OcrSummary | None
     created_at: datetime

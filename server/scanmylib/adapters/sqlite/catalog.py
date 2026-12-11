@@ -24,6 +24,7 @@ from ...domain.records import (
     PageClaim,
     PageRecord,
     ReadingRecord,
+    ReadingSettings,
     ScanRecord,
 )
 from ...domain.rereads import RereadOutcome
@@ -81,6 +82,12 @@ _SELECT_READING_CHANGES = (
 
 def _encode_summary(summary: OcrSummary | None) -> str | None:
     return None if summary is None else json.dumps(summary)
+
+
+def _encode_settings(settings: ReadingSettings | None) -> tuple[bool | None, bool | None, int | None]:
+    if settings is None:
+        return None, None, None
+    return settings.should_unwarp, settings.should_detect_orientation, settings.max_side_pixels
 
 
 class SqliteCatalog:
@@ -359,7 +366,8 @@ class SqliteCatalog:
     def _insert_reading(self, page_id: str, reading: NewReading) -> None:
         self._database.execute(
             "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
-            " detected_numbers, summary, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " detected_numbers, summary, created_at, created_ts, unwarp, detect_orientation, max_side_pixels)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 reading.id,
                 page_id,
@@ -371,6 +379,7 @@ class SqliteCatalog:
                 _encode_summary(reading.summary),
                 timestamps.iso(reading.created_at),
                 reading.created_at.timestamp(),
+                *_encode_settings(reading.settings),
             ),
         )
         for file in reading.files:

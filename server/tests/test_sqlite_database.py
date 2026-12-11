@@ -394,6 +394,7 @@ VERSION_3_PAGES = [
     QUEUED_NEVER_READ,
 ]
 PAGES_READ_AGAIN = [QUEUED_TO_BE_READ_AGAIN, BEING_READ_AGAIN, FAILED_TO_BE_READ_AGAIN]
+VERSION_3_READING_COUNT = len([page for page in VERSION_3_PAGES if page.reading_id is not None])
 PAGES_NOT_READ_AGAIN = [
     QUEUED_AFTER_ITS_ROTATION_CHANGED,
     QUEUED_WITH_A_READING_OF_UNKNOWN_ROTATION,
@@ -401,11 +402,60 @@ PAGES_NOT_READ_AGAIN = [
 ]
 
 
+# The schema of version 5, as created by the api before the settings of the readings: that of version 3, with the
+# re-read requests and the journal of the readings (verbatim).
+VERSION_5_SCHEMA = (
+    VERSION_3_SCHEMA
+    + """
+-- A read page's request to be read again: the page stays read, and in its book, until its new reading lands, which
+-- deletes the request.
+CREATE TABLE rereads (
+    page_id       TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+    state         TEXT NOT NULL CHECK (state IN ('waiting', 'reading', 'failed')),
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    error         TEXT,
+    -- orders the waiting requests:
+    requested_ts  REAL NOT NULL
+);
+
+CREATE INDEX rereads_by_state ON rereads (state, requested_ts);
+
+-- The journal of the pages' readings: one line for each change of a page's current reading, whose id orders the lines.
+-- Its cause is not checked, so that a new cause needs no rebuild of the table.
+CREATE TABLE reading_changes (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    page_id          TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    from_reading_id  TEXT REFERENCES readings(id) ON DELETE CASCADE,
+    to_reading_id    TEXT NOT NULL REFERENCES readings(id) ON DELETE CASCADE,
+    cause            TEXT NOT NULL,
+    changed_at       TEXT NOT NULL,
+    changed_ts       REAL NOT NULL
+);
+
+CREATE INDEX reading_changes_by_page ON reading_changes (page_id, id);
+CREATE INDEX reading_changes_by_from_reading ON reading_changes (from_reading_id);
+CREATE INDEX reading_changes_by_to_reading ON reading_changes (to_reading_id);
+"""
+)
+VERSION_5_READING_COLUMNS = (
+    "id, page_id, engine_name, engine_model, engine_pipeline_version, rotation, detected_numbers, summary,"
+    " created_at, created_ts"
+)
+
+
 def make_version_3_database(path: Path) -> None:
+    make_database_with_the_version_3_rows(path, VERSION_3_SCHEMA, 3)
+
+
+def make_version_5_database(path: Path) -> None:
+    make_database_with_the_version_3_rows(path, VERSION_5_SCHEMA, 5)
+
+
+def make_database_with_the_version_3_rows(path: Path, schema: str, version: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         connection.execute("PRAGMA journal_mode = WAL")
-        connection.executescript(f"BEGIN IMMEDIATE; {VERSION_3_SCHEMA} PRAGMA user_version = 3; COMMIT;")
+        connection.executescript(f"BEGIN IMMEDIATE; {schema} PRAGMA user_version = {version}; COMMIT;")
         connection.execute(
             "INSERT INTO documents (id, slug, title, author, kind, created_at, updated_at, updated_ts)"
             " VALUES (?, 'example-book', 'Example Book', 'Jane Doe', 'book', '2026-10-12T20:00:00+02:00',"
@@ -536,6 +586,13 @@ class UpgradedFromVersion3(NamedTuple):
     page_rows_before: list[tuple[object, ...]]
 
 
+class UpgradedFromVersion5(NamedTuple):
+    path: Path
+    fresh_path: Path
+    backup_path: Path
+    reading_rows_before: list[tuple[object, ...]]
+
+
 class Opening(NamedTuple):
     path: Path
     schema_version: int
@@ -649,8 +706,8 @@ class TestTheSqliteDatabase:
                 Database(fresh_path).close()
                 return UpgradedDatabase(path=path, fresh_path=fresh_path, backup_path=tmp_path / "scanmylib.db.v1.bak")
 
-            def test_should_bring_it_to_the_current_schema_version_5(self, upgraded_database: UpgradedDatabase) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 5
+            def test_should_bring_it_to_the_current_schema_version_6(self, upgraded_database: UpgradedDatabase) -> None:
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 6
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedDatabase) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -704,10 +761,10 @@ class TestTheSqliteDatabase:
                     document_rows_before=document_rows_before,
                 )
 
-            def test_should_bring_it_to_the_current_schema_version_5(
+            def test_should_bring_it_to_the_current_schema_version_6(
                 self, upgraded_database: UpgradedFromVersion2
             ) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 5
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 6
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion2) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -767,10 +824,10 @@ class TestTheSqliteDatabase:
                     page_rows_before=page_rows_before,
                 )
 
-            def test_should_bring_it_to_the_current_schema_version_5(
+            def test_should_bring_it_to_the_current_schema_version_6(
                 self, upgraded_database: UpgradedFromVersion3
             ) -> None:
-                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 5
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 6
 
             def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion3) -> None:
                 assert read_columns_indexes_and_foreign_keys(
@@ -830,6 +887,50 @@ class TestTheSqliteDatabase:
             ) -> None:
                 page_rows = read_rows(upgraded_database.backup_path, "pages", VERSION_3_PAGE_COLUMNS)
                 assert page_rows == upgraded_database.page_rows_before
+
+        class TestWhenTheFileHoldsAVersion5Database:
+            @pytest.fixture
+            def upgraded_database(self, tmp_path: Path) -> UpgradedFromVersion5:
+                path = tmp_path / "scanmylib.db"
+                make_version_5_database(path)
+                reading_rows_before = read_rows(path, "readings", VERSION_5_READING_COLUMNS)
+                Database(path).close()
+                fresh_path = tmp_path / "fresh.db"
+                Database(fresh_path).close()
+                return UpgradedFromVersion5(
+                    path=path,
+                    fresh_path=fresh_path,
+                    backup_path=tmp_path / "scanmylib.db.v5.bak",
+                    reading_rows_before=reading_rows_before,
+                )
+
+            def test_should_bring_it_to_the_current_schema_version_6(
+                self, upgraded_database: UpgradedFromVersion5
+            ) -> None:
+                assert read_user_version(upgraded_database.path) == SCHEMA_VERSION == 6
+
+            def test_should_give_it_the_schema_of_a_new_database(self, upgraded_database: UpgradedFromVersion5) -> None:
+                assert read_columns_indexes_and_foreign_keys(
+                    upgraded_database.path
+                ) == read_columns_indexes_and_foreign_keys(upgraded_database.fresh_path)
+
+            def test_should_keep_every_reading_as_it_was(self, upgraded_database: UpgradedFromVersion5) -> None:
+                reading_rows = read_rows(upgraded_database.path, "readings", VERSION_5_READING_COLUMNS)
+                assert (len(reading_rows), reading_rows) == (
+                    VERSION_3_READING_COUNT,
+                    upgraded_database.reading_rows_before,
+                )
+
+            def test_should_record_no_settings_for_any_reading_since_none_were_recorded_and_a_default_would_invent_them(
+                self, upgraded_database: UpgradedFromVersion5
+            ) -> None:
+                settings = read_rows(upgraded_database.path, "readings", "unwarp, detect_orientation, max_side_pixels")
+                assert (len(settings), set(settings)) == (VERSION_3_READING_COUNT, {(None, None, None)})
+
+            def test_should_keep_a_copy_of_the_version_5_database_for_the_previous_api_version(
+                self, upgraded_database: UpgradedFromVersion5
+            ) -> None:
+                assert read_user_version(upgraded_database.backup_path) == 5
 
         class TestWhenTheUpgradeFails:
             @pytest.fixture

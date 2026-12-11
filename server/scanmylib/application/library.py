@@ -50,6 +50,7 @@ from ..domain.records import (
     PageClaim,
     PageRecord,
     PageUpload,
+    ReadingSettings,
     ScanRecord,
 )
 from ..domain.rereads import (
@@ -501,7 +502,9 @@ class LibraryService:
         if outcome.status == "error":
             self._assembly.schedule(claim.document_id)
 
-    async def complete_page(self, claim: PageClaim, output: PageOcrOutput, duration_s: float) -> bool:
+    async def complete_page(
+        self, claim: PageClaim, output: PageOcrOutput, duration_s: float, settings: ReadingSettings
+    ) -> bool:
         """Store an OCR result; returns False if the page changed meanwhile (result dropped)."""
         async with self._lock(claim.document_id):
             page = self.get_page(claim.page_id)
@@ -526,6 +529,7 @@ class LibraryService:
                     id=address.reading_id,
                     engine=output.engine_identity,
                     rotation=claim.rotation,
+                    settings=settings,
                     detected_numbers=output.detected_numbers,
                     summary=summarize_ocr(
                         engine=output.engine,

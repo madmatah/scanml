@@ -30,6 +30,7 @@ from scanmylib.domain.records import (
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    ReadingSettings,
     RereadRequest,
     RereadState,
     ScanRecord,
@@ -120,10 +121,12 @@ READING_FILES = (
     ReadingFile("ocr/20261013-084510_1d000000.json", "b" * 64, 512),
     ReadingFile("pages/20261013-084510_1d000000.md", "c" * 64, 42),
 )
+READING_SETTINGS = ReadingSettings(should_unwarp=True, should_detect_orientation=False, max_side_pixels=4096)
 NEW_READING = NewReading(
     id=READING_ID,
     engine=ENGINE_IDENTITY,
     rotation=QUARTER_TURN_DEGREES,
+    settings=READING_SETTINGS,
     detected_numbers=DETECTED_NUMBERS,
     summary=OCR_SUMMARY,
     created_at=datetime.fromisoformat(READING_MOMENT_TEXT),
@@ -134,6 +137,7 @@ LATER_READING = NewReading(
     id=LATER_READING_ID,
     engine=EngineIdentity(name=None, model=None, pipeline_version=None),
     rotation=0,
+    settings=ReadingSettings(should_unwarp=False, should_detect_orientation=True, max_side_pixels=2048),
     detected_numbers=LATER_NUMBERS,
     summary={**OCR_SUMMARY, "chars": 43},
     created_at=datetime.fromisoformat(LATEST_MOMENT_TEXT),
@@ -1148,7 +1152,7 @@ class TestTheSqliteCatalog:
                         captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
                     )
                     catalog = SqliteCatalog(database)
-                    catalog.adopt_reading(NEW_PAGE_ID, replace(NEW_READING, rotation=None, summary=None))
+                    catalog.adopt_reading(NEW_PAGE_ID, replace(NEW_READING, rotation=None, settings=None, summary=None))
                     return catalog.get_page(NEW_PAGE_ID), catalog.get_reading(NEW_READING.id)
 
             def test_should_make_the_reading_the_current_one_of_the_page_and_leave_the_page_queued_without_a_summary(
@@ -1163,18 +1167,19 @@ class TestTheSqliteCatalog:
                     (),
                 )
 
-            def test_should_record_the_reading_with_its_files_and_without_the_rotation_and_the_summary_it_lacks(
+            def test_should_record_the_reading_with_its_files_and_without_the_rotation_settings_and_summary_it_lacks(
                 self, adopted_page: tuple[PageRecord | None, ReadingRecord | None]
             ) -> None:
                 _, reading = adopted_page
                 assert reading is not None
-                assert (reading.page_id, reading.engine, reading.rotation, reading.summary, set(reading.files)) == (
-                    NEW_PAGE_ID,
-                    NEW_READING.engine,
-                    None,
-                    None,
-                    set(NEW_READING.files),
-                )
+                assert (
+                    reading.page_id,
+                    reading.engine,
+                    reading.rotation,
+                    reading.settings,
+                    reading.summary,
+                    set(reading.files),
+                ) == (NEW_PAGE_ID, NEW_READING.engine, None, None, None, set(NEW_READING.files))
 
     class TestTheRequeuePageMethod:
         class TestWhenItsReadingFailed:
@@ -1265,7 +1270,7 @@ class TestTheSqliteCatalog:
             def test_should_say_that_it_did(self, changed_page: ChangedPage) -> None:
                 assert changed_page.is_changed is True
 
-            def test_should_record_its_reading_with_its_engine_its_rotation_its_numbers_its_summary_and_its_files(
+            def test_should_record_its_reading_with_its_engine_rotation_settings_numbers_summary_and_files(
                 self, changed_page: ChangedPage
             ) -> None:
                 assert changed_page.reading == ReadingRecord(
@@ -1273,6 +1278,7 @@ class TestTheSqliteCatalog:
                     page_id=NEW_PAGE_ID,
                     engine=ENGINE_IDENTITY,
                     rotation=QUARTER_TURN_DEGREES,
+                    settings=READING_SETTINGS,
                     detected_numbers=DETECTED_NUMBERS,
                     summary=OCR_SUMMARY,
                     created_at=READING_MOMENT_TEXT,

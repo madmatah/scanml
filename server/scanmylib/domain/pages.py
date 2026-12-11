@@ -1,6 +1,6 @@
 """A page's rules: its key, the range of its numbers and of its seq, its OCR attempts, whether the OCR loop's claim on
-it is still current, and the summary of its OCR, the orientation the sandbox detects, and the rotation and the moment
-of an OCR output that an older library holds."""
+it is still current, and the summary of its OCR, the settings that a reading of it asks for, the orientation the
+sandbox detects among them, and the rotation and the moment of an OCR output that an older library holds."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from . import timestamps
-from .records import OcrSummary, PageClaim, PageRecord, RereadState
+from .records import OcrSummary, PageClaim, PageRecord, ReadingSettings, RereadState
 
 MAX_OCR_RETRIES = 3
 MIN_PAGE_NUMBER = 1
@@ -84,3 +84,11 @@ def date_ocr_output(summary: OcrSummary | None, found_at: datetime) -> datetime:
 
 def should_detect_orientation(rotation_degrees: int) -> bool:
     return rotation_degrees == 0
+
+
+def choose_reading_settings(claim: PageClaim, max_side_pixels: int) -> ReadingSettings:
+    return ReadingSettings(
+        should_unwarp=claim.unwarp,
+        should_detect_orientation=should_detect_orientation(claim.rotation),
+        max_side_pixels=max_side_pixels,
+    )

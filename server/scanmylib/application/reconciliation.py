@@ -246,6 +246,7 @@ class StoreReconciliation:
                 id=adopted_reading.id,
                 engine=adopted_reading.engine,
                 rotation=recall_rotation_of_ocr_output(page.status, page.rotation),
+                settings=None,
                 detected_numbers=page.detected_numbers,
                 summary=page.ocr,
                 created_at=date_ocr_output(page.ocr, adopted_at),

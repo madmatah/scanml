@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 
-from ..domain.pages import should_detect_orientation
+from ..domain.pages import choose_reading_settings
 from ..domain.records import PageClaim
 from .library import LibraryService
 from .ocr_engine import OcrEngine, OcrPageFailed, OcrPageRejected, OcrResultError, OcrUnavailable
@@ -94,8 +94,11 @@ class OcrLoop:
     async def _process(self, claim: PageClaim) -> bool:
         """OCR one page. Returns False when the engine is unavailable (page re-queued)."""
         scan = self._library.locate_claimed_scan(claim)
+        settings = choose_reading_settings(claim, self._max_side)
         try:
-            image = await asyncio.to_thread(self._ocr_images.prepare_for_ocr, scan, claim.rotation, self._max_side)
+            image = await asyncio.to_thread(
+                self._ocr_images.prepare_for_ocr, scan, claim.rotation, settings.max_side_pixels
+            )
         except (OSError, ImageRejected) as exc:
             self._library.fail_page(claim, f"Unreadable scan: {exc}", retry=False)
             return True
@@ -105,8 +108,8 @@ class OcrLoop:
                 image,
                 page_id=claim.page_id,
                 page_key=claim.key,
-                should_unwarp=claim.unwarp,
-                should_detect_orientation=should_detect_orientation(claim.rotation),
+                should_unwarp=settings.should_unwarp,
+                should_detect_orientation=settings.should_detect_orientation,
             )
         except OcrUnavailable as exc:
             log.warning("OCR sandbox unavailable (%s); page %s stays queued", exc, claim.key)
@@ -124,7 +127,7 @@ class OcrLoop:
             self._library.fail_page(claim, f"Invalid OCR result: {exc}", retry=False)
             return True
         output = reading.output
-        if await self._library.complete_page(claim, output, output.duration_s or reading.elapsed_seconds):
+        if await self._library.complete_page(claim, output, output.duration_s or reading.elapsed_seconds, settings):
             log.info("page %s done in %.1f s (%d images)", claim.key, reading.elapsed_seconds, len(output.images))
         else:
             log.info("page %s changed during OCR, result dropped", claim.key)

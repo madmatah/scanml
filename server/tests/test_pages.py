@@ -9,6 +9,7 @@ import pytest
 
 from scanmylib.domain.pages import (
     AttemptOutcome,
+    choose_reading_settings,
     conclude_failed_attempt,
     conclude_released_attempt,
     date_ocr_output,
@@ -18,7 +19,7 @@ from scanmylib.domain.pages import (
     should_detect_orientation,
     summarize_ocr,
 )
-from scanmylib.domain.records import OcrSummary, PageClaim, PageRecord, RereadRequest, RereadState
+from scanmylib.domain.records import OcrSummary, PageClaim, PageRecord, ReadingSettings, RereadRequest, RereadState
 from support import make_page_record
 
 OFFSET = timezone(timedelta(hours=2))
@@ -37,6 +38,8 @@ DOCUMENT_ID = "5f6e7d8c-9b0a-4c1d-8e2f-3a4b5c6d7e8f"
 PAGE_KEY = "20261012-201530_0a1b2c3d"
 CLAIMED_GENERATION = 4
 LATER_GENERATION = 5
+MAX_SIDE_PIXELS = 4096
+QUARTER_TURN_DEGREES = 90
 
 
 def make_page(*, status: str, generation: int, reread: RereadRequest | None = None) -> PageRecord:
@@ -265,6 +268,30 @@ class TestThePages:
                 self, is_detected: bool
             ) -> None:
                 assert is_detected is False
+
+    class TestTheChooseReadingSettingsFunction:
+        class TestWhenThePageIsAsScannedInADocumentWhoseCurvedPagesAreFlattened:
+            @pytest.fixture
+            def settings(self) -> ReadingSettings:
+                return choose_reading_settings(replace(READING_CLAIM, rotation=0, unwarp=True), MAX_SIDE_PIXELS)
+
+            def test_should_ask_to_flatten_it_detect_its_orientation_and_bound_its_image_by_the_api_s_limit(
+                self, settings: ReadingSettings
+            ) -> None:
+                assert settings == ReadingSettings(
+                    should_unwarp=True, should_detect_orientation=True, max_side_pixels=MAX_SIDE_PIXELS
+                )
+
+        class TestWhenTheUserTurnedThePageOfADocumentWhoseCurvedPagesAreLeftAsTheyAre:
+            @pytest.fixture
+            def settings(self) -> ReadingSettings:
+                claim = replace(READING_CLAIM, rotation=QUARTER_TURN_DEGREES, unwarp=False)
+                return choose_reading_settings(claim, MAX_SIDE_PIXELS)
+
+            def test_should_ask_neither_to_flatten_it_nor_to_detect_its_orientation(
+                self, settings: ReadingSettings
+            ) -> None:
+                assert (settings.should_unwarp, settings.should_detect_orientation) == (False, False)
 
     class TestTheRecallRotationOfOcrOutputFunction:
         class TestWhenThePageIsRead:

@@ -20,7 +20,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BUSY_TIMEOUT_MILLISECONDS = 5000
 
 _SCHEMA = """
@@ -103,7 +103,13 @@ CREATE TABLE readings (
     detected_numbers         TEXT NOT NULL DEFAULT '[]',
     summary                  TEXT,
     created_at               TEXT NOT NULL,
-    created_ts               REAL NOT NULL
+    created_ts               REAL NOT NULL,
+    -- the settings the api asked the engine for, all null when unknown:
+    unwarp                   INTEGER CHECK (unwarp IN (0, 1)),
+    detect_orientation       INTEGER CHECK (detect_orientation IN (0, 1)),
+    max_side_pixels          INTEGER CHECK (max_side_pixels > 0)
+        CHECK ((unwarp IS NULL) = (max_side_pixels IS NULL))
+        CHECK ((detect_orientation IS NULL) = (max_side_pixels IS NULL))
 );
 
 CREATE INDEX readings_by_page ON readings (page_id);
@@ -230,6 +236,15 @@ CREATE TABLE reading_changes (
 CREATE INDEX reading_changes_by_page ON reading_changes (page_id, id);
 CREATE INDEX reading_changes_by_from_reading ON reading_changes (from_reading_id);
 CREATE INDEX reading_changes_by_to_reading ON reading_changes (to_reading_id);
+""",
+    # The settings of a reading. Nothing recorded those of the readings already there, so they stay unknown: a default
+    # would invent what they were read with.
+    5: """
+ALTER TABLE readings ADD COLUMN unwarp INTEGER CHECK (unwarp IN (0, 1));
+ALTER TABLE readings ADD COLUMN detect_orientation INTEGER CHECK (detect_orientation IN (0, 1));
+ALTER TABLE readings ADD COLUMN max_side_pixels INTEGER CHECK (max_side_pixels > 0)
+    CHECK ((unwarp IS NULL) = (max_side_pixels IS NULL))
+    CHECK ((detect_orientation IS NULL) = (max_side_pixels IS NULL));
 """,
 }
 

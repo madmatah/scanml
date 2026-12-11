@@ -79,6 +79,13 @@ class ReadingFile:
 
 
 @dataclass(frozen=True)
+class ReadingSettings:
+    should_unwarp: bool
+    should_detect_orientation: bool
+    max_side_pixels: int
+
+
+@dataclass(frozen=True)
 class ReadingRecord:
     """One OCR result of a page, which never changes once written."""
 
@@ -87,6 +94,8 @@ class ReadingRecord:
     engine: EngineIdentity
     #: The page's rotation when it was read, None when unknown.
     rotation: int | None
+    #: None when unknown: a reading made before they were recorded, or adopted from an older library's output.
+    settings: ReadingSettings | None
     detected_numbers: tuple[str, ...]
     summary: OcrSummary | None
     created_at: str

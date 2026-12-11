@@ -30,6 +30,7 @@ from .application.database_copies import DatabaseCopies
 from .application.earlier_database_copies import set_aside_copies_of_an_earlier_database
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
+from .application.page_readings import PageReadings
 from .application.publisher import Publisher
 from .application.reconciliation import StoreReconciliation
 from .config import Settings
@@ -101,7 +102,12 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         store_reconciliation.start(start_reading_pages)
         database_copies.start()
         app.state.services = Services(
-            settings=http_api_settings, library=library, access=access, ocr=ocr_engine, previews=HtmlPreviews()
+            settings=http_api_settings,
+            library=library,
+            page_readings=PageReadings(catalog, store),
+            access=access,
+            ocr=ocr_engine,
+            previews=HtmlPreviews(),
         )
         log.info(
             "ScanMyLib %s: library %s, OCR socket %s, %d interrupted page(s) re-queued, %d interrupted re-read(s)"

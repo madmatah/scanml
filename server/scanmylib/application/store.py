@@ -56,7 +56,9 @@ never replaced; the files taken in before stay in the folder. Reading the declar
 raw OCR result declares of its engine, as it is, untrusted, and None when the reading has no raw result, or one
 that is no regular file, that is larger than a result may be, or that does not read as a JSON object. Reading the
 Markdown of a reading gives the text of the file that the store keeps for it, read without following a link, its
-invalid bytes replaced, and None when the store keeps no regular file there.
+invalid bytes replaced, and None when the store keeps no regular file there. Reading an illustration of a reading,
+given by its name, gives the bytes of the file that the store keeps for it, read the same way, and None when the store
+keeps no regular file there.
 
 The store never overwrites a file: a scan written where the store holds the same content keeps the file it holds, one
 written where the page holds another scan raises StoreHoldsAnotherScan, and a reading written under an id that the page
@@ -64,10 +66,11 @@ already holds raises StoreHoldsTheReading; each changes nothing. A file of the s
 through another of its names changes it. Another failure of the disk raises OSError, and may leave a part of a reading
 in its folder.
 
-Four ports share this contract, each with what its client calls: Store, for the library that receives and reads the
+Five ports share this contract, each with what its client calls: Store, for the library that receives and reads the
 pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that
-assembles a document from the text of its pages and puts back the names that its pages lost, and MeasuredStore, which
-both of these extend, for the guard on a page's stored files. The guard is the two functions that follow the ports,
+assembles a document from the text of its pages and puts back the names that its pages lost, MeasuredStore, which
+both of these extend, for the guard on a page's stored files, and PageReadingsStore, for the queries of a page's
+readings. The guard is the two functions that follow the ports,
 which are no port themselves: whoever gives a page's names to the files that the store keeps for it asks the guard
 first whether the store still keeps the scan, and each file of the reading, under the size that was recorded, and
 leaves the page as it is when it does not.
@@ -168,6 +171,11 @@ class PublishedStore(MeasuredStore, Protocol):
     def locate_scan(self, document_id: str, page_id: str, extension: str) -> PurePath: ...
     def locate_reading(self, address: ReadingAddress) -> PurePath: ...
     def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
+
+
+class PageReadingsStore(Protocol):
+    def read_reading_markdown(self, address: ReadingAddress, key: str) -> str | None: ...
+    def read_reading_illustration(self, address: ReadingAddress, key: str, name: str) -> bytes | None: ...
 
 
 @dataclass(frozen=True)

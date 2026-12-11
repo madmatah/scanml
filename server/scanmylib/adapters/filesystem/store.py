@@ -261,6 +261,11 @@ class FilesystemStore:
         encoded_markdown = _read_regular_file(self.locate_reading(address) / _MARKDOWN_FOLDER / f"{key}.md")
         return None if encoded_markdown is None else encoded_markdown.decode("utf-8", errors="replace")
 
+    def read_reading_illustration(self, address: ReadingAddress, key: str, name: str) -> bytes | None:
+        self.check_key(key)
+        folder = self.locate_reading(address) / _ILLUSTRATIONS_FOLDER
+        return _read_regular_file(folder / _check_illustration_name(key, name))
+
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
     ) -> StoredReading:

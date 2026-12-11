@@ -9,12 +9,12 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 
-from ...application.catalog import InterruptedReadings, NewPage, NewReading, QueueCounts
+from ...application.catalog import InterruptedReadings, ListedReading, NewPage, NewReading, QueueCounts
 from ...domain import timestamps
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
-from ...domain.reading_journal import ReadingChange, ReadingChangeRecord
+from ...domain.reading_journal import ReadingChange, ReadingChangeCause, ReadingChangeRecord
 from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
@@ -410,6 +410,27 @@ class SqliteCatalog:
         for file_row in file_rows:
             file_rows_by_reading[file_row["reading_id"]].append(file_row)
         return [build_reading_record(row, file_rows_by_reading[row["id"]]) for row in rows]
+
+    def list_page_readings(self, page_id: str) -> list[ListedReading]:
+        rows = self._database.all(
+            "SELECT r.*, EXISTS (SELECT 1 FROM reading_changes c WHERE c.to_reading_id = r.id AND c.cause = ?)"
+            " AS is_imported FROM readings r WHERE r.page_id = ? ORDER BY r.created_ts, r.id",
+            (ReadingChangeCause.ADOPTION.value, page_id),
+        )
+        file_rows = self._database.all(
+            "SELECT f.reading_id, f.path, f.sha256, f.size_bytes FROM reading_files f"
+            " JOIN readings r ON r.id = f.reading_id WHERE r.page_id = ? ORDER BY f.path",
+            (page_id,),
+        )
+        file_rows_by_reading: dict[str, list[sqlite3.Row]] = {row["id"]: [] for row in rows}
+        for file_row in file_rows:
+            file_rows_by_reading[file_row["reading_id"]].append(file_row)
+        return [
+            ListedReading(
+                reading=build_reading_record(row, file_rows_by_reading[row["id"]]), is_imported=bool(row["is_imported"])
+            )
+            for row in rows
+        ]
 
     def record_reading_change(self, change: ReadingChange) -> None:
         self._database.execute(

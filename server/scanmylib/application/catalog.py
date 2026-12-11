@@ -30,8 +30,11 @@ current reading, all of it together: the rest of the page stays as it is, its st
 summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading is recorded
 with the settings it was asked for, or without any when they are unknown, and reads with them. A reading that does not
 exist reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current
-one and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads
-alone, with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues
+one and the earlier ones. Listing them gives each as it reads alone, oldest first, by the moment it was made, then by
+id, with whether it was imported: adopted from the OCR output of an older library, as the line of the page's journal
+that brought it in says; a page that does not exist, or has no reading, has none. The current readings of a document
+are those of its pages that have one, each as it reads alone, with its files, and in no particular order; a page
+without a current reading gives none. Requeueing a page queues
 it for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
 current, and deletes its re-read request; it keeps its current reading. Recording a change of a page's current reading
 appends a line to the page's journal, and the journal of a page lists its lines in the order they were recorded,
@@ -42,7 +45,7 @@ or none of them when it raises, and a transaction opened inside another joins it
 loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic for the other
 coroutines.
 
-Two ports share this contract, so that each holds only what its client calls.
+Three ports share this contract, so that each holds only what its client calls.
 """
 
 from __future__ import annotations
@@ -114,6 +117,12 @@ class NewReading:
     files: tuple[ReadingFile, ...]
 
 
+@dataclass(frozen=True)
+class ListedReading:
+    reading: ReadingRecord
+    is_imported: bool
+
+
 class Catalog(Protocol):
     def open_transaction(self) -> AbstractContextManager[None]: ...
     def list_documents(self) -> list[DocumentRecord]: ...
@@ -161,3 +170,9 @@ class ReconciledCatalog(Protocol):
     def record_reading_change(self, change: ReadingChange) -> None: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_reading_ids(self, page_id: str) -> list[str]: ...
+
+
+class PageReadingsCatalog(Protocol):
+    def get_page(self, page_id: str) -> PageRecord | None: ...
+    def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
+    def list_page_readings(self, page_id: str) -> list[ListedReading]: ...

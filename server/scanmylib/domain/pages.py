@@ -1,6 +1,7 @@
 """A page's rules: its key, the range of its numbers and of its seq, its OCR attempts, whether the OCR loop's claim on
 it is still current, and the summary of its OCR, the settings that a reading of it asks for, the orientation the
-sandbox detects among them, and the rotation and the moment of an OCR output that an older library holds."""
+sandbox detects among them, whether a reading was made at its current rotation, and the rotation and the moment of an
+OCR output that an older library holds."""
 
 from __future__ import annotations
 
@@ -92,3 +93,8 @@ def choose_reading_settings(claim: PageClaim, max_side_pixels: int) -> ReadingSe
         should_detect_orientation=should_detect_orientation(claim.rotation),
         max_side_pixels=max_side_pixels,
     )
+
+
+def matches_page_rotation(reading_rotation_degrees: int | None, page_rotation_degrees: int) -> bool:
+    """A reading whose rotation is unknown may have been made at any rotation, so it matches none."""
+    return reading_rotation_degrees is not None and reading_rotation_degrees == page_rotation_degrees

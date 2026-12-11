@@ -15,7 +15,7 @@ import pytest
 
 from scanmylib.adapters.sqlite.catalog import SqliteCatalog
 from scanmylib.adapters.sqlite.database import Database
-from scanmylib.application.catalog import InterruptedReadings, NewPage, NewReading
+from scanmylib.application.catalog import InterruptedReadings, ListedReading, NewPage, NewReading
 from scanmylib.application.scan_images import ScanInfo
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
@@ -382,6 +382,12 @@ class InterruptedRereads:
 class RemovedPageWithAJournal:
     line_count_before: int
     line_count_after: int
+
+
+@dataclass(frozen=True)
+class ListedPageReadings:
+    listed: list[ListedReading]
+    read_alone: list[ReadingRecord | None]
 
 
 @dataclass(frozen=True)
@@ -1367,6 +1373,72 @@ class TestTheSqliteCatalog:
                 self, reading_ids: list[str]
             ) -> None:
                 assert sorted(reading_ids) == [READING_ID, LATER_READING_ID]
+
+    class TestTheListPageReadingsMethod:
+        class TestWhenAPageImportedAReadingThenWasReadAgainAndAnotherPageWasRead:
+            @pytest.fixture
+            def page_readings(self, tmp_path: Path) -> ListedPageReadings:
+                imported_reading = replace(NEW_READING, id=UNKNOWN_READING_ID, settings=None)
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    insert_document(database, DOCUMENT_ID, updated_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS)
+                    insert_page(
+                        database,
+                        DOCUMENT_ID,
+                        NEW_PAGE_ID,
+                        status="queued",
+                        rank=0,
+                        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
+                    )
+                    catalog = SqliteCatalog(database)
+                    catalog.adopt_reading(NEW_PAGE_ID, imported_reading)
+                    catalog.record_reading_change(
+                        replace(
+                            FIRST_READING_CHANGE, to_reading_id=imported_reading.id, cause=ReadingChangeCause.ADOPTION
+                        )
+                    )
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+                    catalog.record_reading_change(
+                        replace(
+                            REREAD_READING_CHANGE, from_reading_id=imported_reading.id, cause=ReadingChangeCause.REREAD
+                        )
+                    )
+                    insert_page(
+                        database,
+                        DOCUMENT_ID,
+                        KEPT_PAGE_ID,
+                        status="queued",
+                        rank=1,
+                        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
+                    )
+                    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
+                    return ListedPageReadings(
+                        listed=catalog.list_page_readings(NEW_PAGE_ID),
+                        read_alone=[catalog.get_reading(imported_reading.id), catalog.get_reading(LATER_READING_ID)],
+                    )
+
+            def test_should_list_the_readings_of_the_page_oldest_first_whatever_their_ids_and_none_of_the_other_page(
+                self, page_readings: ListedPageReadings
+            ) -> None:
+                assert [listed.reading.id for listed in page_readings.listed] == [UNKNOWN_READING_ID, LATER_READING_ID]
+
+            def test_should_say_that_the_reading_its_journal_brought_in_by_adoption_was_imported_and_no_other(
+                self, page_readings: ListedPageReadings
+            ) -> None:
+                assert [listed.is_imported for listed in page_readings.listed] == [True, False]
+
+            def test_should_give_each_reading_as_it_reads_alone_with_its_own_files(
+                self, page_readings: ListedPageReadings
+            ) -> None:
+                assert [listed.reading for listed in page_readings.listed] == page_readings.read_alone
+
+        class TestWhenThePageDoesNotExist:
+            @pytest.fixture
+            def page_readings(self, tmp_path: Path) -> list[ListedReading]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    return SqliteCatalog(database).list_page_readings(UNREAD_PAGE_ID)
+
+            def test_should_list_none(self, page_readings: list[ListedReading]) -> None:
+                assert page_readings == []
 
     class TestTheListCurrentReadingsMethod:
         class TestWhenOneOfItsPagesWasReadTwiceAnotherOnceAndAThirdNotYet:

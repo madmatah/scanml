@@ -14,6 +14,7 @@ from scanmylib.domain.pages import (
     conclude_released_attempt,
     date_ocr_output,
     is_claim_current,
+    matches_page_rotation,
     propose_page_keys,
     recall_rotation_of_ocr_output,
     should_detect_orientation,
@@ -292,6 +293,33 @@ class TestThePages:
                 self, settings: ReadingSettings
             ) -> None:
                 assert (settings.should_unwarp, settings.should_detect_orientation) == (False, False)
+
+    class TestTheMatchesPageRotationFunction:
+        class TestWhenTheReadingWasMadeAtTheRotationOfThePage:
+            @pytest.fixture
+            def is_matching(self) -> bool:
+                return matches_page_rotation(QUARTER_TURN_DEGREES, QUARTER_TURN_DEGREES)
+
+            def test_should_say_that_it_matches(self, is_matching: bool) -> None:
+                assert is_matching is True
+
+        class TestWhenTheReadingWasMadeAtAnotherRotation:
+            @pytest.fixture
+            def is_matching(self) -> bool:
+                return matches_page_rotation(0, QUARTER_TURN_DEGREES)
+
+            def test_should_say_that_it_does_not(self, is_matching: bool) -> None:
+                assert is_matching is False
+
+        class TestWhenTheRotationOfTheReadingIsUnknown:
+            @pytest.fixture
+            def is_matching(self) -> bool:
+                return matches_page_rotation(None, 0)
+
+            def test_should_say_that_it_does_not_since_it_may_have_been_made_at_any_rotation(
+                self, is_matching: bool
+            ) -> None:
+                assert is_matching is False
 
     class TestTheRecallRotationOfOcrOutputFunction:
         class TestWhenThePageIsRead:

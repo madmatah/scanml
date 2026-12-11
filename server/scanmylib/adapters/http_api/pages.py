@@ -1,4 +1,4 @@
-"""Page routes: upload, corrections, reprocessing, the journal of its readings, images."""
+"""Page routes: upload, corrections, reprocessing, the journal of its readings, its readings, images."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from ...domain.text import is_uuid
 from ..pillow_images import MAX_UPLOAD_BYTES, SCAN_MEDIA_TYPES
 from .dependencies import ServicesDep, require_auth, require_uuid
 from .schemas import PagePatchBody
-from .serializers import journal_json, page_json
+from .serializers import journal_json, page_json, page_reading_text_json, page_readings_json
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -133,6 +133,23 @@ async def patch_page(page_id: str, body: PagePatchBody, services: ServicesDep) -
 @router.get("/api/pages/{page_id}/journal")
 async def page_journal(page_id: str, services: ServicesDep) -> dict[str, object]:
     return journal_json(page_id, services.library.list_reading_changes(page_id))
+
+
+@router.get("/api/pages/{page_id}/readings")
+async def page_readings(page_id: str, services: ServicesDep) -> dict[str, object]:
+    return page_readings_json(page_id, services.page_readings.list_readings(page_id))
+
+
+@router.get("/api/pages/{page_id}/readings/{reading_id}")
+async def page_reading(page_id: str, reading_id: str, services: ServicesDep) -> dict[str, object]:
+    return page_reading_text_json(await services.page_readings.read_text(page_id, reading_id))
+
+
+@router.get("/api/pages/{page_id}/readings/{reading_id}/files/images/{name}")
+async def page_reading_illustration(page_id: str, reading_id: str, name: str, services: ServicesDep) -> Response:
+    illustration = await services.page_readings.read_illustration(page_id, reading_id, name)
+    # A reading never changes once written, nor do its files.
+    return Response(illustration, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/api/pages/{page_id}/reprocess", status_code=202)

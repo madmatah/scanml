@@ -43,6 +43,7 @@ from support import (
 
 DOCUMENT_ID = "6f1c0000-0000-4000-8000-000000000001"
 PAGE_ID = "6f1c0000-0000-4000-8000-000000000002"
+READING_ID = "6f1c0000-0000-4000-8000-000000000003"
 QR_CODE_PATHS = ["/api/pairing/qr.svg", "/api/pairing/apk-qr.svg"]
 APK = b"PK\x03\x04 fake apk"
 JSON_CONTENT = {"Content-Type": "application/json"}
@@ -438,7 +439,13 @@ class TestTheAuthentication:
             }
         )
         PATH_PARAMETER_SAMPLES = MappingProxyType(
-            {"document_id": DOCUMENT_ID, "page_id": PAGE_ID, "path": "document.md"}
+            {
+                "document_id": DOCUMENT_ID,
+                "page_id": PAGE_ID,
+                "reading_id": READING_ID,
+                "path": "document.md",
+                "name": "20261012-201530_6f1c0000_1.jpg",
+            }
         )
         MOUNTED_FILE_NAME = "app.js"
 
@@ -472,7 +479,7 @@ class TestTheAuthentication:
 
         def test_should_refuse_every_route_but_the_public_ones(self, answers: RouteAnswers) -> None:
             granted_routes = [route for route, answer in answers.protected.items() if answer.status != 401]
-            assert len(answers.protected) == 24
+            assert len(answers.protected) == 27
             assert granted_routes == []
 
         def test_should_say_that_the_request_is_unauthorized(self, answers: RouteAnswers) -> None:
@@ -481,7 +488,7 @@ class TestTheAuthentication:
                 for route, answer in answers.protected.items()
                 if read_json_or_none(answer.body) != {"detail": "unauthorized"}
             ]
-            assert len(answers.protected) == 24
+            assert len(answers.protected) == 27
             assert unexplained_routes == []
 
         def test_should_find_each_public_route_among_the_routes_of_the_api(self, answers: RouteAnswers) -> None:
@@ -496,7 +503,7 @@ class TestTheAuthentication:
             self, answers: RouteAnswers
         ) -> None:
             assert answers.unchecked_routes == []
-            assert answers.route_count == 30
+            assert answers.route_count == 33
 
     class TestWhenARequestCarriesTheBearerToken:
         @pytest.fixture(scope="class")

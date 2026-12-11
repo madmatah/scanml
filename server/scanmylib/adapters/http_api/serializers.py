@@ -1,10 +1,11 @@
-"""JSON shapes of the Document and Page objects, and of a page's journal (docs/API.md)."""
+"""JSON shapes of the Document and Page objects, of a page's journal and of its readings (docs/API.md)."""
 
 from __future__ import annotations
 
+from ...application.page_readings import PageReading, PageReadingText
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity, ReadingsSummary
-from ...domain.records import DocumentRecord, PageRecord, RereadRequest, RereadState
+from ...domain.records import DocumentRecord, PageRecord, ReadingSettings, RereadRequest, RereadState
 
 _OCR_FIELDS = ("engine", "duration_s", "at", "images", "chars")
 
@@ -92,6 +93,36 @@ def journal_json(page_id: str, changes: list[ReadingChangeRecord]) -> dict[str, 
 
 def _journal_reading_json(reading: JournalReading) -> dict[str, object]:
     return {"id": reading.id, "engine": _engine_identity_json(reading.engine)}
+
+
+def page_readings_json(page_id: str, page_readings: list[PageReading]) -> dict[str, object]:
+    return {"page_id": page_id, "readings": [_page_reading_json(page_reading) for page_reading in page_readings]}
+
+
+def page_reading_text_json(text: PageReadingText) -> dict[str, object]:
+    return {**_page_reading_json(text.page_reading), "markdown": text.markdown}
+
+
+def _page_reading_json(page_reading: PageReading) -> dict[str, object]:
+    reading = page_reading.reading
+    return {
+        "id": reading.id,
+        "created_at": reading.created_at,
+        "engine": _engine_identity_json(reading.engine),
+        "rotation": reading.rotation,
+        "settings": None if reading.settings is None else _reading_settings_json(reading.settings),
+        "current": page_reading.is_current,
+        "imported": page_reading.is_imported,
+        "matches_page_rotation": page_reading.matches_page_rotation,
+    }
+
+
+def _reading_settings_json(settings: ReadingSettings) -> dict[str, object]:
+    return {
+        "unwarp": settings.should_unwarp,
+        "detect_orientation": settings.should_detect_orientation,
+        "max_side_pixels": settings.max_side_pixels,
+    }
 
 
 def _engine_identity_json(identity: EngineIdentity) -> dict[str, object]:

@@ -210,6 +210,9 @@ Page object:
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
 | POST | `/api/pages/{id}/reprocess` | – | `202` Page. A `done` page stays `done`, in its document, with a `reread` that waits; a page whose re-read waits or is being read keeps it as it is, its place in the line included, and one whose re-read failed waits again, at the end of the line, with its attempts cleared. Any other page goes back to `queued` for its reading. Either way, the new reading becomes the page's current one, and the earlier ones stay in the store |
 | GET | `/api/pages/{id}/journal` | – | the journal of the page's readings, a line for each change of its current reading ([Journal](#journal)); `404` unknown page |
+| GET | `/api/pages/{id}/readings` | – | `{"page_id", "readings": [Reading…]}`, every reading of the page, oldest first ([Readings of a page](#readings-of-a-page)); `404` unknown page |
+| GET | `/api/pages/{id}/readings/{reading_id}` | – | Reading + `"markdown"`, the text of that reading as the store keeps it; `404` unknown page, a reading that is not the page's, or one whose text the store lacks |
+| GET | `/api/pages/{id}/readings/{reading_id}/files/images/{name}` | – | an illustration of that reading (`image/jpeg`, `Cache-Control: private, max-age=86400`), only when the reading records it; `404` otherwise, or when the store lacks it |
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
@@ -277,6 +280,72 @@ engine, cleaned as `reading_engine` is. `cause` is one of:
 already had when its database was upgraded to keep the journal has no line,
 since nothing recorded its cause or its moment. A page's lines go with the
 page when it is deleted.
+
+### Readings of a page
+
+`GET /api/pages/{id}/readings` lists every reading of a page, its current one
+and the earlier ones, oldest first, by the moment each was made, then by id.
+A reading never changes once it is made, and a new reading of the page leaves
+the earlier ones in the store.
+
+```json
+{
+  "page_id": "1a2b3c4d-…",
+  "readings": [
+    {
+      "id": "…",
+      "created_at": "…",
+      "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" },
+      "rotation": 0,
+      "settings": null,
+      "current": false,
+      "imported": true,
+      "matches_page_rotation": true
+    },
+    {
+      "id": "…",
+      "created_at": "…",
+      "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
+      "rotation": 0,
+      "settings": { "unwarp": true, "detect_orientation": true, "max_side_pixels": 4096 },
+      "current": true,
+      "imported": false,
+      "matches_page_rotation": true
+    }
+  ]
+}
+```
+
+- `created_at` is the moment the reading was made, that of the page's `ocr.at`
+  when it is the current one, and, for an imported reading, the moment its
+  page's summary gave, or that of its import when there was none.
+- `engine` is the identity that the engine declared in its result, cleaned as
+  `reading_engine` is.
+- `rotation` is the page's rotation when it was read, `null` when unknown, as
+  for a reading imported from a page that waited or failed.
+- `settings` is what the api asked the engine for: `unwarp`, whether to
+  flatten a curved page, as the document's `unwarp` said; `detect_orientation`,
+  whether to detect the page's orientation, asked only of a page whose
+  `rotation` is 0, so that the engine never undoes a turn the user chose; and
+  `max_side_pixels`, the longest side to which the scan was scaled down
+  (`SCANMYLIB_OCR_MAX_SIDE`). It is `null` when the settings are unknown: a
+  reading made before the readings recorded them, or an imported one.
+- `current` says whether it is the page's current reading, whose text the
+  page and `document.md` show.
+- `imported` says whether it is the OCR output of a library written before
+  the store, which the api took in as the page's first reading (the journal's
+  `adoption`). A reading imported before the database kept the journal says
+  `false`.
+- `matches_page_rotation` says whether it was made at the page's current
+  `rotation`: `false` for a reading made before a turn of the page, and for
+  one whose rotation is unknown.
+
+`GET /api/pages/{id}/readings/{reading_id}` gives one of them, with its
+`markdown`, the text that the store keeps of it, as `GET /api/pages/{id}`
+gives the current one's. Its illustrations are referenced as in the page's
+Markdown, `../images/<key>_<n>.jpg`, and
+`GET /api/pages/{id}/readings/{reading_id}/files/images/<key>_<n>.jpg` serves
+each of them from the store, only under a name that the reading records.
 
 ## Page order
 

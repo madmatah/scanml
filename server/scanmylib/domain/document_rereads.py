@@ -1,8 +1,10 @@
-"""The re-read of a book: which of its pages it reads, those whose current reading another engine made, and which kept
-pages it leaves out unless they are included."""
+"""The re-read of a book: which of its pages it reads, those whose current reading another engine made, which kept
+pages it leaves out unless they are included, and its state, derived from its moments and from its requests that wait or
+are being read."""
 
 from __future__ import annotations
 
+import enum
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -54,3 +56,39 @@ def _group(pages: list[PageRecord]) -> RereadPages:
         page_ids=tuple(page.id for page in pages),
         engines_left=count_pages_by_engine(page.reading_engine for page in pages if page.reading_engine is not None),
     )
+
+
+class DocumentRereadState(enum.Enum):
+    RUNNING = "running"
+    PAUSED = "paused"
+    FINISHED = "finished"
+    CANCELED = "canceled"
+
+    @property
+    def is_under_way(self) -> bool:
+        return self in (DocumentRereadState.RUNNING, DocumentRereadState.PAUSED)
+
+
+@dataclass(frozen=True)
+class DocumentRereadRecord:
+    id: int
+    document_id: str
+    restore_point_id: int
+    #: The identity it reads with, as the engine declared it at the launch.
+    engine: EngineIdentity
+    includes_kept: bool
+    page_count: int
+    started_at: str
+    paused_at: str | None
+    canceled_at: str | None
+
+
+def derive_reread_state(reread: DocumentRereadRecord, pending_request_count: int) -> DocumentRereadState:
+    """The state is never stored, so that no landing, failure or deletion of a page has to end the re-read."""
+    if reread.canceled_at is not None:
+        return DocumentRereadState.CANCELED
+    if pending_request_count == 0:
+        return DocumentRereadState.FINISHED
+    if reread.paused_at is not None:
+        return DocumentRereadState.PAUSED
+    return DocumentRereadState.RUNNING

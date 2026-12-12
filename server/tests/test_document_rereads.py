@@ -6,7 +6,13 @@ from dataclasses import replace
 
 import pytest
 
-from scanmylib.domain.document_rereads import RereadSelection, select_pages_to_reread
+from scanmylib.domain.document_rereads import (
+    DocumentRereadRecord,
+    DocumentRereadState,
+    RereadSelection,
+    derive_reread_state,
+    select_pages_to_reread,
+)
 from scanmylib.domain.readings import EngineIdentity, EnginePageCount
 from scanmylib.domain.records import KeptState, PageRecord, RereadRequest, RereadState
 from support import make_page_record
@@ -88,6 +94,22 @@ STALE_PAGES_NOT_KEPT = [
     WHOSE_OWN_RE_READ_FAILED,
     READ_BY_AN_ENGINE_THAT_NAMES_NOTHING,
 ]
+
+
+REREAD = DocumentRereadRecord(
+    id=1,
+    document_id=DOCUMENT_ID,
+    restore_point_id=1,
+    engine=CURRENT_ENGINE,
+    includes_kept=False,
+    page_count=212,
+    started_at="2026-10-13T14:02:00+02:00",
+    paused_at=None,
+    canceled_at=None,
+)
+PAUSED_AT = "2026-10-13T14:30:00+02:00"
+CANCELED_AT = "2026-10-13T14:40:00+02:00"
+PENDING_REQUEST_COUNT = 125
 
 
 def list_ids(pages: list[PageRecord]) -> tuple[str, ...]:
@@ -207,3 +229,52 @@ class TestTheDocumentRereads:
                 self, selection: RereadSelection | None
             ) -> None:
                 assert selection is None
+
+    class TestTheDeriveRereadStateFunction:
+        @pytest.fixture(
+            params=[
+                (REREAD, PENDING_REQUEST_COUNT, DocumentRereadState.RUNNING),
+                (replace(REREAD, paused_at=PAUSED_AT), PENDING_REQUEST_COUNT, DocumentRereadState.PAUSED),
+                (REREAD, 0, DocumentRereadState.FINISHED),
+                (replace(REREAD, paused_at=PAUSED_AT), 0, DocumentRereadState.FINISHED),
+                (replace(REREAD, canceled_at=CANCELED_AT), PENDING_REQUEST_COUNT, DocumentRereadState.CANCELED),
+                (
+                    replace(REREAD, paused_at=PAUSED_AT, canceled_at=CANCELED_AT),
+                    0,
+                    DocumentRereadState.CANCELED,
+                ),
+            ],
+            ids=[
+                "running while a page waits or is being read",
+                "paused while a page waits, once paused",
+                "finished once no page waits nor is being read",
+                "finished once no page waits, even paused",
+                "canceled once canceled, whatever waits",
+                "canceled once canceled, even paused and with no page left",
+            ],
+        )
+        def compared_states(self, request: pytest.FixtureRequest) -> tuple[DocumentRereadState, DocumentRereadState]:
+            reread, pending_request_count, expected_state = request.param
+            return derive_reread_state(reread, pending_request_count), expected_state
+
+        def test_should_derive_the_state_from_its_moments_and_its_pending_requests(
+            self, compared_states: tuple[DocumentRereadState, DocumentRereadState]
+        ) -> None:
+            state, expected_state = compared_states
+            assert state is expected_state
+
+    class TestTheDocumentRereadState:
+        @pytest.mark.parametrize(
+            ("state", "is_under_way"),
+            [
+                (DocumentRereadState.RUNNING, True),
+                (DocumentRereadState.PAUSED, True),
+                (DocumentRereadState.FINISHED, False),
+                (DocumentRereadState.CANCELED, False),
+            ],
+            ids=["running", "paused, which a restart keeps", "finished", "canceled"],
+        )
+        def test_should_be_under_way_while_running_or_paused_so_that_a_book_has_one_re_read_at_a_time(
+            self, state: DocumentRereadState, is_under_way: bool
+        ) -> None:
+            assert state.is_under_way is is_under_way

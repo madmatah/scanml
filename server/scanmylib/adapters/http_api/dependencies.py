@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 
 from ...application.access import Access
+from ...application.document_rereads import DocumentRereads
 from ...application.library import LibraryService
 from ...application.ocr_engine import OcrEngineMonitor
 from ...application.page_readings import PageReadings
@@ -31,6 +32,7 @@ class Services:
     settings: HttpApiSettings
     library: LibraryService
     page_readings: PageReadings
+    document_rereads: DocumentRereads
     access: Access
     ocr: OcrEngineMonitor
     previews: HtmlPreviews

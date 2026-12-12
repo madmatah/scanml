@@ -101,6 +101,7 @@ Document object:
 | DELETE | `/api/documents/{id}` | – | `204`; folder moved to `LIBRARY/.trash/<slug>-<timestamp>`, and the folder that the store keeps for the document, with the scan and every reading of its pages, inside it, under `store/<document id>/`, or, where a symbolic link or a file, not a folder, stands at the document's name, or where its folder already holds an entry `store`, in a trash folder of its own, `LIBRARY/.trash/<slug>-<timestamp>-store`, under the same `store/<document id>/` |
 | PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` + `"readings"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
 | DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"` + `"readings"`: every `position` cleared, automatic order |
+| POST | `/api/documents/{id}/reread` | `{"engine": {"name", "model", "pipeline_version"}, "include_kept"?}` | `202` Document + `"pages"` + `"readings"`, the book's stale pages queued to be read again behind a restore point ([Re-reading a book](#re-reading-a-book)); `409` with its reason, `404` unknown document, `422` |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
 | GET | `/api/documents/{id}/html` | – | `{"html": "<sanitized HTML of the whole document>"}` |
 | GET | `/api/documents/{id}/export.zip?scans=0` | – | zip of the document folder (`scans=1` includes original photos); every entry has the permissions that the api gives the files it writes, whatever those of the file |
@@ -166,6 +167,52 @@ waiting three seconds at most, however slowly the health comes in:
 The identities are the engine's own words, cleaned (see [Pages](#pages)) and
 trusted only as labels: a sandbox that declares another identity changes
 which pages are stale, and nothing else.
+
+### Re-reading a book
+
+`POST /api/documents/{id}/reread` reads the book's stale pages again with the
+current engine, in one launch:
+
+```json
+{
+  "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
+  "include_kept": false
+}
+```
+
+- `engine` is the current engine as the client saw it, in the document's
+  `readings` ([Readings](#readings)), each part required, null included. The
+  launch is refused when the current engine is another one, so that a sandbox
+  swapped between what the owner saw and the launch never re-reads the book
+  toward an engine they did not choose.
+- It takes the pages that are `done` and whose current reading another
+  identity made, as `stale_pages` counts them, excluded pages and duplicates
+  included, since they stay pages of the book. It leaves out the pages queued,
+  being read or in error, which the current engine reads anyway, and the kept
+  pages ([Choosing a page's reading](#choosing-a-pages-reading)), unless
+  `include_kept` is true; a kept page that the re-read takes stops being kept
+  once its new reading lands, as it does after a page's own re-read.
+- Before any page is read again, in the same transaction that queues them, the
+  api saves a **restore point** of every page of the book, whatever its status:
+  its current reading, its rotation, its manual number, whether it is excluded,
+  its `position` and its kept state. No route reads the restore points yet.
+- Each page it takes gets a re-read request, its `reread` ([Pages](#pages)),
+  as one page of the book's re-read: a page whose request waits or is being
+  read keeps it as it is, its state, its attempts and its place in the line
+  included, and joins the book's re-read; any other gets a request that waits,
+  in place of a failed one. The pages stay in the book with their text until
+  their new readings land, and the launch changes no document, so the book
+  keeps its place in `GET /api/documents`.
+- A book has one re-read at a time: a re-read is under way from its launch
+  until none of its requests waits or is being read.
+- Each page is read with the engine that is current when the OCR loop takes
+  it, as a page's own re-read is: when the engine changes during the re-read,
+  the new one reads the pages that remain, each reading records its own
+  identity, and the pages left read by another engine are stale again.
+- `409` answers, with their reason in `detail`: the current engine cannot be
+  reached or names no engine (`current_engine` null in `readings`), it is not
+  the one in the body, a re-read of the book is under way, or no page of the
+  book is to be re-read.
 
 ## Pages
 
@@ -563,12 +610,15 @@ and nothing else.
   `status="error"`, or, for a re-read, `reread.state="failed"` with the page
   still `done`. A re-read retried automatically, or asked again while it waits
   or is being read, keeps its place in the line; a failed re-read asked again
-  goes to the end of the line. A scan that is unreadable or that the sandbox
+  goes to the end of the line, as the page's own, out of any book's re-read.
+  The requests of a book's re-read are all requested at its launch, and a
+  request that waits or is being read when its book's re-read is launched
+  joins it, in its place. A scan that is unreadable or that the sandbox
   refuses fails at once, its re-read likewise.
 - On startup, pages left `processing` are re-queued, and re-reads left
   `reading` wait again, in their place.
-- A re-read never changes its document's `updated_at`, so a book keeps its
-  place in `GET /api/documents`; a first reading, a change of rotation, an
+- A re-read, of a page or of a whole book, never changes its document's
+  `updated_at`, so a book keeps its place in `GET /api/documents`; a first reading, a change of rotation, an
   upload and every edit move it to the top.
 - When pages get queued, the api calls the sandbox's `POST /v1/load` to pre-warm.
 - Errors use FastAPI's default shape: `{"detail": "…"}`.

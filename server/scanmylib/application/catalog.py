@@ -29,7 +29,14 @@ page reads with the moment and the reading it was kept on, and the identity of t
 reads as not kept. Ending a page's kept state leaves its current reading as it is. Ending a re-read's attempt
 records its request's state, attempts and error, and
 leaves its page as it is. Requesting a re-read of a page makes its request wait under the moment given, with its
-attempts and error cleared, in place of the request it had. A request goes with its page. Adopting a reading records,
+attempts and error cleared, in place of the request it had, as one page of the book re-read given, or as the page's own
+when none is given. Linking a page's request to a book re-read makes it one page of that re-read and leaves its state,
+attempts, error and moment as they are. A request goes with its page, and stays when its book re-read goes, as the
+page's own. Adding a restore point records, under the moment given, the state of each page given, and adding a book
+re-read records it as started at the moment given: each returns the id it records it under, each larger than the ids
+before it. The latest re-read of a document is the one added last, None when the document has none, and the pending
+requests of a book re-read are those of its pages that wait or are being read. A restore point and a book re-read go
+with their document, and a page's row of a restore point with its page. Adopting a reading records,
 with its files, the reading that the OCR output of a page of an older library already is, and makes it the page's
 current reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its
 summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading is recorded
@@ -50,17 +57,18 @@ or none of them when it raises, and a transaction opened inside another joins it
 loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic for the other
 coroutines.
 
-Three ports share this contract, so that each holds only what its client calls.
+Four ports share this contract, so that each holds only what its client calls.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from ..domain.document_rereads import DocumentRereadRecord
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
@@ -79,6 +87,7 @@ from ..domain.records import (
     ScanRecord,
 )
 from ..domain.rereads import RereadOutcome
+from ..domain.restore_points import RestorePointPage
 from .scan_images import ScanInfo
 
 
@@ -123,6 +132,16 @@ class NewReading:
 
 
 @dataclass(frozen=True)
+class NewDocumentReread:
+    document_id: str
+    restore_point_id: int
+    engine: EngineIdentity
+    includes_kept: bool
+    page_count: int
+    started_at: datetime
+
+
+@dataclass(frozen=True)
 class ListedReading:
     reading: ReadingRecord
     is_imported: bool
@@ -153,7 +172,7 @@ class Catalog(Protocol):
     def claim_next_page(self) -> PageClaim | None: ...
     def end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> bool: ...
     def complete_page(self, claim: PageClaim, reading: NewReading) -> bool: ...
-    def request_reread(self, page_id: str, requested_at: datetime) -> None: ...
+    def request_reread(self, page_id: str, requested_at: datetime, document_reread_id: int | None = None) -> None: ...
     def end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool: ...
     def complete_reread(self, claim: PageClaim, reading: NewReading) -> bool: ...
     def choose_reading(self, page_id: str, reading: ReadingRecord, chosen_at: datetime) -> None: ...
@@ -183,3 +202,15 @@ class PageReadingsCatalog(Protocol):
     def get_page(self, page_id: str) -> PageRecord | None: ...
     def list_page_readings(self, page_id: str) -> list[ListedReading]: ...
     def get_page_reading(self, page_id: str, reading_id: str) -> ListedReading | None: ...
+
+
+class DocumentRereadsCatalog(Protocol):
+    def open_transaction(self) -> AbstractContextManager[None]: ...
+    def get_document(self, document_id: str) -> DocumentRecord | None: ...
+    def list_pages(self, document_id: str) -> list[PageRecord]: ...
+    def get_latest_document_reread(self, document_id: str) -> DocumentRereadRecord | None: ...
+    def count_pending_reread_requests(self, document_reread_id: int) -> int: ...
+    def add_restore_point(self, document_id: str, saved_at: datetime, pages: Sequence[RestorePointPage]) -> int: ...
+    def add_document_reread(self, reread: NewDocumentReread) -> int: ...
+    def request_reread(self, page_id: str, requested_at: datetime, document_reread_id: int | None = None) -> None: ...
+    def link_reread_request(self, page_id: str, document_reread_id: int) -> None: ...

@@ -1,16 +1,24 @@
-"""The catalog of documents, pages and their kept state, readings, re-read requests and the journal of the readings, in
-the SQLite database."""
+"""The catalog of documents, pages and their kept state, readings, re-read requests and the journal of the readings, the
+re-reads of whole books and the restore points saved before them, in the SQLite database."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 
-from ...application.catalog import InterruptedReadings, ListedReading, NewPage, NewReading, QueueCounts
+from ...application.catalog import (
+    InterruptedReadings,
+    ListedReading,
+    NewDocumentReread,
+    NewPage,
+    NewReading,
+    QueueCounts,
+)
 from ...domain import timestamps
+from ...domain.document_rereads import DocumentRereadRecord
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
@@ -28,9 +36,11 @@ from ...domain.records import (
     ScanRecord,
 )
 from ...domain.rereads import RereadOutcome
+from ...domain.restore_points import RestorePointPage
 from .database import Database
 from .rows import (
     build_document_record,
+    build_document_reread_record,
     build_page_claim,
     build_page_record,
     build_reading_change_record,
@@ -302,13 +312,80 @@ class SqliteCatalog:
             self._database.execute("UPDATE rereads SET state = 'reading' WHERE page_id = ?", (row["id"],))
             return build_page_claim(row, is_reread=True)
 
-    def request_reread(self, page_id: str, requested_at: datetime) -> None:
+    def request_reread(self, page_id: str, requested_at: datetime, document_reread_id: int | None = None) -> None:
         self._database.execute(
-            "INSERT INTO rereads (page_id, state, attempts, error, requested_ts) VALUES (?, 'waiting', 0, NULL, ?)"
+            "INSERT INTO rereads (page_id, state, attempts, error, requested_ts, document_reread_id)"
+            " VALUES (?, 'waiting', 0, NULL, ?, ?)"
             " ON CONFLICT (page_id) DO UPDATE SET state = 'waiting', attempts = 0, error = NULL,"
-            " requested_ts = excluded.requested_ts",
-            (page_id, requested_at.timestamp()),
+            " requested_ts = excluded.requested_ts, document_reread_id = excluded.document_reread_id",
+            (page_id, requested_at.timestamp(), document_reread_id),
         )
+
+    def link_reread_request(self, page_id: str, document_reread_id: int) -> None:
+        self._database.execute(
+            "UPDATE rereads SET document_reread_id = ? WHERE page_id = ?", (document_reread_id, page_id)
+        )
+
+    def add_restore_point(self, document_id: str, saved_at: datetime, pages: Sequence[RestorePointPage]) -> int:
+        with self._database.transaction():
+            restore_point_id = self._insert(
+                "INSERT INTO restore_points (document_id, saved_at, saved_ts) VALUES (?, ?, ?)",
+                (document_id, timestamps.iso(saved_at), saved_at.timestamp()),
+            )
+            for page in pages:
+                self._database.execute(
+                    "INSERT INTO restore_point_pages (restore_point_id, page_id, reading_id, rotation, manual_number,"
+                    " excluded, position, kept_at, kept_reading_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        restore_point_id,
+                        page.page_id,
+                        page.reading_id,
+                        page.rotation,
+                        page.manual_number,
+                        int(page.is_excluded),
+                        page.position,
+                        page.kept_at,
+                        page.kept_reading_id,
+                    ),
+                )
+            return restore_point_id
+
+    def add_document_reread(self, reread: NewDocumentReread) -> int:
+        return self._insert(
+            "INSERT INTO document_rereads (document_id, restore_point_id, engine_name, engine_model,"
+            " engine_pipeline_version, includes_kept, page_count, started_at, started_ts)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                reread.document_id,
+                reread.restore_point_id,
+                reread.engine.name,
+                reread.engine.model,
+                reread.engine.pipeline_version,
+                int(reread.includes_kept),
+                reread.page_count,
+                timestamps.iso(reread.started_at),
+                reread.started_at.timestamp(),
+            ),
+        )
+
+    def _insert(self, sql: str, params: Sequence[object]) -> int:
+        row_id = self._database.execute(sql, params).lastrowid
+        if row_id is None:
+            raise RuntimeError("SQLite gave no id to the inserted row")
+        return row_id
+
+    def get_latest_document_reread(self, document_id: str) -> DocumentRereadRecord | None:
+        row = self._database.one(
+            "SELECT * FROM document_rereads WHERE document_id = ? ORDER BY id DESC LIMIT 1", (document_id,)
+        )
+        return build_document_reread_record(row) if row else None
+
+    def count_pending_reread_requests(self, document_reread_id: int) -> int:
+        row = self._database.one(
+            "SELECT COUNT(*) AS n FROM rereads WHERE document_reread_id = ? AND state IN ('waiting', 'reading')",
+            (document_reread_id,),
+        )
+        return 0 if row is None else int(row["n"])
 
     def end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool:
         return (

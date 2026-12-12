@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...domain.documents import MAX_AUTHOR_LENGTH, MAX_NOTES_LENGTH, MAX_TITLE_LENGTH
 from ...domain.pages import MAX_PAGE_NUMBER, MIN_PAGE_NUMBER
+from ...domain.readings import MAX_IDENTIFIER_LENGTH, EngineIdentity
 from ...domain.records import UNCHANGED, DocumentChanges, PageChanges
 from ...domain.text import UUID_PATTERN, multi_line, single_line
 
@@ -65,3 +66,25 @@ class ReadingChoiceBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     reading_id: str = Field(pattern=f"^{UUID_PATTERN}$")
+
+
+class EngineIdentityBody(BaseModel):
+    """Each part is required, null included, so that a client names the whole identity it saw."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = Field(max_length=MAX_IDENTIFIER_LENGTH)
+    model: str | None = Field(max_length=MAX_IDENTIFIER_LENGTH)
+    pipeline_version: str | None = Field(max_length=MAX_IDENTIFIER_LENGTH)
+
+    def identity(self) -> EngineIdentity:
+        return EngineIdentity(name=self.name, model=self.model, pipeline_version=self.pipeline_version)
+
+
+class DocumentRereadBody(BaseModel):
+    """Body of POST /api/documents/{id}/reread: the engine the owner saw, which the re-read is to read with."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    engine: EngineIdentityBody
+    include_kept: bool = False

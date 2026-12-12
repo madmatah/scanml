@@ -79,7 +79,8 @@ _SELECT_NEXT_QUEUED_PAGE = (
 _SELECT_NEXT_WAITING_REREAD = (
     "SELECT p.id, p.document_id, p.generation, r.attempts, p.key, p.scan_ext, p.rotation, d.slug, d.unwarp"
     " FROM rereads r JOIN pages p ON p.id = r.page_id JOIN documents d ON d.id = p.document_id"
-    " WHERE r.state = 'waiting' AND p.status = 'done' ORDER BY r.requested_ts, r.page_id LIMIT 1"
+    " WHERE r.state = 'waiting' AND p.status = 'done'"
+    " ORDER BY r.requested_ts, r.document_reread_id, p.rank, r.page_id LIMIT 1"
 )
 _SELECT_READING_CHANGES = (
     "SELECT c.page_id, c.from_reading_id, c.to_reading_id, c.cause, c.changed_at,"

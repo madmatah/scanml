@@ -205,6 +205,10 @@ RESTORED_PAGE = RestorePointPage(
 )
 OTHER_ENGINE_IDENTITY = EngineIdentity(name="example-ocr", model="Example-OCR 2.0", pipeline_version="4.0")
 REREAD_PAGE_COUNT = 3
+#: Ranks that order the pages neither as their ids nor as their book re-reads do.
+RANKS_OF_TIED_REQUESTS = MappingProxyType(
+    {NEW_PAGE_ID: 0, SECOND_TIED_REREAD_PAGE_ID: 1, FIRST_TIED_REREAD_PAGE_ID: 2, EARLIER_REREAD_PAGE_ID: 3}
+)
 
 
 @dataclass(frozen=True)
@@ -1113,6 +1117,36 @@ class TestTheSqliteCatalog:
 
             def test_should_claim_none_once_no_request_waits(self, claimed_rereads: ClaimedRereads) -> None:
                 assert claimed_rereads.claim_once_none_waits is None
+
+        class TestWhenTheRequestsOfTwoBookReReadsAndOfAPageWaitFromTheSameInstant:
+            @pytest.fixture
+            def claimed_page_ids(self, tmp_path: Path) -> list[str]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    for page_id in (FIRST_TIED_REREAD_PAGE_ID, SECOND_TIED_REREAD_PAGE_ID, EARLIER_REREAD_PAGE_ID):
+                        read_example_page(catalog, page_id, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    for page_id, rank in RANKS_OF_TIED_REQUESTS.items():
+                        database.execute("UPDATE pages SET rank = ? WHERE id = ?", (rank, page_id))
+                    first_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    second_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT, second_reread_id)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, FIRST_MOMENT, first_reread_id)
+                    catalog.request_reread(SECOND_TIED_REREAD_PAGE_ID, FIRST_MOMENT, first_reread_id)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT)
+                    return [reread_the_next_page(catalog).page_id for _ in RANKS_OF_TIED_REQUESTS]
+
+            def test_should_claim_the_page_s_own_first_then_each_book_s_in_launch_order_each_in_its_reading_order(
+                self, claimed_page_ids: list[str]
+            ) -> None:
+                assert claimed_page_ids == [
+                    EARLIER_REREAD_PAGE_ID,
+                    SECOND_TIED_REREAD_PAGE_ID,
+                    FIRST_TIED_REREAD_PAGE_ID,
+                    NEW_PAGE_ID,
+                ]
 
         class TestWhenAReReadWaitsOnAPageThatIsNotRead:
             @pytest.fixture

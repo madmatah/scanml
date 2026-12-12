@@ -12,11 +12,12 @@ own, and keeps the rest of the page as it is. Updating a document or a page rais
 hold no field, and otherwise sets the fields they hold, at least one, and keeps the others; a manual number of None
 clears the page's. Setting the positions of pages gives each its own, None clearing it, and clearing those of a document
 returns how many of its pages had one. Claiming takes the queued page uploaded first, then the one of smallest id, marks
-it as being read, and returns its claim; when no page is queued, it takes the waiting re-read request made first, then
-the one of the smallest page id, marks it as being read, and returns the claim of a re-read, with the page's generation
-and the request's attempts; and it returns None when neither is there. A claim is current while its page is being read
-under the claim's generation, and a re-read's claim while its page is read, under the claim's generation, and its
-request is being read: only then does ending its attempt record the outcome, or completing its page or its re-read
+it as being read, and returns its claim; when no page is queued, it takes the waiting re-read request made first, then a
+page's own before a book's, then the book's re-read launched first, then the page first in its document's reading order,
+then the one of the smallest page id, marks it as being read, and returns the claim of a re-read, with the page's
+generation and the request's attempts; and it returns None when neither is there. A claim is current while its page is
+being read under the claim's generation, and a re-read's claim while its page is read, under the claim's generation, and
+its request is being read: only then does ending its attempt record the outcome, or completing its page or its re-read
 record its reading, and each says whether it did. Completing a page records the reading with its files, makes it the
 page's current reading, and marks the page read, with its attempts cleared and, as its own, the reading's detected
 numbers and summary: all of it together, or nothing when the claim is no longer current. Completing a re-read records

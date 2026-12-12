@@ -43,6 +43,7 @@ PAGE_IN_ERROR_NUMBER = 5
 CURRENT_PAGE_NUMBER = 6
 FRESH_SCAN_PAGE_NUMBER = 9
 BOOK_PAGE_NUMBERS = (1, 2, 3)
+PAGE_NUMBERS_IN_UPLOAD_ORDER = (4, 2, 5, 1, 3)
 HELD_OWN_REREAD_PAGE_NUMBER = 2
 WAITING_OWN_REREAD_PAGE_NUMBER = 3
 LAUNCHED_PAGE_NUMBER = 1
@@ -235,6 +236,30 @@ def library_order(tmp_path_factory: pytest.TempPathFactory) -> LibraryOrder:
         launch(client, older_document_id, SECOND_ENGINE_JSON)
         wait_until_processed(client, older_document_id)
         return LibraryOrder(documents_before=documents_before, documents_once_over=list_documents_in_order(client))
+
+
+@dataclass(frozen=True)
+class RereadInReadingOrder:
+    page_numbers_in_reading_order: list[int]
+    heights_read: list[int]
+
+
+@pytest.fixture(scope="module")
+def reread_in_reading_order(tmp_path_factory: pytest.TempPathFactory) -> RereadInReadingOrder:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        for number in PAGE_NUMBERS_IN_UPLOAD_ORDER:
+            upload_and_read(client, document_id, number)
+        pages = read_document(client, document_id)["pages"]
+        switch_to_the_second_engine(fake_ocr)
+        reading_count_before = len(fake_ocr.requests)
+        launch(client, document_id, SECOND_ENGINE_JSON)
+        wait_until_processed(client, document_id)
+        return RereadInReadingOrder(
+            page_numbers_in_reading_order=[page["number"] for page in pages],
+            heights_read=list_request_heights(fake_ocr, after=reading_count_before),
+        )
 
 
 @dataclass(frozen=True)
@@ -435,6 +460,14 @@ class TestABookReRead:
             self, library_order: LibraryOrder
         ) -> None:
             assert library_order.documents_once_over == library_order.documents_before
+
+    class TestWhenItsPagesWereScannedOutOfTheirReadingOrder:
+        def test_should_read_them_in_the_reading_order_of_the_book(
+            self, reread_in_reading_order: RereadInReadingOrder
+        ) -> None:
+            assert reread_in_reading_order.heights_read == [
+                measure_page_height(number) for number in reread_in_reading_order.page_numbers_in_reading_order
+            ]
 
     class TestWhenItIncludesTheKeptPages:
         def test_should_re_read_a_stale_kept_page_and_end_its_kept_state_once_its_new_reading_lands(

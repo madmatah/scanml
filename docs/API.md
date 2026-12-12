@@ -611,8 +611,11 @@ and nothing else.
   still `done`. A re-read retried automatically, or asked again while it waits
   or is being read, keeps its place in the line; a failed re-read asked again
   goes to the end of the line, as the page's own, out of any book's re-read.
-  The requests of a book's re-read are all requested at its launch, and a
-  request that waits or is being read when its book's re-read is launched
+  The requests of a book's re-read are all requested at its launch, and read
+  in the book's reading order, its pages' `rank`; requests of the same
+  instant are read a page's own first, then each book's in the order of its
+  launch, so that two books launched together are read one after the other.
+  A request that waits or is being read when its book's re-read is launched
   joins it, in its place. A scan that is unreadable or that the sandbox
   refuses fails at once, its re-read likewise.
 - On startup, pages left `processing` are re-queued, and re-reads left

@@ -79,6 +79,13 @@ class ReadingFile:
 
 
 @dataclass(frozen=True)
+class ReadingSettings:
+    should_unwarp: bool
+    should_detect_orientation: bool
+    max_side_pixels: int
+
+
+@dataclass(frozen=True)
 class ReadingRecord:
     """One OCR result of a page, which never changes once written."""
 
@@ -87,6 +94,8 @@ class ReadingRecord:
     engine: EngineIdentity
     #: The page's rotation when it was read, None when unknown.
     rotation: int | None
+    #: None when unknown: a reading made before they were recorded, or adopted from an older library's output.
+    settings: ReadingSettings | None
     detected_numbers: tuple[str, ...]
     summary: OcrSummary | None
     created_at: str
@@ -103,6 +112,14 @@ class RereadState(enum.Enum):
 class RereadRequest:
     state: RereadState
     error: str | None
+
+
+@dataclass(frozen=True)
+class KeptState:
+    kept_at: str
+    reading_id: str
+    #: What the engine of the kept reading declared of itself.
+    engine: EngineIdentity
 
 
 @dataclass(frozen=True)
@@ -145,6 +162,8 @@ class PageRecord:
     #: Index of the page in the document's page list (reading order first).
     rank: int
     reread: RereadRequest | None
+    #: None unless the owner chose the page's reading.
+    kept: KeptState | None
 
     @property
     def ordering_input(self) -> PageInput:

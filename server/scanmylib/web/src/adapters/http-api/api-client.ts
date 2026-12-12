@@ -2,6 +2,7 @@ import { ApiError, NetworkError } from '../../application/api-errors.ts';
 import type { DocumentCatalog } from '../../application/document-catalog.ts';
 import type { DocumentStore } from '../../application/document-store.ts';
 import type { ServerStatusSource } from '../../application/engine-status.ts';
+import type { PageReadingsStore } from '../../application/page-readings-store.ts';
 import type { PageChanges, PageStore } from '../../application/page-store.ts';
 import type { PairingSource } from '../../application/pairing-source.ts';
 import type { SessionServer } from '../../application/session.ts';
@@ -9,6 +10,7 @@ import { decodeDocumentDetails, decodeDocumentHtml, decodeDocumentWithPages } fr
 import { decodeDocumentList, decodeDocumentSummary } from './document-summary-decoder.ts';
 import { decodeErrorDetail } from './error-detail.ts';
 import { decodePageDetails, decodePageHtml } from './page-details-decoder.ts';
+import { decodePageReadings, decodeReadingComparison } from './page-readings-decoder.ts';
 import { decodePairingDetails } from './pairing-decoder.ts';
 import { decodeServerStatus } from './server-status-decoder.ts';
 
@@ -19,6 +21,7 @@ export type ApiClient = SessionServer &
   DocumentCatalog &
   DocumentStore &
   PageStore &
+  PageReadingsStore &
   PairingSource;
 
 // The api refuses a request that changes state, authenticated by the session cookie, without this header: another page
@@ -139,6 +142,20 @@ export const createApiClient = (fetchFromApi: Fetch, onUnauthorized: () => void)
     },
     async deletePage(pageId) {
       await request('DELETE', pagePath(pageId));
+    },
+    async endKeptState(pageId) {
+      await request('DELETE', `${pagePath(pageId)}/kept`);
+    },
+    async listReadings(pageId, signal) {
+      const path = `${pagePath(pageId)}/readings`;
+      return decodePageReadings(await readJson(await request('GET', path, undefined, signal)));
+    },
+    async readComparison(pageId, readingId, signal) {
+      const path = `${pagePath(pageId)}/readings/${encodeURIComponent(readingId)}/comparison`;
+      return decodeReadingComparison(await readJson(await request('GET', path, undefined, signal)));
+    },
+    async makeReadingCurrent(pageId, readingId) {
+      await request('PUT', `${pagePath(pageId)}/current-reading`, { reading_id: readingId });
     },
     markdownUrl: (documentId) => `${documentPath(documentId)}/markdown`,
     archiveUrl: (documentId, includesScans) => `${documentPath(documentId)}/export.zip?scans=${includesScans ? 1 : 0}`,

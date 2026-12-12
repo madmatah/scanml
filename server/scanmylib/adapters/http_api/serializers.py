@@ -1,10 +1,13 @@
-"""JSON shapes of the Document and Page objects, and of a page's journal (docs/API.md)."""
+"""JSON shapes of the Document and Page objects, of a page's journal, of its readings and of their comparison
+(docs/API.md)."""
 
 from __future__ import annotations
 
+from ...application.page_readings import ComparedReadingTexts, PageReading, PageReadingText
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity, ReadingsSummary
-from ...domain.records import DocumentRecord, PageRecord, RereadRequest, RereadState
+from ...domain.records import DocumentRecord, KeptState, PageRecord, ReadingSettings, RereadRequest, RereadState
+from .reading_comparison import ComparedSide, ReadingComparison
 
 _OCR_FIELDS = ("engine", "duration_s", "at", "images", "chars")
 
@@ -66,9 +69,14 @@ def page_json(page: PageRecord) -> dict[str, object]:
         "ocr": {name: page.ocr.get(name) for name in _OCR_FIELDS} if done and page.ocr else None,
         "reading_engine": None if page.reading_engine is None else _engine_identity_json(page.reading_engine),
         "reread": None if page.reread is None else _reread_json(page.reread),
+        "kept": None if page.kept is None else _kept_json(page.kept),
         "thumb_url": f"/api/pages/{page.id}/thumb",
         "image_url": f"/api/pages/{page.id}/image",
     }
+
+
+def _kept_json(kept: KeptState) -> dict[str, object]:
+    return {"at": kept.kept_at, "reading_id": kept.reading_id, "engine": _engine_identity_json(kept.engine)}
 
 
 def _reread_json(request: RereadRequest) -> dict[str, object]:
@@ -92,6 +100,48 @@ def journal_json(page_id: str, changes: list[ReadingChangeRecord]) -> dict[str, 
 
 def _journal_reading_json(reading: JournalReading) -> dict[str, object]:
     return {"id": reading.id, "engine": _engine_identity_json(reading.engine)}
+
+
+def page_readings_json(page_id: str, page_readings: list[PageReading]) -> dict[str, object]:
+    return {"page_id": page_id, "readings": [_page_reading_json(page_reading) for page_reading in page_readings]}
+
+
+def page_reading_text_json(text: PageReadingText) -> dict[str, object]:
+    return {**_page_reading_json(text.page_reading), "markdown": text.markdown}
+
+
+def reading_comparison_json(texts: ComparedReadingTexts, comparison: ReadingComparison) -> dict[str, object]:
+    return {
+        "current": _compared_side_json(texts.current.page_reading.reading.id, comparison.current),
+        "picked": _compared_side_json(texts.picked.page_reading.reading.id, comparison.picked),
+        "is_marked": comparison.is_marked,
+    }
+
+
+def _compared_side_json(reading_id: str, side: ComparedSide) -> dict[str, object]:
+    return {"reading_id": reading_id, "html": side.html, "characters": side.character_count}
+
+
+def _page_reading_json(page_reading: PageReading) -> dict[str, object]:
+    reading = page_reading.reading
+    return {
+        "id": reading.id,
+        "created_at": reading.created_at,
+        "engine": _engine_identity_json(reading.engine),
+        "rotation": reading.rotation,
+        "settings": None if reading.settings is None else _reading_settings_json(reading.settings),
+        "current": page_reading.is_current,
+        "imported": page_reading.is_imported,
+        "matches_page_rotation": page_reading.matches_page_rotation,
+    }
+
+
+def _reading_settings_json(settings: ReadingSettings) -> dict[str, object]:
+    return {
+        "unwarp": settings.should_unwarp,
+        "detect_orientation": settings.should_detect_orientation,
+        "max_side_pixels": settings.max_side_pixels,
+    }
 
 
 def _engine_identity_json(identity: EngineIdentity) -> dict[str, object]:

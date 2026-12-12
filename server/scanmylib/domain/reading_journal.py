@@ -1,5 +1,6 @@
 """The journal of a page's readings: each change of its current reading, from the one it left to the one it took, and
-the cause of that change, with the choice of the cause of a reading that the OCR loop brings."""
+the cause of that change, with the choice of the cause of a reading that the OCR loop brings, and whether a reading of
+that cause ends the page's kept state."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ class ReadingChangeCause(enum.Enum):
     REREAD = "reread"
     ROTATION = "rotation"
     ADOPTION = "adoption"
+    CHOSEN_BY_OWNER = "chosen_by_owner"
 
 
 @dataclass(frozen=True)
@@ -48,3 +50,8 @@ def choose_new_reading_cause(claim: PageClaim, previous_reading_id: str | None) 
     if claim.is_reread:
         return ReadingChangeCause.REREAD
     return ReadingChangeCause.ROTATION
+
+
+def ends_the_kept_state(cause: ReadingChangeCause) -> bool:
+    """A first reading and an adoption never meet a kept page, which has a current reading."""
+    return cause in (ReadingChangeCause.REREAD, ReadingChangeCause.ROTATION)

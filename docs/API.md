@@ -197,6 +197,7 @@ Page object:
   "ocr": { "engine": "paddleocr-vl-1.8", "duration_s": 2.3, "at": "…", "images": 2, "chars": 2345 },  // null until done
   "reading_engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },  // null until the page has a reading
   "reread": { "state": "waiting", "error": null },  // null unless the page is to be read again (see below)
+  "kept": { "at": "…", "reading_id": "…", "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" } },  // null unless its owner chose its reading (see "Choosing a page's reading")
   "thumb_url": "/api/pages/1a2b…/thumb",
   "image_url": "/api/pages/1a2b…/image"
 }
@@ -209,7 +210,13 @@ Page object:
 | GET | `/api/pages/{id}/html` | – | `{"html": "<sanitized HTML>"}` (image URLs point to `/api/documents/{doc}/files/images/…`) |
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
 | POST | `/api/pages/{id}/reprocess` | – | `202` Page. A `done` page stays `done`, in its document, with a `reread` that waits; a page whose re-read waits or is being read keeps it as it is, its place in the line included, and one whose re-read failed waits again, at the end of the line, with its attempts cleared. Any other page goes back to `queued` for its reading. Either way, the new reading becomes the page's current one, and the earlier ones stay in the store |
+| PUT | `/api/pages/{id}/current-reading` | `{"reading_id": "<uuid>"}` | `200` Page, with that reading of the page as its current one, and the page kept ([Choosing a page's reading](#choosing-a-pages-reading)); `409` a page being read or whose last reading failed, a reading made at another rotation, one whose files the store lacks, or a page that changed meanwhile; `404` unknown page, or a reading that is not the page's; `422` |
+| DELETE | `/api/pages/{id}/kept` | | `200` Page, no longer kept, on its current reading ([Choosing a page's reading](#choosing-a-pages-reading)); `404` unknown page |
 | GET | `/api/pages/{id}/journal` | – | the journal of the page's readings, a line for each change of its current reading ([Journal](#journal)); `404` unknown page |
+| GET | `/api/pages/{id}/readings` | – | `{"page_id", "readings": [Reading…]}`, every reading of the page, oldest first ([Readings of a page](#readings-of-a-page)); `404` unknown page |
+| GET | `/api/pages/{id}/readings/{reading_id}` | – | Reading + `"markdown"`, the text of that reading as the store keeps it; `404` unknown page, a reading that is not the page's, or one whose text the store lacks |
+| GET | `/api/pages/{id}/readings/{reading_id}/files/images/{name}` | – | an illustration of that reading (`image/jpeg`, `Cache-Control: private, max-age=86400`), only when the reading records it; `404` otherwise, or when the store lacks it |
+| GET | `/api/pages/{id}/readings/{reading_id}/comparison` | – | `{"current": Side, "picked": Side, "is_marked"}`, that reading compared with the page's current one, word by word ([Comparing a reading with the current one](#comparing-a-reading-with-the-current-one)); `409` a page without a current reading; `404` unknown page, a reading that is not the page's, or one whose text the store lacks |
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
@@ -271,12 +278,161 @@ engine, cleaned as `reading_engine` is. `cause` is one of:
   is a page that has a current reading and was queued again before its
   database kept the journal, whose cause nothing recorded;
 - `adoption`: the OCR output of a library written before the store becomes
-  the first reading of a page that had none, when the api starts.
+  the first reading of a page that had none, when the api starts;
+- `chosen_by_owner`: the page's owner chose one of its readings
+  ([Choosing a page's reading](#choosing-a-pages-reading)).
 
 `changed_at` is the moment the reading became current. A reading that a page
 already had when its database was upgraded to keep the journal has no line,
 since nothing recorded its cause or its moment. A page's lines go with the
 page when it is deleted.
+
+### Readings of a page
+
+`GET /api/pages/{id}/readings` lists every reading of a page, its current one
+and the earlier ones, oldest first, by the moment each was made, then by id.
+A reading never changes once it is made, and a new reading of the page leaves
+the earlier ones in the store.
+
+```json
+{
+  "page_id": "1a2b3c4d-…",
+  "readings": [
+    {
+      "id": "…",
+      "created_at": "…",
+      "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" },
+      "rotation": 0,
+      "settings": null,
+      "current": false,
+      "imported": true,
+      "matches_page_rotation": true
+    },
+    {
+      "id": "…",
+      "created_at": "…",
+      "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
+      "rotation": 0,
+      "settings": { "unwarp": true, "detect_orientation": true, "max_side_pixels": 4096 },
+      "current": true,
+      "imported": false,
+      "matches_page_rotation": true
+    }
+  ]
+}
+```
+
+- `created_at` is the moment the reading was made, that of the page's `ocr.at`
+  when it is the current one, and, for an imported reading, the moment its
+  page's summary gave, or that of its import when there was none.
+- `engine` is the identity that the engine declared in its result, cleaned as
+  `reading_engine` is.
+- `rotation` is the page's rotation when it was read, `null` when unknown, as
+  for a reading imported from a page that waited or failed.
+- `settings` is what the api asked the engine for: `unwarp`, whether to
+  flatten a curved page, as the document's `unwarp` said; `detect_orientation`,
+  whether to detect the page's orientation, asked only of a page whose
+  `rotation` is 0, so that the engine never undoes a turn the user chose; and
+  `max_side_pixels`, the longest side to which the scan was scaled down
+  (`SCANMYLIB_OCR_MAX_SIDE`). It is `null` when the settings are unknown: a
+  reading made before the readings recorded them, or an imported one.
+- `current` says whether it is the page's current reading, whose text the
+  page and `document.md` show.
+- `imported` says whether it is the OCR output of a library written before
+  the store, which the api took in as the page's first reading (the journal's
+  `adoption`). A reading imported before the database kept the journal says
+  `false`.
+- `matches_page_rotation` says whether it was made at the page's current
+  `rotation`: `false` for a reading made before a turn of the page, and for
+  one whose rotation is unknown.
+
+`GET /api/pages/{id}/readings/{reading_id}` gives one of them, with its
+`markdown`, the text that the store keeps of it, as `GET /api/pages/{id}`
+gives the current one's. Its illustrations are referenced as in the page's
+Markdown, `../images/<key>_<n>.jpg`, and
+`GET /api/pages/{id}/readings/{reading_id}/files/images/<key>_<n>.jpg` serves
+each of them from the store, only under a name that the reading records.
+
+### Comparing a reading with the current one
+
+`GET /api/pages/{id}/readings/{reading_id}/comparison` gives the text of that
+reading, the picked one, and of the page's current one, as HTML, with what
+changed between them marked:
+
+```json
+{
+  "current": { "reading_id": "…", "html": "<p>The <ins>joiner</ins> measures…</p>…", "characters": 729 },
+  "picked": { "reading_id": "…", "html": "<p>The <del>carpenter</del> measures…</p>…", "characters": 335 },
+  "is_marked": true
+}
+```
+
+- `html` is the reading's Markdown rendered and cleaned as
+  `GET /api/pages/{id}/html` does, its illustrations pointing at that
+  reading's files, `/api/pages/{id}/readings/{reading_id}/files/images/…`,
+  then marked, and cleaned again (`docs/SECURITY.md`).
+- The words of the current text that the picked one lacks are wrapped in
+  `<ins>`, and those of the picked text that the current one lacks in `<del>`.
+  A word is a run of non-blank characters, and a formula is one word, marked
+  whole. The reading's own `ins` and `del` are dropped, their words kept, so
+  that every `ins` and `del` is a mark.
+- A run of changed words longer than 160 characters, joined by single spaces,
+  shows its first words, within 40 characters and at least one word, then
+  `<span class="hidden-characters" data-count="N">… and N more characters</span>`,
+  where `N` counts the characters of the words left out, joined by single
+  spaces. What the run left out is dropped, with the elements it leaves empty,
+  but its illustrations stay. The text is English: `data-count` lets the web
+  UI say it in the user's language.
+- `is_marked` is `false` when nothing was marked because the texts are too
+  long or too costly to compare: over 5,000 words on either side, or a diff
+  that would pass 20,000,000 steps, charged as it runs. The two texts are
+  then given whole, unmarked. A reading compared with itself is marked, with
+  nothing to mark.
+- `characters` is the length of the reading's Markdown, in characters, as
+  the page's `ocr.chars` counts them.
+
+### Choosing a page's reading
+
+`PUT /api/pages/{id}/current-reading` with `{"reading_id": "<uuid>"}` makes
+that reading of the page its current one, an earlier reading or the newest
+alike, and answers the Page. The page's text, in its document's folder and
+in `document.md`, becomes that reading's, as the store keeps it; its
+`detected_numbers` and `ocr` become those the reading recorded, so that its
+book places it by them; its journal gains a `chosen_by_owner` line, from the
+reading it left to the one chosen; its re-read request, waiting, failed or
+being read, is dropped, so that no re-read undoes the choice; and its
+document's `updated_at` moves, as at any change by its owner. Choosing the
+page's current reading again changes nothing and adds no line, so that a
+retry is harmless.
+
+The choice is refused, with `409` and its reason, and changes nothing:
+
+- `"the page is being read"` while the page is `queued` or `processing`,
+  whose reading under way would replace the choice, and `"the page is not
+  read: its last reading failed"` for a page in `error`;
+- `"the reading was made at another rotation of the page"` for a reading
+  whose `matches_page_rotation` is `false` ([Readings of a
+  page](#readings-of-a-page)), since its text is not that of the page as it
+  is turned;
+- `"the store lacks files of the reading, or keeps them under another
+  size"`, so that no page is published without its text;
+- `"the page changed while its reading was being chosen"` when the page is
+  turned or queued again while the chosen reading is published: the page is
+  left as that change left it, with its current reading published again.
+
+A page whose reading its owner chose is kept: its `kept` gives the moment of
+the choice (`at`), the reading chosen (`reading_id`) and the identity of that
+reading's engine (`engine`, cleaned as `reading_engine` is). `kept` is `null`
+for any other page.
+
+A page stops being kept when a new reading that its owner asked for becomes
+its current one: its own re-read (`POST /api/pages/{id}/reprocess`) or a
+turn of the page, once that reading lands. While the reading waits or is
+under way, and when it fails, the page stays kept on the reading chosen.
+`DELETE /api/pages/{id}/kept` ends the kept state at once, so that re-reads
+update the page again: it answers the Page, with `kept` `null`, leaves the
+page's current reading as it is and adds no line to its journal; a page that
+is not kept is left as it is.
 
 ## Page order
 

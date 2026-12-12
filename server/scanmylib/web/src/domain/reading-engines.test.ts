@@ -3,26 +3,29 @@ import { beforeEach, describe, it } from 'node:test';
 import { sampleDocumentReadings, sampleEngine } from './reading-engines.test-support.ts';
 import {
   canFilterStalePages,
+  countKeptPages,
   type DocumentReadings,
   type EngineIdentity,
   type EngineLabel,
   type EngineName,
   engineIdentityKey,
   engineNameOf,
+  type FilteredPage,
   filterPages,
   hasReadings,
   labelEngineReadings,
   labelReread,
   markStalePages,
+  type OfferedPageFilter,
+  offeredPageFilters,
   type PageFilter,
   pageFilterInEffect,
-  type ReadPage,
   type RereadLabels,
   type StalePageMark,
   stalePageMarkOf,
 } from './reading-engines.ts';
 
-interface SamplePage extends ReadPage {
+interface SamplePage extends FilteredPage {
   readonly id: string;
 }
 
@@ -31,6 +34,8 @@ const PIPELINE_VERSION = '1';
 const PAGE_COUNT = 3;
 const STALE_PAGE_COUNT = 212;
 const CURRENT_PAGE_COUNT = 30;
+const KEPT_PAGE_COUNT = 2;
+const NO_KEPT_PAGE = 0;
 const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
 const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
 const UNKNOWN_ENGINE = sampleEngine({ name: null, model: null, pipelineVersion: null });
@@ -505,7 +510,7 @@ describe('The reading engines', () => {
     describe('When the stale pages are chosen and the document has some', () => {
       let filter: PageFilter;
       beforeEach(() => {
-        filter = pageFilterInEffect('stale', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+        filter = pageFilterInEffect('stale', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE), NO_KEPT_PAGE);
       });
 
       it('should show the stale pages', () => {
@@ -516,7 +521,7 @@ describe('The reading engines', () => {
     describe('When the stale pages are chosen and a reload left none', () => {
       let filter: PageFilter;
       beforeEach(() => {
-        filter = pageFilterInEffect('stale', sampleDocumentReadings({ stalePageCount: 0 }));
+        filter = pageFilterInEffect('stale', sampleDocumentReadings({ stalePageCount: 0 }), NO_KEPT_PAGE);
       });
 
       it('should show all the pages, so that the grid is never left empty', () => {
@@ -527,7 +532,7 @@ describe('The reading engines', () => {
     describe('When the stale pages are chosen and the engine can no longer be reached', () => {
       let filter: PageFilter;
       beforeEach(() => {
-        filter = pageFilterInEffect('stale', readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+        filter = pageFilterInEffect('stale', readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE), NO_KEPT_PAGE);
       });
 
       it('should show all the pages', () => {
@@ -535,10 +540,32 @@ describe('The reading engines', () => {
       });
     });
 
+    describe('When the kept pages are chosen and the document has some', () => {
+      let filter: PageFilter;
+      beforeEach(() => {
+        filter = pageFilterInEffect('kept', readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE), KEPT_PAGE_COUNT);
+      });
+
+      it('should show the kept pages, whether the engine can be reached or not', () => {
+        assert.equal(filter, 'kept');
+      });
+    });
+
+    describe('When the kept pages are chosen and a reload left none', () => {
+      let filter: PageFilter;
+      beforeEach(() => {
+        filter = pageFilterInEffect('kept', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE), NO_KEPT_PAGE);
+      });
+
+      it('should show all the pages, so that the grid is never left empty', () => {
+        assert.equal(filter, 'all');
+      });
+    });
+
     describe('When all the pages are chosen', () => {
       let filter: PageFilter;
       beforeEach(() => {
-        filter = pageFilterInEffect('all', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
+        filter = pageFilterInEffect('all', readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE), KEPT_PAGE_COUNT);
       });
 
       it('should show all the pages', () => {
@@ -549,10 +576,11 @@ describe('The reading engines', () => {
 
   describe('The filterPages() function', () => {
     const pages: SamplePage[] = [
-      { id: 'read-by-the-current-engine', readingEngine: CURRENT_ENGINE },
-      { id: 'first-read-by-an-older-engine', readingEngine: OLDER_ENGINE },
-      { id: 'without-a-reading', readingEngine: null },
-      { id: 'second-read-by-an-older-engine', readingEngine: OLDER_ENGINE },
+      { id: 'read-by-the-current-engine', readingEngine: CURRENT_ENGINE, isKept: false },
+      { id: 'first-read-by-an-older-engine', readingEngine: OLDER_ENGINE, isKept: false },
+      { id: 'kept-on-an-older-engine', readingEngine: OLDER_ENGINE, isKept: true },
+      { id: 'without-a-reading', readingEngine: null, isKept: false },
+      { id: 'kept-on-the-current-engine', readingEngine: CURRENT_ENGINE, isKept: true },
     ];
     const staleMarks = markStalePages(readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE));
 
@@ -566,8 +594,9 @@ describe('The reading engines', () => {
         assert.deepEqual(shownPageIds, [
           'read-by-the-current-engine',
           'first-read-by-an-older-engine',
+          'kept-on-an-older-engine',
           'without-a-reading',
-          'second-read-by-an-older-engine',
+          'kept-on-the-current-engine',
         ]);
       });
     });
@@ -579,9 +608,93 @@ describe('The reading engines', () => {
       });
 
       it('should keep only the pages an older engine read, in their order', () => {
-        assert.deepEqual(shownPageIds, ['first-read-by-an-older-engine', 'second-read-by-an-older-engine']);
+        assert.deepEqual(shownPageIds, ['first-read-by-an-older-engine', 'kept-on-an-older-engine']);
       });
     });
+
+    describe('When the kept pages are chosen', () => {
+      let shownPageIds: string[];
+      beforeEach(() => {
+        shownPageIds = filterPages(pages, 'kept', staleMarks).map(({ id }) => id);
+      });
+
+      it('should keep only the pages their owner kept, whichever engine read them, in their order', () => {
+        assert.deepEqual(shownPageIds, ['kept-on-an-older-engine', 'kept-on-the-current-engine']);
+      });
+    });
+  });
+
+  describe('The countKeptPages() function', () => {
+    describe('When some pages of the document are kept', () => {
+      let keptPageCount: number;
+      beforeEach(() => {
+        keptPageCount = countKeptPages([
+          { readingEngine: OLDER_ENGINE, isKept: true },
+          { readingEngine: CURRENT_ENGINE, isKept: false },
+          { readingEngine: CURRENT_ENGINE, isKept: true },
+        ]);
+      });
+
+      it('should count them', () => {
+        assert.equal(keptPageCount, KEPT_PAGE_COUNT);
+      });
+    });
+  });
+
+  describe('The offeredPageFilters() function', () => {
+    const rows: {
+      situation: string;
+      readings: DocumentReadings;
+      keptPageCount: number;
+      rule: string;
+      expected: OfferedPageFilter[];
+    }[] = [
+      {
+        situation: 'When the document has stale pages and none kept',
+        readings: readingsAgainstCurrent(OLDER_ENGINE, CURRENT_ENGINE),
+        keptPageCount: NO_KEPT_PAGE,
+        rule: 'should offer every filter, the kept pages with their count of zero',
+        expected: [
+          { filter: 'all' },
+          { filter: 'stale', pageCount: STALE_PAGE_COUNT },
+          { filter: 'kept', pageCount: NO_KEPT_PAGE },
+        ],
+      },
+      {
+        situation: 'When the document has kept pages and no stale one',
+        readings: sampleDocumentReadings({ stalePageCount: 0 }),
+        keptPageCount: KEPT_PAGE_COUNT,
+        rule: 'should offer all the pages and the kept ones, with their count',
+        expected: [{ filter: 'all' }, { filter: 'kept', pageCount: KEPT_PAGE_COUNT }],
+      },
+      {
+        situation: 'When the document has kept pages and the engine cannot be reached',
+        readings: readingsWithoutCurrent(OLDER_ENGINE, CURRENT_ENGINE),
+        keptPageCount: KEPT_PAGE_COUNT,
+        rule: 'should offer the kept pages, which need no engine to be known',
+        expected: [{ filter: 'all' }, { filter: 'kept', pageCount: KEPT_PAGE_COUNT }],
+      },
+      {
+        situation: 'When the document has neither stale nor kept pages',
+        readings: sampleDocumentReadings({ stalePageCount: 0 }),
+        keptPageCount: NO_KEPT_PAGE,
+        rule: 'should offer no filter, rather than filters of no page',
+        expected: [],
+      },
+    ];
+
+    for (const { situation, readings, keptPageCount, rule, expected } of rows) {
+      describe(situation, () => {
+        let filters: OfferedPageFilter[];
+        beforeEach(() => {
+          filters = offeredPageFilters(readings, keptPageCount);
+        });
+
+        it(rule, () => {
+          assert.deepEqual(filters, expected);
+        });
+      });
+    }
   });
 
   describe('The labelReread() function', () => {

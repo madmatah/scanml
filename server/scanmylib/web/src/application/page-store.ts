@@ -11,5 +11,6 @@ export interface PageStore {
   readPageHtml(pageId: string, signal: AbortSignal): Promise<string>;
   updatePage(pageId: string, changes: PageChanges): Promise<void>;
   readPageAgain(pageId: string): Promise<void>;
+  endKeptState(pageId: string): Promise<void>;
   deletePage(pageId: string): Promise<void>;
 }

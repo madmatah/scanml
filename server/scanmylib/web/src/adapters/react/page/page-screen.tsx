@@ -25,10 +25,10 @@ import { errorMessage } from '../shell/error-message.ts';
 import { ErrorState } from '../shell/error-state.tsx';
 import { Icon, type IconName } from '../shell/icon.tsx';
 import { LoadingState } from '../shell/loading-state.tsx';
-import { documentPath, PATHS, pagePath } from '../shell/navigation.ts';
+import { comparisonPath, documentPath, PATHS, pagePath } from '../shell/navigation.ts';
 import type { Toasts } from '../shell/toasts.ts';
 import { useRouteId } from '../shell/use-route-id.ts';
-import { buildRereadNotice, detailRows, numberHelp } from './page-text.ts';
+import { buildKeptNotice, buildRereadNotice, detailRows, numberHelp } from './page-text.ts';
 import { ScanPane } from './scan-pane.tsx';
 import { TextPane } from './text-pane.tsx';
 import { usePageNumberField } from './use-page-number-field.ts';
@@ -70,6 +70,7 @@ const PageView: FC<PageViewProps> = ({
   const { t } = useTranslation();
   const {
     load,
+    now,
     neighbors,
     isBusy,
     isConfirmingDelete,
@@ -82,6 +83,7 @@ const PageView: FC<PageViewProps> = ({
     onRotate,
     onExclude,
     onReadAgain,
+    onEndKeptState,
     onDelete,
     onDeleteClosed,
     onToggleFullWidth,
@@ -133,8 +135,11 @@ const PageView: FC<PageViewProps> = ({
       <PageNotices
         page={page}
         currentEngine={shownDocument.readings.currentEngine}
+        dates={dates}
+        now={now}
         isBusy={isBusy}
         onTryAgain={onReadAgain}
+        onEndKeptState={onEndKeptState}
       />
       <PageToolbar
         page={page}
@@ -263,17 +268,35 @@ const NeighborLink: FC<NeighborLinkProps> = ({ neighbor, rel, children }) => {
 interface PageNoticesProps {
   readonly page: PageDetails;
   readonly currentEngine: EngineIdentity | null;
+  readonly dates: DateFormatting;
+  readonly now: Date;
   readonly isBusy: boolean;
   readonly onTryAgain: () => void;
+  readonly onEndKeptState: () => void;
 }
 
-const PageNotices: FC<PageNoticesProps> = ({ page, currentEngine, isBusy, onTryAgain }) => {
+const PageNotices: FC<PageNoticesProps> = ({ page, currentEngine, dates, now, isBusy, onTryAgain, onEndKeptState }) => {
   const { t } = useTranslation();
+  const kept = buildKeptNotice(t, dates, page, now);
   const reread = buildRereadNotice(t, page, currentEngine);
   const hasError = page.status === 'error';
   const isDuplicate = page.duplicateOf !== null && page.duplicateOf !== '';
   return (
-    <div className="page-notices" hidden={reread === null && !hasError && !isDuplicate && !page.isExcluded}>
+    <div
+      className="page-notices"
+      hidden={kept === null && reread === null && !hasError && !isDuplicate && !page.isExcluded}
+    >
+      {kept !== null && (
+        <div className="notice notice-kept">
+          <Icon name="pin" />
+          <p>
+            <strong>{kept.title}</strong> {kept.body}{' '}
+            <ActionButton className="link-button" isUnavailable={isBusy} onActivate={onEndKeptState}>
+              {kept.endLabel}
+            </ActionButton>
+          </p>
+        </div>
+      )}
       {reread?.kind === 'waiting' && (
         <div className="notice notice-waiting">
           <Icon name="refresh" />
@@ -415,6 +438,12 @@ const PageToolbar: FC<PageToolbarProps> = ({
           </span>
           <span className="label-short">{page.isExcluded ? t('Put back') : t('Exclude')}</span>
         </ActionButton>
+        {page.readingEngine !== null && (
+          <Link className="btn" to={comparisonPath(page.id)}>
+            <Icon name="columns" />
+            {t('Compare readings')}
+          </Link>
+        )}
         <ActionButton className="btn" isUnavailable={isBusy || hasPendingReading(page)} onActivate={onReadAgain}>
           <Icon name="refresh" />
           {t('Read the text again')}

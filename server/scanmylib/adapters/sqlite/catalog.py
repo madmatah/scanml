@@ -1,5 +1,5 @@
-"""The catalog of documents, pages, readings, re-read requests and the journal of the readings, in the SQLite
-database."""
+"""The catalog of documents, pages and their kept state, readings, re-read requests and the journal of the readings, in
+the SQLite database."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 
-from ...application.catalog import InterruptedReadings, NewPage, NewReading, QueueCounts
+from ...application.catalog import InterruptedReadings, ListedReading, NewPage, NewReading, QueueCounts
 from ...domain import timestamps
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
-from ...domain.reading_journal import ReadingChange, ReadingChangeRecord
+from ...domain.reading_journal import ReadingChange, ReadingChangeCause, ReadingChangeRecord
 from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
@@ -24,6 +24,7 @@ from ...domain.records import (
     PageClaim,
     PageRecord,
     ReadingRecord,
+    ReadingSettings,
     ScanRecord,
 )
 from ...domain.rereads import RereadOutcome
@@ -49,11 +50,14 @@ _LAYOUT_COLUMNS = (
     "rank",
 )
 #: The readings and rereads tables repeat some of the pages' column names, so that only the reading's engine columns
-#: are taken, and the request's under aliases.
+#: are taken, and the kept reading's and the request's under aliases.
 _SELECT_PAGES = (
     "SELECT pages.*, readings.engine_name, readings.engine_model, readings.engine_pipeline_version,"
+    " kept.engine_name AS kept_engine_name, kept.engine_model AS kept_engine_model,"
+    " kept.engine_pipeline_version AS kept_engine_pipeline_version,"
     " rereads.state AS reread_state, rereads.error AS reread_error"
     " FROM pages LEFT JOIN readings ON readings.id = pages.reading_id"
+    " LEFT JOIN readings kept ON kept.id = pages.kept_reading_id"
     " LEFT JOIN rereads ON rereads.page_id = pages.id"
 )
 _SELECT_NEXT_QUEUED_PAGE = (
@@ -81,6 +85,12 @@ _SELECT_READING_CHANGES = (
 
 def _encode_summary(summary: OcrSummary | None) -> str | None:
     return None if summary is None else json.dumps(summary)
+
+
+def _encode_settings(settings: ReadingSettings | None) -> tuple[bool | None, bool | None, int | None]:
+    if settings is None:
+        return None, None, None
+    return settings.should_unwarp, settings.should_detect_orientation, settings.max_side_pixels
 
 
 class SqliteCatalog:
@@ -351,6 +361,25 @@ class SqliteCatalog:
             (json.dumps(list(reading.detected_numbers)), _encode_summary(reading.summary), reading.id, page_id),
         )
 
+    def choose_reading(self, page_id: str, reading: ReadingRecord, chosen_at: datetime) -> None:
+        with self._database.transaction():
+            self._database.execute(
+                "UPDATE pages SET detected_numbers = ?, ocr = ?, reading_id = ?, kept_at = ?, kept_reading_id = ?"
+                " WHERE id = ?",
+                (
+                    json.dumps(list(reading.detected_numbers)),
+                    _encode_summary(reading.summary),
+                    reading.id,
+                    timestamps.iso(chosen_at),
+                    reading.id,
+                    page_id,
+                ),
+            )
+            self._database.execute("DELETE FROM rereads WHERE page_id = ?", (page_id,))
+
+    def end_kept_state(self, page_id: str) -> None:
+        self._database.execute("UPDATE pages SET kept_at = NULL, kept_reading_id = NULL WHERE id = ?", (page_id,))
+
     def adopt_reading(self, page_id: str, reading: NewReading) -> None:
         with self._database.transaction():
             self._insert_reading(page_id, reading)
@@ -359,7 +388,8 @@ class SqliteCatalog:
     def _insert_reading(self, page_id: str, reading: NewReading) -> None:
         self._database.execute(
             "INSERT INTO readings (id, page_id, engine_name, engine_model, engine_pipeline_version, rotation,"
-            " detected_numbers, summary, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " detected_numbers, summary, created_at, created_ts, unwarp, detect_orientation, max_side_pixels)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 reading.id,
                 page_id,
@@ -371,6 +401,7 @@ class SqliteCatalog:
                 _encode_summary(reading.summary),
                 timestamps.iso(reading.created_at),
                 reading.created_at.timestamp(),
+                *_encode_settings(reading.settings),
             ),
         )
         for file in reading.files:
@@ -401,6 +432,27 @@ class SqliteCatalog:
         for file_row in file_rows:
             file_rows_by_reading[file_row["reading_id"]].append(file_row)
         return [build_reading_record(row, file_rows_by_reading[row["id"]]) for row in rows]
+
+    def list_page_readings(self, page_id: str) -> list[ListedReading]:
+        rows = self._database.all(
+            "SELECT r.*, EXISTS (SELECT 1 FROM reading_changes c WHERE c.to_reading_id = r.id AND c.cause = ?)"
+            " AS is_imported FROM readings r WHERE r.page_id = ? ORDER BY r.created_ts, r.id",
+            (ReadingChangeCause.ADOPTION.value, page_id),
+        )
+        file_rows = self._database.all(
+            "SELECT f.reading_id, f.path, f.sha256, f.size_bytes FROM reading_files f"
+            " JOIN readings r ON r.id = f.reading_id WHERE r.page_id = ? ORDER BY f.path",
+            (page_id,),
+        )
+        file_rows_by_reading: dict[str, list[sqlite3.Row]] = {row["id"]: [] for row in rows}
+        for file_row in file_rows:
+            file_rows_by_reading[file_row["reading_id"]].append(file_row)
+        return [
+            ListedReading(
+                reading=build_reading_record(row, file_rows_by_reading[row["id"]]), is_imported=bool(row["is_imported"])
+            )
+            for row in rows
+        ]
 
     def record_reading_change(self, change: ReadingChange) -> None:
         self._database.execute(

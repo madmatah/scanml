@@ -454,6 +454,24 @@ NAMES_THAT_ARE_NO_MARKDOWN_FILE = (
 )
 
 
+def put_a_link_to_an_illustration_kept_elsewhere(illustration_name: Path) -> None:
+    illustration_kept_elsewhere = illustration_name.parent.parent / "illustration-kept-elsewhere.jpg"
+    write_a_writable_file(illustration_kept_elsewhere, FIRST_ILLUSTRATION.data)
+    illustration_name.symlink_to(illustration_kept_elsewhere)
+
+
+NAMES_THAT_ARE_NO_ILLUSTRATION_FILE = (
+    ("a symbolic link to an illustration", put_a_link_to_an_illustration_kept_elsewhere),
+    ("a folder", put_a_folder),
+    ("a pipe", put_a_pipe),
+)
+
+
+class RefusedIllustrationRead(NamedTuple):
+    read_the_illustration: Callable[[], bytes | None]
+    refusal: str
+
+
 class RefusedMarkdownRead(NamedTuple):
     read_the_markdown: Callable[[], str | None]
     refusal: str
@@ -1443,6 +1461,67 @@ class TestTheStore:
             def test_should_refuse_to_build_a_path_from_it(self, refused_read: RefusedMarkdownRead) -> None:
                 with pytest.raises(StorePathRefused, match=refused_read.refusal):
                     refused_read.read_the_markdown()
+
+    class TestTheReadReadingIllustrationMethod:
+        class TestWhenTheStoreKeepsTheIllustrationOfTheReading:
+            @pytest.fixture
+            def illustration(self, store: FilesystemStore) -> bytes | None:
+                write_the_example_reading(store)
+                return store.read_reading_illustration(READING_ADDRESS, KEY, SECOND_ILLUSTRATION.filename)
+
+            def test_should_give_its_bytes(self, illustration: bytes | None) -> None:
+                assert illustration == SECOND_ILLUSTRATION.data
+
+        class TestWhenTheStoreKeepsNoSuchIllustrationForTheReading:
+            @pytest.fixture
+            def illustration(self, store: FilesystemStore) -> bytes | None:
+                store.write_reading(READING_ADDRESS, KEY, MARKDOWN, (FIRST_ILLUSTRATION,), RAW_RESULT)
+                return store.read_reading_illustration(READING_ADDRESS, KEY, SECOND_ILLUSTRATION.filename)
+
+            def test_should_give_nothing(self, illustration: bytes | None) -> None:
+                assert illustration is None
+
+        class TestWhenSomethingElseThanARegularFileStandsAtTheNameOfTheIllustration:
+            @pytest.fixture(
+                params=[put_the_name for _, put_the_name in NAMES_THAT_ARE_NO_ILLUSTRATION_FILE],
+                ids=[name for name, _ in NAMES_THAT_ARE_NO_ILLUSTRATION_FILE],
+            )
+            def illustration(
+                self, request: pytest.FixtureRequest, store: FilesystemStore, library: Path
+            ) -> bytes | None:
+                put_the_name: Callable[[Path], None] = request.param
+                illustration_name = library / READING_FOLDER / "images" / FIRST_ILLUSTRATION.filename
+                illustration_name.parent.mkdir(parents=True)
+                put_the_name(illustration_name)
+                return store.read_reading_illustration(READING_ADDRESS, KEY, FIRST_ILLUSTRATION.filename)
+
+            def test_should_give_nothing_since_it_reads_no_link_and_nothing_that_is_no_file(
+                self, illustration: bytes | None
+            ) -> None:
+                assert illustration is None
+
+        class TestWhenTheKeyOrTheNameIsOutsideItsFormat:
+            @pytest.fixture(
+                params=[
+                    ("../escaped", FIRST_ILLUSTRATION.filename, "not the key of a page"),
+                    (KEY, "../../pages/escaped.jpg", "not the name of an illustration"),
+                    (KEY, f"{KEY}_cover.jpg", "not the name of an illustration"),
+                ],
+                ids=[
+                    "a key that leads out of its reading",
+                    "a name that leads out of the illustrations",
+                    "a name that is not the page's key and a number",
+                ],
+            )
+            def refused_read(self, request: pytest.FixtureRequest, store: FilesystemStore) -> RefusedIllustrationRead:
+                key, name, refusal = request.param
+                return RefusedIllustrationRead(
+                    lambda: store.read_reading_illustration(READING_ADDRESS, key, name), refusal
+                )
+
+            def test_should_refuse_to_build_a_path_from_it(self, refused_read: RefusedIllustrationRead) -> None:
+                with pytest.raises(StorePathRefused, match=refused_read.refusal):
+                    refused_read.read_the_illustration()
 
     class TestTheWriteReadingMethod:
         class TestWhenThePageHasNoReadingUnderTheId:

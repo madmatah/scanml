@@ -14,10 +14,12 @@ from ...domain.readings import EngineIdentity
 from ...domain.records import (
     DocumentRecord,
     DocumentStats,
+    KeptState,
     PageClaim,
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    ReadingSettings,
     RereadRequest,
     RereadState,
     ScanRecord,
@@ -118,6 +120,7 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
         placement=row["placement"],
         rank=row["rank"],
         reread=_build_reread_request(row),
+        kept=_build_kept_state(row),
     )
 
 
@@ -127,6 +130,21 @@ def _build_reread_request(row: sqlite3.Row) -> RereadRequest | None:
     if row["reread_state"] is None:
         return None
     return RereadRequest(state=RereadState(row["reread_state"]), error=row["reread_error"])
+
+
+def _build_kept_state(row: sqlite3.Row) -> KeptState | None:
+    """The kept reading's engine columns are read under aliases, since the current reading's share their names."""
+    if row["kept_reading_id"] is None:
+        return None
+    return KeptState(
+        kept_at=row["kept_at"],
+        reading_id=row["kept_reading_id"],
+        engine=EngineIdentity(
+            name=row["kept_engine_name"],
+            model=row["kept_engine_model"],
+            pipeline_version=row["kept_engine_pipeline_version"],
+        ),
+    )
 
 
 def _build_reading_engine(row: sqlite3.Row) -> EngineIdentity | None:
@@ -149,6 +167,7 @@ def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> 
         page_id=row["page_id"],
         engine=_read_engine_columns(row),
         rotation=row["rotation"],
+        settings=_read_settings_columns(row),
         detected_numbers=tuple(json.loads(row["detected_numbers"])),
         summary=json.loads(row["summary"]) if row["summary"] else None,
         created_at=row["created_at"],
@@ -156,6 +175,16 @@ def build_reading_record(row: sqlite3.Row, file_rows: Sequence[sqlite3.Row]) -> 
             ReadingFile(path=file_row["path"], sha256=file_row["sha256"], size_bytes=file_row["size_bytes"])
             for file_row in file_rows
         ),
+    )
+
+
+def _read_settings_columns(row: sqlite3.Row) -> ReadingSettings | None:
+    if row["max_side_pixels"] is None:
+        return None
+    return ReadingSettings(
+        should_unwarp=bool(row["unwarp"]),
+        should_detect_orientation=bool(row["detect_orientation"]),
+        max_side_pixels=row["max_side_pixels"],
     )
 
 

@@ -27,6 +27,7 @@ export interface PageSummary {
   // The engine that made its current reading, whatever its status, so that a page queued again still counts; null
   // until the page has a reading.
   readonly readingEngine: EngineIdentity | null;
+  readonly isKept: boolean;
 }
 
 // The api lists the pages in reading order (the placed pages, then those it could not place), then the pages waiting

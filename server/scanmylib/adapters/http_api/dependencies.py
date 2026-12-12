@@ -11,6 +11,7 @@ from fastapi import Depends, HTTPException, Request
 from ...application.access import Access
 from ...application.library import LibraryService
 from ...application.ocr_engine import OcrEngineMonitor
+from ...application.page_readings import PageReadings
 from ...domain.text import is_uuid
 from .authentication import check_credential
 from .preview import HtmlPreviews
@@ -29,6 +30,7 @@ class HttpApiSettings:
 class Services:
     settings: HttpApiSettings
     library: LibraryService
+    page_readings: PageReadings
     access: Access
     ocr: OcrEngineMonitor
     previews: HtmlPreviews

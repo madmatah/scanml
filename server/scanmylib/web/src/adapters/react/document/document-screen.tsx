@@ -11,7 +11,7 @@ import type { UploadQueue } from '../../../application/upload-queue.ts';
 import type { UuidSource } from '../../../application/uuid-source.ts';
 import { canOrganize, type DocumentWithPages } from '../../../domain/document-details.ts';
 import type { NumberFormatting } from '../../../domain/formatting.ts';
-import { hasReadings, type PageFilter } from '../../../domain/reading-engines.ts';
+import { countKeptPages, hasReadings, type PageFilter } from '../../../domain/reading-engines.ts';
 import { documentKindLabel } from '../../i18next/document-labels.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { ConfirmDialog } from '../dialogs/confirm-dialog.tsx';
@@ -343,7 +343,12 @@ const PagesSection: FC<PagesSectionProps> = ({
         </h2>
         <div className="section-actions">
           {onOrganize !== null && (
-            <PageFilterButtons readings={readings} pageFilter={pageFilter} onPageFilterChange={onPageFilterChange} />
+            <PageFilterButtons
+              readings={readings}
+              keptPageCount={countKeptPages(pages)}
+              pageFilter={pageFilter}
+              onPageFilterChange={onPageFilterChange}
+            />
           )}
           <button
             ref={organizeButton}

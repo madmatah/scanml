@@ -13,7 +13,7 @@ import { watchQueueMoves } from '../../../application/queue-moves.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
 import { type UploadQueue, watchSentUploads } from '../../../application/upload-queue.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../../domain/document-details.ts';
-import { type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
+import { countKeptPages, type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
 import type { ReadingOrder } from '../../../domain/reading-order.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { errorMessage } from '../shell/error-message.ts';
@@ -170,7 +170,10 @@ export const useDocumentScreen = (
     archiveUrl: store.archiveUrl(documentId, includesScans),
     heading,
     organizeButton,
-    pageFilter: load.phase === 'loaded' ? pageFilterInEffect(chosenPageFilter, load.document.readings) : 'all',
+    pageFilter:
+      load.phase === 'loaded'
+        ? pageFilterInEffect(chosenPageFilter, load.document.readings, countKeptPages(load.document.pages))
+        : 'all',
     onEdit: () => setOpenDialog('edit'),
     onDelete: () => setOpenDialog('delete'),
     onSaveDetails: (fields) => store.updateDocument(documentId, fields),

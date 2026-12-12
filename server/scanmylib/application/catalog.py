@@ -22,15 +22,24 @@ page's current reading, and marks the page read, with its attempts cleared and, 
 numbers and summary: all of it together, or nothing when the claim is no longer current. Completing a re-read records
 the reading with its files and makes it the page's current reading, with its detected numbers and summary as the page's
 own, and deletes the request: all of it together, or nothing when the claim is no longer current, and the page's status,
-error and attempts stay as they are. Ending a re-read's attempt records its request's state, attempts and error, and
+error and attempts stay as they are. Choosing a reading of a page makes it the page's current reading, with its
+detected numbers and summary as the page's own, keeps the page, under the moment given, on that reading, and deletes
+the page's re-read request: all of it together, and the page's status, error and attempts stay as they are. A kept
+page reads with the moment and the reading it was kept on, and the identity of that reading's engine; any other page
+reads as not kept. Ending a page's kept state leaves its current reading as it is. Ending a re-read's attempt
+records its request's state, attempts and error, and
 leaves its page as it is. Requesting a re-read of a page makes its request wait under the moment given, with its
 attempts and error cleared, in place of the request it had. A request goes with its page. Adopting a reading records,
 with its files, the reading that the OCR output of a page of an older library already is, and makes it the page's
 current reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its
-summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading that does not
+summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading is recorded
+with the settings it was asked for, or without any when they are unknown, and reads with them. A reading that does not
 exist reads as None, a reading goes with its page, and the readings of a page are all those recorded for it, its current
-one and the earlier ones. The current readings of a document are those of its pages that have one, each as it reads
-alone, with its files, and in no particular order; a page without a current reading gives none. Requeueing a page queues
+one and the earlier ones. Listing them gives each as it reads alone, oldest first, by the moment it was made, then by
+id, with whether it was imported: adopted from the OCR output of an older library, as the line of the page's journal
+that brought it in says; a page that does not exist, or has no reading, has none. The current readings of a document
+are those of its pages that have one, each as it reads alone, with its files, and in no particular order; a page
+without a current reading gives none. Requeueing a page queues
 it for reading again, with its error and its attempts cleared, under a new generation, so that no claim taken before is
 current, and deletes its re-read request; it keeps its current reading. Recording a change of a page's current reading
 appends a line to the page's journal, and the journal of a page lists its lines in the order they were recorded,
@@ -41,7 +50,7 @@ or none of them when it raises, and a transaction opened inside another joins it
 loop's thread only, and nothing is awaited inside a transaction, so that a transaction is atomic for the other
 coroutines.
 
-Two ports share this contract, so that each holds only what its client calls.
+Three ports share this contract, so that each holds only what its client calls.
 """
 
 from __future__ import annotations
@@ -66,6 +75,7 @@ from ..domain.records import (
     PageRecord,
     ReadingFile,
     ReadingRecord,
+    ReadingSettings,
     ScanRecord,
 )
 from ..domain.rereads import RereadOutcome
@@ -105,10 +115,17 @@ class NewReading:
     id: str
     engine: EngineIdentity
     rotation: int | None
+    settings: ReadingSettings | None
     detected_numbers: tuple[str, ...]
     summary: OcrSummary | None
     created_at: datetime
     files: tuple[ReadingFile, ...]
+
+
+@dataclass(frozen=True)
+class ListedReading:
+    reading: ReadingRecord
+    is_imported: bool
 
 
 class Catalog(Protocol):
@@ -139,6 +156,8 @@ class Catalog(Protocol):
     def request_reread(self, page_id: str, requested_at: datetime) -> None: ...
     def end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool: ...
     def complete_reread(self, claim: PageClaim, reading: NewReading) -> bool: ...
+    def choose_reading(self, page_id: str, reading: ReadingRecord, chosen_at: datetime) -> None: ...
+    def end_kept_state(self, page_id: str) -> None: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_current_readings(self, document_id: str) -> list[ReadingRecord]: ...
     def requeue_page(self, page_id: str) -> None: ...
@@ -158,3 +177,9 @@ class ReconciledCatalog(Protocol):
     def record_reading_change(self, change: ReadingChange) -> None: ...
     def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
     def list_reading_ids(self, page_id: str) -> list[str]: ...
+
+
+class PageReadingsCatalog(Protocol):
+    def get_page(self, page_id: str) -> PageRecord | None: ...
+    def get_reading(self, reading_id: str) -> ReadingRecord | None: ...
+    def list_page_readings(self, page_id: str) -> list[ListedReading]: ...

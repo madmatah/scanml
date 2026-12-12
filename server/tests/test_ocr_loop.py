@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePath
 from typing import Any
 
@@ -15,6 +15,7 @@ from scanmylib.adapters.filesystem.library_files import TRASH_DIR, FilesystemLib
 from scanmylib.devtools import fake_ocr
 from scanmylib.devtools.fake_ocr import ParseResponse, canned_page
 from scanmylib.domain.pages import MAX_OCR_RETRIES
+from scanmylib.domain.records import ReadingSettings
 from support import (
     AUTH,
     RunningApi,
@@ -23,6 +24,7 @@ from support import (
     jpeg,
     page_image,
     preparing_settings,
+    read_current_reading_record,
     read_until,
     running_api,
     serving_fake_ocr,
@@ -40,6 +42,7 @@ REPROCESSED_PAGE_NUMBER = 7
 REPROCESSED_SCAN_SIZE_PIXELS = (1200, 1000 + REPROCESSED_PAGE_NUMBER)
 REFUSAL_STATUS = 400
 READ_PAGE_NUMBER = 3
+SMALL_MAX_SIDE_PIXELS = 600
 
 
 def read_page(client: TestClient, page_id: str) -> dict[str, Any]:
@@ -84,6 +87,13 @@ def capture_page_changed_during_its_ocr(api: RunningApi, page_id: str) -> PageCh
         request_sizes_pixels=[(request["width"], request["height"]) for request in api.fake_ocr.requests],
         trashed_names=sorted(path.name for path in (api.settings.library_dir / TRASH_DIR).iterdir()),
     )
+
+
+@dataclass(frozen=True)
+class PageReadWithItsSettings:
+    request_size_pixels: tuple[int, int]
+    request_options: dict[str, str]
+    settings: ReadingSettings | None
 
 
 @dataclass(frozen=True)
@@ -150,6 +160,43 @@ def failing_page(tmp_path_factory: pytest.TempPathFactory) -> FailingPage:
 
 
 class TestTheOcrLoop:
+    class TestWhenItReadsAPage:
+        @pytest.fixture(scope="class")
+        @classmethod
+        def read_page_with_its_settings(cls, tmp_path_factory: pytest.TempPathFactory) -> PageReadWithItsSettings:
+            with (
+                preparing_settings(tmp_path_factory.mktemp("api")) as default_settings,
+                serving_fake_ocr(default_settings.ocr_socket) as fake_ocr,
+            ):
+                settings = replace(default_settings, ocr_max_side=SMALL_MAX_SIDE_PIXELS)
+                with build_client(settings) as client:
+                    document_id = create_document(client, unwarp=True)
+                    page = upload(client, document_id, page_image(READ_PAGE_NUMBER)).json()
+                    wait_until_processed(client, document_id)
+                (request,) = fake_ocr.requests
+                return PageReadWithItsSettings(
+                    request_size_pixels=(request["width"], request["height"]),
+                    request_options={name: request["params"][name] for name in ("unwarp", "orientation")},
+                    settings=read_current_reading_record(settings, page["id"]).settings,
+                )
+
+        def test_should_bound_the_image_it_sends_by_the_api_s_size_limit(
+            self, read_page_with_its_settings: PageReadWithItsSettings
+        ) -> None:
+            assert max(read_page_with_its_settings.request_size_pixels) == SMALL_MAX_SIDE_PIXELS
+
+        def test_should_ask_the_engine_to_flatten_the_page_as_its_document_says_and_to_detect_its_orientation(
+            self, read_page_with_its_settings: PageReadWithItsSettings
+        ) -> None:
+            assert read_page_with_its_settings.request_options == {"unwarp": "1", "orientation": "1"}
+
+        def test_should_record_with_its_reading_the_settings_it_asked_the_engine_for(
+            self, read_page_with_its_settings: PageReadWithItsSettings
+        ) -> None:
+            assert read_page_with_its_settings.settings == ReadingSettings(
+                should_unwarp=True, should_detect_orientation=True, max_side_pixels=SMALL_MAX_SIDE_PIXELS
+            )
+
     class TestWhenTheSandboxIsDown:
         def test_should_keep_an_uploaded_page_queued(self, sandbox_started_late: SandboxStartedLate) -> None:
             assert sandbox_started_late.status_while_down == "queued"

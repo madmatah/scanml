@@ -202,12 +202,19 @@ and served as hashed files that the browser keeps until the next deployment chan
 - **Document**: the grid of pages (in the document, unnumbered, waiting to be read or failed, excluded, duplicates), the
   coverage, the readings (how many pages each OCR engine read, and which one is the current engine and which are older,
   unknown while the engine cannot be reached), a mark on each page that an older engine read and a filter that shows
-  those pages alone, with their count, the downloads of `document.md` and of a `.zip` archive, and:
+  those pages alone, with their count, a filter "Kept by you" that shows the pages whose reading you chose, with their
+  count, the downloads of `document.md` and of a `.zip` archive, and:
   - **Read document**: the whole document in reading order, as in `document.md`, with its formulas typeset. A marker at
     the start of each page opens that page, and a list of the pages jumps to any of them.
   - **Organize**: reorder the pages by hand (see "Page order").
 - **Page**: the scan next to the recognized text, the page number (a number typed by hand corrects it), rotation,
-  exclusion from the document, reading the text again, deletion.
+  exclusion from the document, reading the text again, deletion, the notice of a page kept by you, whose reading you
+  chose, with "Let re-reads update it again", and:
+  - **Compare readings**: the timeline of the page's readings, and its scan beside its current reading and the one
+    picked in the timeline, each with what read it and with which settings, what changed between the two texts marked,
+    a long change shortened, and how much longer or shorter the picked reading is; "Make this reading current" brings
+    the page back to the picked reading, which keeps the page from re-reads, unless the reading was made at another
+    rotation of the page, whose reason the pane shows in its place.
 - **Pairing**: installing the app and pairing a phone.
 
 ## Output

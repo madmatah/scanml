@@ -1,5 +1,5 @@
-"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages, their readings, re-read requests and the
-journal of their readings, web sessions.
+"""SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages and whether their owner keeps them, their
+readings, re-read requests and the journal of their readings, web sessions.
 
 The connection is only used from the event loop thread (sqlite3 enforces
 it), and no coroutine awaits inside a transaction, so every transaction is
@@ -20,7 +20,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 BUSY_TIMEOUT_MILLISECONDS = 5000
 
 _SCHEMA = """
@@ -83,12 +83,17 @@ CREATE TABLE pages (
     scan_size_bytes  INTEGER,
     -- the page's current reading, null until one is in the store:
     reading_id       TEXT REFERENCES readings(id) ON DELETE SET NULL,
+    -- the moment the owner chose the page's reading, and the reading they chose, both null unless the page is kept:
+    kept_at          TEXT,
+    kept_reading_id  TEXT REFERENCES readings(id)
+        CHECK ((kept_at IS NULL) = (kept_reading_id IS NULL)),
     UNIQUE (document_id, key)
 );
 
 CREATE INDEX pages_by_document ON pages (document_id, rank);
 CREATE INDEX pages_by_status ON pages (status, uploaded_ts);
 CREATE INDEX pages_by_reading ON pages (reading_id);
+CREATE INDEX pages_by_kept_reading ON pages (kept_reading_id);
 
 -- One OCR result of a page, whose files the store keeps and which never changes once written.
 CREATE TABLE readings (
@@ -103,7 +108,13 @@ CREATE TABLE readings (
     detected_numbers         TEXT NOT NULL DEFAULT '[]',
     summary                  TEXT,
     created_at               TEXT NOT NULL,
-    created_ts               REAL NOT NULL
+    created_ts               REAL NOT NULL,
+    -- the settings the api asked the engine for, all null when unknown:
+    unwarp                   INTEGER CHECK (unwarp IN (0, 1)),
+    detect_orientation       INTEGER CHECK (detect_orientation IN (0, 1)),
+    max_side_pixels          INTEGER CHECK (max_side_pixels > 0)
+        CHECK ((unwarp IS NULL) = (max_side_pixels IS NULL))
+        CHECK ((detect_orientation IS NULL) = (max_side_pixels IS NULL))
 );
 
 CREATE INDEX readings_by_page ON readings (page_id);
@@ -230,6 +241,22 @@ CREATE TABLE reading_changes (
 CREATE INDEX reading_changes_by_page ON reading_changes (page_id, id);
 CREATE INDEX reading_changes_by_from_reading ON reading_changes (from_reading_id);
 CREATE INDEX reading_changes_by_to_reading ON reading_changes (to_reading_id);
+""",
+    # The settings of a reading. Nothing recorded those of the readings already there, so they stay unknown: a default
+    # would invent what they were read with.
+    5: """
+ALTER TABLE readings ADD COLUMN unwarp INTEGER CHECK (unwarp IN (0, 1));
+ALTER TABLE readings ADD COLUMN detect_orientation INTEGER CHECK (detect_orientation IN (0, 1));
+ALTER TABLE readings ADD COLUMN max_side_pixels INTEGER CHECK (max_side_pixels > 0)
+    CHECK ((unwarp IS NULL) = (max_side_pixels IS NULL))
+    CHECK ((detect_orientation IS NULL) = (max_side_pixels IS NULL));
+""",
+    # The pages that their owner keeps on the reading they chose. No page was kept before.
+    6: """
+ALTER TABLE pages ADD COLUMN kept_at TEXT;
+ALTER TABLE pages ADD COLUMN kept_reading_id TEXT REFERENCES readings(id)
+    CHECK ((kept_at IS NULL) = (kept_reading_id IS NULL));
+CREATE INDEX pages_by_kept_reading ON pages (kept_reading_id);
 """,
 }
 

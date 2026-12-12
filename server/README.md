@@ -37,7 +37,9 @@ Everything runs in Docker; nothing is installed on the host.
 | `application/database_copy_folder.py`, `application/database_copy_set_aside.py`, `adapters/filesystem/database_copy_folder.py` | the ports of the folder of the database's copies and of the set-aside of an earlier database's copies, and `.database-copies/` behind them, beside `.store/` in the library: a copy named by its moment in UTC, to the second (`scanmylib-20261210T031500Z.db`), first written at `unfinished-copy.partial`, then synced, renamed and its name synced, and removed by its moment; only regular files of that exact form are copies, and a symbolic link or a file at the folder's name fails every operation but the set-aside, which finds no copy there; the folder made with the first copy, and the library's root synced with each copy kept, whether or not that copy made the folder; the set-aside first finishes each `earlier-<moment>.pending/` that a failed start left, then moves the copies of the folder's top level into `earlier-<moment>.pending/`, syncs it and the folder of the copies, renames it `earlier-<moment>/` and syncs the folder of the copies again, which it syncs even with no copy left to move, and never opens a finished `earlier-<moment>/` |
 | `adapters/filesystem/directory_sync.py` | the sync of a directory, after which the names it gained survive a power loss; a filesystem that cannot sync one gets a warning |
 | `application/thumbnails.py`, `adapters/filesystem/thumbnails.py` | the port of the pages' thumbnails, and their cache behind it in the state directory's `thumbs/` |
-| `adapters/http_api/preview.py` | Markdown → allowlisted HTML, rendered one at a time in a worker thread |
+| `adapters/http_api/preview.py` | Markdown → allowlisted HTML, rendered one at a time in a worker thread; the second pass of a comparison of readings, which keeps only what the first pass and the comparison's marks write |
+| `application/page_readings.py` | the readings of a page: each with whether it is current, imported, and made at the page's rotation; the text and the illustrations of any of them, and the texts of one of them and of the current one, to compare |
+| `domain/text_differences.py`, `adapters/http_api/reading_comparison.py` | the comparison of a reading with the page's current one: the words that each text lacks, in runs, a long run shortened to its first words, at a cost bounded by a word bound and a budget charged as the diff runs; the HTML of each text read into words and written again with its marks, between the two passes of the sanitizer |
 | `adapters/pillow_images.py`, `application/scan_images.py` | Pillow: upload checks, thumbnails, image sent to the sandbox, re-encoded illustrations; the ports through which the application handles them, and their errors |
 | `application/ocr_engine.py`, `adapters/ocr_sandbox/` | the OCR ports, with a page's output, its errors and the engine's status; the sandbox behind them: its client, the validation of its responses, untrusted OCR Markdown → safe Markdown, and the engine that times a page's reading and validates its `/health` |
 | `application/ocr_loop.py` | the single OCR loop |
@@ -118,6 +120,8 @@ generated illustration per page. It is part of the api image.
 --model NAME       model of the reading identity it declares (default FakeOCR)
 --pipeline-version VERSION
                    pipeline version of the reading identity (default 0)
+--text-revision N  revision of its text (default 0): above 0, one word changes
+                   and a paragraph is added
 --evil             return hostile markup (to see the sanitizer at work)
 --fail-parses      answer every parse with a processing failure, the engine ready
 --check            health probe: exit 0 if a sandbox answers on --socket
@@ -126,6 +130,11 @@ generated illustration per page. It is part of the api image.
 Its health and its pages declare one reading identity, `fake-ocr` (name), the
 model and the pipeline version, as the real sandbox does: give it another model
 to read pages as a second engine would.
+
+Its text does not change with its identity or the reading parameters: only
+`--text-revision` changes it. Above 0, one word of its paragraph changes and a
+paragraph of about 400 characters is added, so that two readings of a page
+differ, as a comparison of a page's readings shows them.
 
 With `--fail-parses`, it stands for an engine that fails every page: each parse
 answers `500 processing_failed` once its delay has passed, while its health
@@ -151,12 +160,13 @@ compose service `ocr-fake`: `scripts/dev-env.sh`, then `scripts/dev.sh up`
 
 To read pages under a second reading identity there, run the fake as a one-off
 container of the same service, with its settings and its isolation, in place of
-the default one:
+the default one, with a revised text so that a page read again by it differs
+from its first reading:
 
 ```sh
 scripts/dev.sh compose stop ocr-fake
 scripts/dev.sh compose run -d --rm ocr-fake \
-  python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1
+  python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1 --text-revision 1
 ```
 
 To see a re-read fail, kill the fake that runs, then run a one-off that fails

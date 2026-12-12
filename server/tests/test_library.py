@@ -27,7 +27,7 @@ from scanmylib.application.library import LibraryService
 from scanmylib.application.ocr_engine import OutputImage, PageOcrOutput
 from scanmylib.application.publisher import Publisher
 from scanmylib.domain.readings import EngineIdentity
-from scanmylib.domain.records import DocumentChanges, DocumentRecord, PageClaim, PageUpload
+from scanmylib.domain.records import DocumentChanges, DocumentRecord, PageClaim, PageUpload, ReadingSettings
 from support import FileIdentities, FixedClock, identify_files_under, jpeg, wait_for
 
 MOMENT = datetime(2026, 10, 12, 20, 15, 30, tzinfo=timezone(timedelta(hours=2)))
@@ -37,6 +37,7 @@ TITLE = "Example Book"
 TITLE_ONCE_CHANGED = "Example Book, Second Edition"
 READING_FOLDERS = ("images", "ocr", "pages")
 OCR_DURATION_SECONDS = 0.5
+READING_SETTINGS = ReadingSettings(should_unwarp=False, should_detect_orientation=True, max_side_pixels=4096)
 
 PublicationStep = Callable[[Callable[[], None]], None]
 
@@ -154,7 +155,7 @@ async def read_the_page_then_claim_it_again(library: LibraryService, directory: 
     await library.add_page(DOCUMENT_ID, PageUpload(PAGE_ID, jpeg()))
     first_claim = claim_the_page(library)
     await library.complete_page(
-        first_claim, build_ocr_output(first_claim.key, "A first reading."), OCR_DURATION_SECONDS
+        first_claim, build_ocr_output(first_claim.key, "A first reading."), OCR_DURATION_SECONDS, READING_SETTINGS
     )
     (first_reading_folder,) = locate_readings_folder(directory).iterdir()
     library.reprocess_page(PAGE_ID)
@@ -225,6 +226,7 @@ class TestTheLibraryService:
                                 page.second_claim,
                                 build_ocr_output(page.second_claim.key, "A second reading."),
                                 OCR_DURATION_SECONDS,
+                                READING_SETTINGS,
                             )
                         )
                         try:
@@ -270,6 +272,7 @@ class TestTheLibraryService:
                                 page.second_claim,
                                 build_ocr_output(page.second_claim.key, "A second reading."),
                                 OCR_DURATION_SECONDS,
+                                READING_SETTINGS,
                             )
                         )
                         try:

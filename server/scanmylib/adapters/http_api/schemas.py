@@ -59,3 +59,9 @@ class PageOrderBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     page_ids: list[Annotated[str, Field(pattern=f"^{UUID_PATTERN}$")]] = Field(max_length=10_000)
+
+
+class ReadingChoiceBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    reading_id: str = Field(pattern=f"^{UUID_PATTERN}$")

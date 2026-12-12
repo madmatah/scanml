@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import difflib
 import io
 import socket
 import sys
@@ -40,6 +41,11 @@ SECOND_PIPELINE_VERSION = "1"
 SECOND_IDENTITY = {"name": "fake-ocr", "model": SECOND_MODEL, "pipeline_version": SECOND_PIPELINE_VERSION}
 PARSES_OF_A_FAILING_ENGINE = 2
 PROCESSING_FAILURE = (500, "processing_failed")
+REVISED_TEXT = 1
+READING_PARAMETERS = "?unwarp=1&orientation=0&charts=1"
+#: The longest run of changed words that a comparison of readings shows whole.
+LONGEST_CHANGE_SHOWN_WHOLE_CHARACTERS = 160
+NEGATIVE_TEXT_REVISION = "-1"
 
 
 def encode_image(image_format: str, **options: object) -> bytes:
@@ -96,6 +102,25 @@ class DeclaredIdentities:
     expected_identity: dict[str, str]
     health_identity: dict[str, Any]
     page_identity: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TextChoice:
+    serve: Callable[[Path], FakeOcrServer]
+    query: str
+
+
+@dataclass(frozen=True)
+class WordChange:
+    removed: tuple[str, ...]
+    added: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ParsedText:
+    canned_markdown: str
+    markdown: str
+    word_changes: list[WordChange]
 
 
 @dataclass(frozen=True)
@@ -204,6 +229,46 @@ def serve_with_a_second_identity_from_its_command_line(socket_path: Path) -> Fak
     server = build_server(options)
     server.start()
     return server
+
+
+def serve_with_a_revised_text_set_while_it_runs(socket_path: Path) -> FakeOcrServer:
+    server = serve_with_its_default_identity(socket_path)
+    server.text_revision = REVISED_TEXT
+    return server
+
+
+def serve_with_a_revised_text_from_its_command_line(socket_path: Path) -> FakeOcrServer:
+    options = read_options(
+        ["--socket", str(socket_path), "--delay", "0", "--load-delay", "0", "--text-revision", str(REVISED_TEXT)]
+    )
+    server = build_server(options)
+    server.start()
+    return server
+
+
+def list_word_changes(original: str, revised: str) -> list[WordChange]:
+    original_words, revised_words = original.split(), revised.split()
+    matcher = difflib.SequenceMatcher(None, original_words, revised_words, autojunk=False)
+    return [
+        WordChange(tuple(original_words[original_start:original_end]), tuple(revised_words[revised_start:revised_end]))
+        for tag, original_start, original_end, revised_start, revised_end in matcher.get_opcodes()
+        if tag != "equal"
+    ]
+
+
+def parse_a_page(choice: TextChoice) -> ParsedText:
+    with temporary_socket_directory() as socket_directory:
+        server = choice.serve(locate_socket(socket_directory))
+        try:
+            transport = httpx.HTTPTransport(uds=str(server.socket_path))
+            with httpx.Client(transport=transport, base_url="http://ocr") as sandbox:
+                page = sandbox.post(
+                    f"/v1/parse{choice.query}", content=jpeg(*IMAGE_SIZE), headers={"Content-Type": "image/jpeg"}
+                ).json()
+        finally:
+            server.stop()
+    canned_markdown = canned_page(*IMAGE_SIZE, None)["markdown"]
+    return ParsedText(canned_markdown, page["markdown"], list_word_changes(canned_markdown, page["markdown"]))
 
 
 def select_reading_identity(engine: dict[str, Any]) -> dict[str, Any]:
@@ -348,6 +413,52 @@ class TestTheFakeOcrSandbox:
         ) -> None:
             assert declared_identities.health_identity == declared_identities.page_identity
 
+    class TestWhenItsTextIsNotRevised:
+        @pytest.fixture(
+            scope="class",
+            params=[
+                TextChoice(serve_with_its_default_identity, ""),
+                TextChoice(serve_with_a_second_identity_set_while_it_runs, ""),
+                TextChoice(serve_with_its_default_identity, READING_PARAMETERS),
+            ],
+            ids=["by-default", "under-a-second-identity", "with-reading-parameters"],
+        )
+        @classmethod
+        def parsed_text(cls, request: pytest.FixtureRequest) -> ParsedText:
+            return parse_a_page(request.param)
+
+        def test_should_give_the_canned_text_whatever_its_identity_and_the_reading_parameters(
+            self, parsed_text: ParsedText
+        ) -> None:
+            assert parsed_text.markdown == parsed_text.canned_markdown
+
+    class TestWhenItsTextIsRevised:
+        @pytest.fixture(
+            scope="class",
+            params=[
+                TextChoice(serve_with_a_revised_text_set_while_it_runs, ""),
+                TextChoice(serve_with_a_revised_text_from_its_command_line, ""),
+            ],
+            ids=["by-its-attribute-while-it-runs", "by-its-command-line"],
+        )
+        @classmethod
+        def parsed_text(cls, request: pytest.FixtureRequest) -> ParsedText:
+            return parse_a_page(request.param)
+
+        def test_should_change_one_word_of_the_canned_text(self, parsed_text: ParsedText) -> None:
+            assert [
+                (len(change.removed), len(change.added)) for change in parsed_text.word_changes if change.removed
+            ] == [(1, 1)]
+
+        def test_should_add_a_paragraph_long_enough_for_a_comparison_of_readings_to_shorten_it(
+            self, parsed_text: ParsedText
+        ) -> None:
+            added_texts = [" ".join(change.added) for change in parsed_text.word_changes if not change.removed]
+            assert [
+                (f"\n\n{text}\n\n" in parsed_text.markdown, len(text) > LONGEST_CHANGE_SHOWN_WHOLE_CHARACTERS)
+                for text in added_texts
+            ] == [(True, True)]
+
     class TestTheLoadRoute:
         class TestWhenTheEngineIsIdle:
             def test_should_answer_that_it_is_starting(self, protocol_session: ProtocolSession) -> None:
@@ -489,6 +600,19 @@ class TestTheFakeOcrSandbox:
 
             def test_should_leave_the_socket_to_the_sandbox_that_answers_on_it(self, is_healthy: bool) -> None:
                 assert is_healthy is True
+
+    class TestTheReadOptionsFunction:
+        class TestWhenTheTextRevisionIsNegative:
+            @pytest.fixture
+            def read(self) -> Callable[[], object]:
+                return lambda: read_options(["--text-revision", NEGATIVE_TEXT_REVISION])
+
+            def test_should_refuse_it_saying_that_it_takes_a_whole_number_from_zero_up(
+                self, read: Callable[[], object], capsys: pytest.CaptureFixture[str]
+            ) -> None:
+                with pytest.raises(SystemExit, match=r"^2$"):
+                    read()
+                assert "not a whole number from 0 up" in capsys.readouterr().err
 
     class TestTheCommandLine:
         class TestWhenItRunsInTheProductionStack:

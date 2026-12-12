@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
 import {
+  type CalendarDay,
+  calendarDayOf,
+  createDateFormatting,
   createNumberFormatting,
   type ElapsedTime,
   elapsedTime,
@@ -37,6 +40,32 @@ describe('The formatting', () => {
 
       it('should write the number as Intl does for French', () => {
         assert.equal(text, frenchIntegers.format(number));
+      });
+    });
+  });
+
+  describe('The formatDay() function of a date formatting', () => {
+    const date = new Date('2025-10-12T12:00:00+00:00');
+
+    describe('When the year goes without saying', () => {
+      let text: string;
+      beforeEach(() => {
+        text = createDateFormatting(ENGLISH_LOCALE).formatDay(date, false);
+      });
+
+      it('should give the day and the short month alone', () => {
+        assert.equal(text, 'Oct 12');
+      });
+    });
+
+    describe('When the year is needed', () => {
+      let text: string;
+      beforeEach(() => {
+        text = createDateFormatting(ENGLISH_LOCALE).formatDay(date, true);
+      });
+
+      it('should add the year', () => {
+        assert.equal(text, 'Oct 12, 2025');
       });
     });
   });
@@ -137,6 +166,49 @@ describe('The formatting', () => {
 
         it(rule, () => {
           assert.deepEqual(elapsed, expected);
+        });
+      });
+    }
+  });
+
+  describe('The calendarDayOf() function', () => {
+    const now = new Date('2026-12-12T15:00:00+00:00');
+    const rows: { situation: string; isoDate: string; rule: string; expected: CalendarDay }[] = [
+      {
+        situation: 'When the moment is today',
+        isoDate: '2026-12-12T12:00:00+00:00',
+        rule: 'should be today',
+        expected: { kind: 'today' },
+      },
+      {
+        situation: 'When the moment is earlier this year',
+        isoDate: '2026-10-12T12:00:00+00:00',
+        rule: 'should be its day, without the year',
+        expected: { kind: 'day', date: new Date('2026-10-12T12:00:00+00:00'), isThisYear: true },
+      },
+      {
+        situation: 'When the moment is on the same day of another year',
+        isoDate: '2025-12-12T12:00:00+00:00',
+        rule: 'should be its day, with its year',
+        expected: { kind: 'day', date: new Date('2025-12-12T12:00:00+00:00'), isThisYear: false },
+      },
+      {
+        situation: 'When the moment cannot be read',
+        isoDate: 'yesterday',
+        rule: 'should be unknown',
+        expected: { kind: 'unknown' },
+      },
+    ];
+
+    for (const { situation, isoDate, rule, expected } of rows) {
+      describe(situation, () => {
+        let day: CalendarDay;
+        beforeEach(() => {
+          day = calendarDayOf(isoDate, now);
+        });
+
+        it(rule, () => {
+          assert.deepEqual(day, expected);
         });
       });
     }

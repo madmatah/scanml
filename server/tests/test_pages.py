@@ -9,16 +9,27 @@ import pytest
 
 from scanmylib.domain.pages import (
     AttemptOutcome,
+    choose_reading_settings,
     conclude_failed_attempt,
     conclude_released_attempt,
     date_ocr_output,
+    find_reading_choice_refusal,
     is_claim_current,
+    is_page_as_seen,
+    matches_page_rotation,
     propose_page_keys,
     recall_rotation_of_ocr_output,
     should_detect_orientation,
     summarize_ocr,
 )
-from scanmylib.domain.records import OcrSummary, PageClaim, PageRecord, RereadRequest, RereadState
+from scanmylib.domain.records import (
+    OcrSummary,
+    PageClaim,
+    PageRecord,
+    ReadingSettings,
+    RereadRequest,
+    RereadState,
+)
 from support import make_page_record
 
 OFFSET = timezone(timedelta(hours=2))
@@ -37,6 +48,11 @@ DOCUMENT_ID = "5f6e7d8c-9b0a-4c1d-8e2f-3a4b5c6d7e8f"
 PAGE_KEY = "20261012-201530_0a1b2c3d"
 CLAIMED_GENERATION = 4
 LATER_GENERATION = 5
+MAX_SIDE_PIXELS = 4096
+QUARTER_TURN_DEGREES = 90
+PAGE_NUMBER = 42
+READING_ID = "7b000000-0000-4000-8000-000000000001"
+OTHER_READING_ID = "7b000000-0000-4000-8000-000000000002"
 
 
 def make_page(*, status: str, generation: int, reread: RereadRequest | None = None) -> PageRecord:
@@ -265,6 +281,124 @@ class TestThePages:
                 self, is_detected: bool
             ) -> None:
                 assert is_detected is False
+
+    class TestTheChooseReadingSettingsFunction:
+        class TestWhenThePageIsAsScannedInADocumentWhoseCurvedPagesAreFlattened:
+            @pytest.fixture
+            def settings(self) -> ReadingSettings:
+                return choose_reading_settings(replace(READING_CLAIM, rotation=0, unwarp=True), MAX_SIDE_PIXELS)
+
+            def test_should_ask_to_flatten_it_detect_its_orientation_and_bound_its_image_by_the_api_s_limit(
+                self, settings: ReadingSettings
+            ) -> None:
+                assert settings == ReadingSettings(
+                    should_unwarp=True, should_detect_orientation=True, max_side_pixels=MAX_SIDE_PIXELS
+                )
+
+        class TestWhenTheUserTurnedThePageOfADocumentWhoseCurvedPagesAreLeftAsTheyAre:
+            @pytest.fixture
+            def settings(self) -> ReadingSettings:
+                claim = replace(READING_CLAIM, rotation=QUARTER_TURN_DEGREES, unwarp=False)
+                return choose_reading_settings(claim, MAX_SIDE_PIXELS)
+
+            def test_should_ask_neither_to_flatten_it_nor_to_detect_its_orientation(
+                self, settings: ReadingSettings
+            ) -> None:
+                assert (settings.should_unwarp, settings.should_detect_orientation) == (False, False)
+
+    class TestTheMatchesPageRotationFunction:
+        class TestWhenTheReadingWasMadeAtTheRotationOfThePage:
+            @pytest.fixture
+            def is_matching(self) -> bool:
+                return matches_page_rotation(QUARTER_TURN_DEGREES, QUARTER_TURN_DEGREES)
+
+            def test_should_say_that_it_matches(self, is_matching: bool) -> None:
+                assert is_matching is True
+
+        class TestWhenTheReadingWasMadeAtAnotherRotation:
+            @pytest.fixture
+            def is_matching(self) -> bool:
+                return matches_page_rotation(0, QUARTER_TURN_DEGREES)
+
+            def test_should_say_that_it_does_not(self, is_matching: bool) -> None:
+                assert is_matching is False
+
+        class TestWhenTheRotationOfTheReadingIsUnknown:
+            @pytest.fixture
+            def is_matching(self) -> bool:
+                return matches_page_rotation(None, 0)
+
+            def test_should_say_that_it_does_not_since_it_may_have_been_made_at_any_rotation(
+                self, is_matching: bool
+            ) -> None:
+                assert is_matching is False
+
+    class TestTheFindReadingChoiceRefusalFunction:
+        class TestWhenThePageIsReadAndTheReadingWasMadeAtItsRotation:
+            @pytest.fixture
+            def refusal(self) -> str | None:
+                page = make_page(status="done", generation=CLAIMED_GENERATION)
+                return find_reading_choice_refusal(page, page.rotation)
+
+            def test_should_find_none_so_that_the_owner_may_choose_it(self, refusal: str | None) -> None:
+                assert refusal is None
+
+        class TestWhenThePageIsBeingRead:
+            @pytest.fixture(params=["queued", "processing"], ids=["a page queued", "a page under way"])
+            def refusal(self, request: pytest.FixtureRequest) -> str | None:
+                page = make_page(status=request.param, generation=CLAIMED_GENERATION)
+                return find_reading_choice_refusal(page, page.rotation)
+
+            def test_should_refuse_the_choice_since_the_reading_under_way_would_replace_it(
+                self, refusal: str | None
+            ) -> None:
+                assert refusal == "the page is being read"
+
+        class TestWhenThePageLastReadingFailed:
+            @pytest.fixture
+            def refusal(self) -> str | None:
+                page = make_page(status="error", generation=CLAIMED_GENERATION)
+                return find_reading_choice_refusal(page, page.rotation)
+
+            def test_should_refuse_the_choice_since_the_page_is_not_read(self, refusal: str | None) -> None:
+                assert refusal == "the page is not read: its last reading failed"
+
+        class TestWhenTheReadingWasMadeAtAnotherRotationOrAnUnknownOne:
+            @pytest.fixture(params=[QUARTER_TURN_DEGREES, None], ids=["another rotation", "an unknown rotation"])
+            def refusal(self, request: pytest.FixtureRequest) -> str | None:
+                page = make_page(status="done", generation=CLAIMED_GENERATION)
+                return find_reading_choice_refusal(page, request.param)
+
+            def test_should_refuse_the_choice_since_its_text_is_not_that_of_the_page_as_it_is_turned(
+                self, refusal: str | None
+            ) -> None:
+                assert refusal == "the reading was made at another rotation of the page"
+
+    class TestTheIsPageAsSeenFunction:
+        class TestWhenNothingThatTheChoiceCheckedChanged:
+            @pytest.fixture
+            def is_as_seen(self) -> bool:
+                page_as_seen = make_page(status="done", generation=CLAIMED_GENERATION)
+                return is_page_as_seen(page_as_seen, replace(page_as_seen, excluded=True, manual_number=PAGE_NUMBER))
+
+            def test_should_say_that_the_page_is_as_seen(self, is_as_seen: bool) -> None:
+                assert is_as_seen is True
+
+        class TestWhenThePageChanged:
+            changes = (
+                ("queued again", {"generation": LATER_GENERATION, "status": "queued"}),
+                ("taken by the OCR loop", {"status": "processing"}),
+                ("turned", {"rotation": QUARTER_TURN_DEGREES}),
+                ("given another current reading", {"reading_id": OTHER_READING_ID}),
+            )
+
+            @pytest.fixture(params=[change for _, change in changes], ids=[name for name, _ in changes])
+            def is_as_seen(self, request: pytest.FixtureRequest) -> bool:
+                page_as_seen = replace(make_page(status="done", generation=CLAIMED_GENERATION), reading_id=READING_ID)
+                return is_page_as_seen(page_as_seen, replace(page_as_seen, **request.param))
+
+            def test_should_say_that_it_is_not_so_that_the_choice_records_nothing(self, is_as_seen: bool) -> None:
+                assert is_as_seen is False
 
     class TestTheRecallRotationOfOcrOutputFunction:
         class TestWhenThePageIsRead:

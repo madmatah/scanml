@@ -1,4 +1,5 @@
-"""Page routes: upload, corrections, reprocessing, the journal of its readings, images."""
+"""Page routes: upload, corrections, reprocessing, the choice of its current reading and the end of its kept state, the
+journal of its readings, its readings and their comparison, images."""
 
 from __future__ import annotations
 
@@ -16,8 +17,15 @@ from ...domain.records import PageUpload
 from ...domain.text import is_uuid
 from ..pillow_images import MAX_UPLOAD_BYTES, SCAN_MEDIA_TYPES
 from .dependencies import ServicesDep, require_auth, require_uuid
-from .schemas import PagePatchBody
-from .serializers import journal_json, page_json
+from .reading_comparison import ComparedText, build_reading_files_url, compare_readings
+from .schemas import PagePatchBody, ReadingChoiceBody
+from .serializers import (
+    journal_json,
+    page_json,
+    page_reading_text_json,
+    page_readings_json,
+    reading_comparison_json,
+)
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -130,9 +138,48 @@ async def patch_page(page_id: str, body: PagePatchBody, services: ServicesDep) -
     return page_json(await services.library.patch_page(page_id, body.changes()))
 
 
+@router.put("/api/pages/{page_id}/current-reading")
+async def choose_page_reading(page_id: str, body: ReadingChoiceBody, services: ServicesDep) -> dict[str, object]:
+    return page_json(await services.library.choose_reading(page_id, body.reading_id))
+
+
+@router.delete("/api/pages/{page_id}/kept")
+async def end_page_kept_state(page_id: str, services: ServicesDep) -> dict[str, object]:
+    return page_json(services.library.end_kept_state(page_id))
+
+
 @router.get("/api/pages/{page_id}/journal")
 async def page_journal(page_id: str, services: ServicesDep) -> dict[str, object]:
     return journal_json(page_id, services.library.list_reading_changes(page_id))
+
+
+@router.get("/api/pages/{page_id}/readings")
+async def page_readings(page_id: str, services: ServicesDep) -> dict[str, object]:
+    return page_readings_json(page_id, services.page_readings.list_readings(page_id))
+
+
+@router.get("/api/pages/{page_id}/readings/{reading_id}")
+async def page_reading(page_id: str, reading_id: str, services: ServicesDep) -> dict[str, object]:
+    return page_reading_text_json(await services.page_readings.read_text(page_id, reading_id))
+
+
+@router.get("/api/pages/{page_id}/readings/{reading_id}/files/images/{name}")
+async def page_reading_illustration(page_id: str, reading_id: str, name: str, services: ServicesDep) -> Response:
+    illustration = await services.page_readings.read_illustration(page_id, reading_id, name)
+    # A reading never changes once written, nor do its files.
+    return Response(illustration, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/api/pages/{page_id}/readings/{reading_id}/comparison")
+async def page_reading_comparison(page_id: str, reading_id: str, services: ServicesDep) -> dict[str, object]:
+    texts = await services.page_readings.read_compared_texts(page_id, reading_id)
+    current, picked = texts.current.page_reading.reading, texts.picked.page_reading.reading
+    current_text = ComparedText(texts.current.markdown, build_reading_files_url(current.page_id, current.id))
+    picked_text = ComparedText(texts.picked.markdown, build_reading_files_url(picked.page_id, picked.id))
+    comparison = await services.previews.render_exclusively(
+        lambda: compare_readings(current_text, picked_text, is_same_reading=texts.is_same_reading)
+    )
+    return reading_comparison_json(texts, comparison)
 
 
 @router.post("/api/pages/{page_id}/reprocess", status_code=202)

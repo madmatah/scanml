@@ -58,8 +58,14 @@ export type ElapsedTime =
   | { readonly kind: 'relative'; readonly amount: number; readonly unit: RelativeTimeUnit }
   | { readonly kind: 'absolute' };
 
+export type CalendarDay =
+  | { readonly kind: 'today' }
+  | { readonly kind: 'day'; readonly date: Date; readonly isThisYear: boolean }
+  | { readonly kind: 'unknown' };
+
 export interface DateFormatting {
   readonly formatDateTime: (date: Date) => string;
+  readonly formatDay: (date: Date, includesYear: boolean) => string;
   readonly formatRelativeTime: (amount: number, unit: RelativeTimeUnit) => string;
 }
 
@@ -82,11 +88,22 @@ export const elapsedTime = (dateMilliseconds: number, nowMilliseconds: number): 
   return { kind: 'absolute' };
 };
 
+export const calendarDayOf = (isoDate: string, now: Date): CalendarDay => {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return { kind: 'unknown' };
+  const isThisYear = date.getFullYear() === now.getFullYear();
+  const isToday = isThisYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  return isToday ? { kind: 'today' } : { kind: 'day', date, isThisYear };
+};
+
 export const createDateFormatting = (locale: string): DateFormatting => {
   const dateTimes = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const days = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+  const daysWithYear = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' });
   const relativeTimes = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   return {
     formatDateTime: (date) => dateTimes.format(date),
+    formatDay: (date, includesYear) => (includesYear ? daysWithYear : days).format(date),
     formatRelativeTime: (amount, unit) => relativeTimes.format(amount, unit),
   };
 };

@@ -88,6 +88,7 @@ createRoot(findElement('#app')).render(
           libraryView: createLibraryViewPreference(() => window.localStorage),
           documents: apiClient,
           pages: apiClient,
+          readings: apiClient,
           scheduler,
           uuids,
           pairing: apiClient,

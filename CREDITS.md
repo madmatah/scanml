@@ -46,7 +46,7 @@ The api's Python packages, pinned with their hashes in `server/requirements.lock
 | i18next | 26.7.1 | The translations | MIT | bundled into the web UI's script by esbuild, from `server/scanmylib/web/pnpm-lock.yaml`; https://www.i18next.com |
 | react-i18next, and `html-parse-stringify`, which reads the elements of a translated sentence | 17.1.12, 4.0.1 | The translations of the React components | MIT | bundled into the web UI's script by esbuild, from `server/scanmylib/web/pnpm-lock.yaml`; https://react.i18next.com |
 | i18next-browser-languagedetector | 8.3.0 | The language the browser prefers | MIT | bundled into the web UI's script by esbuild, from `server/scanmylib/web/pnpm-lock.yaml`; https://github.com/i18next/i18next-browser-languageDetector |
-| KaTeX, with its stylesheet and its fonts | 0.19.1 | Typesets the LaTeX formulas of the page and the reader, and of the web UI's unit tests, which check the options it is given | MIT | bundled into the web UI's script, its stylesheet and its fonts into hashed files beside it, by esbuild, from `server/scanmylib/web/pnpm-lock.yaml`; https://katex.org |
+| KaTeX, with its stylesheet and its fonts | 0.19.1 | Typesets the LaTeX formulas of the page, the comparison of its readings and the reader, and of the web UI's unit tests, which check the options it is given | MIT | bundled into the web UI's script, its stylesheet and its fonts into hashed files beside it, by esbuild, from `server/scanmylib/web/pnpm-lock.yaml`; https://katex.org |
 
 The notices of the packages bundled into the web UI's script and stylesheet:
 

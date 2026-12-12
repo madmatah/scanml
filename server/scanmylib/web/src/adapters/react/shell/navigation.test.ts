@@ -4,6 +4,7 @@ import { beforeEach, describe, it } from 'node:test';
 import {
   type Access,
   type AddressIds,
+  comparisonPath,
   documentPath,
   documentTitle,
   idOfAddress,
@@ -259,6 +260,12 @@ describe('The navigation', () => {
         expectedSection: 'library',
       },
       {
+        situation: 'When the route is the comparison of a page’s readings',
+        route: 'comparison',
+        rule: 'should be the library, which the page belongs to',
+        expectedSection: 'library',
+      },
+      {
         situation: 'When the route is the pairing',
         route: 'pairing',
         rule: 'should be the pairing, so that the header marks it as current',
@@ -365,6 +372,18 @@ describe('The navigation', () => {
         ids: { pageId: 'p0011' },
         expected: 'unknown',
       },
+      {
+        situation: 'When the address names the comparison of a page’s readings by the page’s id',
+        matchedId: 'comparison',
+        ids: { pageId: 'de215798-031a-4b20-a867-49c12e3baabe' },
+        expected: 'comparison',
+      },
+      {
+        situation: 'When the address names the comparison of a page’s readings by something else than an id',
+        matchedId: 'comparison',
+        ids: { pageId: 'p0011' },
+        expected: 'unknown',
+      },
       { situation: 'When the route is the pairing', matchedId: 'pairing', ids: {}, expected: 'pairing' },
       { situation: 'When the route has no name', matchedId: '0-1', ids: {}, expected: 'unknown' },
     ];
@@ -426,6 +445,17 @@ describe('The navigation', () => {
 
     it('should be the address of the page screen, as the earlier releases named it', () => {
       assert.equal(path, '/pages/de215798-031a-4b20-a867-49c12e3baabe');
+    });
+  });
+
+  describe('The comparisonPath() function', () => {
+    let path: string;
+    beforeEach(() => {
+      path = comparisonPath('de215798-031a-4b20-a867-49c12e3baabe');
+    });
+
+    it('should be the address of the readings of the page, under the page screen’s', () => {
+      assert.equal(path, '/pages/de215798-031a-4b20-a867-49c12e3baabe/readings');
     });
   });
 });

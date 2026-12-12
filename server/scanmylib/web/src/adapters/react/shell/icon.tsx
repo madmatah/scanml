@@ -11,6 +11,7 @@ const ICON_PATHS = {
   check: 'M5 12.5 9.5 17 19 7',
   'chevron-left': 'M15 18l-6-6 6-6',
   'chevron-right': 'M9 18l6-6-6-6',
+  columns: 'M4 4h6.5v16H4zM13.5 4H20v16h-6.5z',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   download: 'M12 3.5v12M7 10.5l5 5 5-5M5 20.5h14',
   edit: 'M4 20h4L19.5 8.5l-4-4L4 16zM13.5 6.5l4 4',

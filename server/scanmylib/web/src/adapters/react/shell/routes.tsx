@@ -1,5 +1,6 @@
 import type { RouteObject } from 'react-router';
 
+import { ComparisonScreen } from '../comparison/comparison-screen.tsx';
 import { DocumentScreen } from '../document/document-screen.tsx';
 import { LibraryScreen } from '../library/library-screen.tsx';
 import { LoginScreen } from '../login/login-screen.tsx';
@@ -66,6 +67,21 @@ export const createRoutes = (services: ShellServices): RouteObject[] => {
               scheduler={services.scheduler}
               toasts={services.toasts}
               clipboard={services.clipboard}
+              formatting={services.formatting}
+              dates={services.dates}
+              typesetFormulas={services.typesetFormulas}
+            />
+          ),
+        },
+        {
+          id: 'comparison' satisfies RouteName,
+          path: 'pages/:pageId/readings',
+          element: (
+            <ComparisonScreen
+              pages={services.pages}
+              documents={services.documents}
+              readings={services.readings}
+              toasts={services.toasts}
               formatting={services.formatting}
               dates={services.dates}
               typesetFormulas={services.typesetFormulas}

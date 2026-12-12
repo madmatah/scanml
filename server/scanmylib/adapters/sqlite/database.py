@@ -1,5 +1,6 @@
 """SQLite state of the api (STATE_DIR/scanmylib.db): documents, pages and whether their owner keeps them, their
-readings, re-read requests and the journal of their readings, web sessions.
+readings, re-read requests and the journal of their readings, the re-reads of whole books and the restore points saved
+before them, web sessions.
 
 The connection is only used from the event loop thread (sqlite3 enforces
 it), and no coroutine awaits inside a transaction, so every transaction is
@@ -20,7 +21,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 BUSY_TIMEOUT_MILLISECONDS = 5000
 
 _SCHEMA = """
@@ -143,10 +144,13 @@ CREATE TABLE rereads (
     attempts      INTEGER NOT NULL DEFAULT 0,
     error         TEXT,
     -- orders the waiting requests:
-    requested_ts  REAL NOT NULL
+    requested_ts  REAL NOT NULL,
+    -- the re-read of a book that the request is one page of, null for a page's own:
+    document_reread_id  INTEGER REFERENCES document_rereads(id) ON DELETE SET NULL
 );
 
 CREATE INDEX rereads_by_state ON rereads (state, requested_ts);
+CREATE INDEX rereads_by_document_reread ON rereads (document_reread_id);
 
 -- The journal of the pages' readings: one line for each change of a page's current reading, whose id orders the lines.
 -- Its cause is not checked, so that a new cause needs no rebuild of the table.
@@ -163,6 +167,60 @@ CREATE TABLE reading_changes (
 CREATE INDEX reading_changes_by_page ON reading_changes (page_id, id);
 CREATE INDEX reading_changes_by_from_reading ON reading_changes (from_reading_id);
 CREATE INDEX reading_changes_by_to_reading ON reading_changes (to_reading_id);
+
+-- The state of every page of a document at a moment, saved before a change of many of its pages: one row per page,
+-- whatever its status.
+CREATE TABLE restore_points (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id  TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    saved_at     TEXT NOT NULL,
+    saved_ts     REAL NOT NULL
+);
+
+CREATE INDEX restore_points_by_document ON restore_points (document_id, id);
+
+CREATE TABLE restore_point_pages (
+    restore_point_id  INTEGER NOT NULL REFERENCES restore_points(id) ON DELETE CASCADE,
+    page_id           TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    -- the page's current reading, null when it had none:
+    reading_id        TEXT REFERENCES readings(id),
+    rotation          INTEGER NOT NULL CHECK (rotation IN (0, 90, 180, 270)),
+    manual_number     INTEGER,
+    excluded          INTEGER NOT NULL CHECK (excluded IN (0, 1)),
+    position          REAL,
+    kept_at           TEXT,
+    kept_reading_id   TEXT REFERENCES readings(id)
+        CHECK ((kept_at IS NULL) = (kept_reading_id IS NULL)),
+    PRIMARY KEY (restore_point_id, page_id)
+);
+
+CREATE INDEX restore_point_pages_by_page ON restore_point_pages (page_id);
+CREATE INDEX restore_point_pages_by_reading ON restore_point_pages (reading_id);
+CREATE INDEX restore_point_pages_by_kept_reading ON restore_point_pages (kept_reading_id);
+
+-- The re-read of a book's pages, launched behind a restore point, whose pages are the re-read requests that name it.
+-- Its state is derived from its moments and its requests, never stored, and the row stays once it is over.
+CREATE TABLE document_rereads (
+    id                          INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id                 TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    restore_point_id            INTEGER NOT NULL REFERENCES restore_points(id),
+    -- the identity of the engine it reads with, as the engine declared it at the launch:
+    engine_name                 TEXT,
+    engine_model                TEXT,
+    engine_pipeline_version     TEXT,
+    includes_kept               INTEGER NOT NULL CHECK (includes_kept IN (0, 1)),
+    -- the pages it was launched on:
+    page_count                  INTEGER NOT NULL CHECK (page_count > 0),
+    started_at                  TEXT NOT NULL,
+    started_ts                  REAL NOT NULL,
+    -- the time a page takes, as the launch estimated it, null while unknown:
+    estimated_seconds_per_page  REAL CHECK (estimated_seconds_per_page > 0),
+    paused_at                   TEXT,
+    canceled_at                 TEXT
+);
+
+CREATE INDEX document_rereads_by_document ON document_rereads (document_id, id);
+CREATE INDEX document_rereads_by_restore_point ON document_rereads (restore_point_id);
 """
 
 #: Upgrade from schema version N to N + 1 (computed columns are filled by
@@ -257,6 +315,52 @@ ALTER TABLE pages ADD COLUMN kept_at TEXT;
 ALTER TABLE pages ADD COLUMN kept_reading_id TEXT REFERENCES readings(id)
     CHECK ((kept_at IS NULL) = (kept_reading_id IS NULL));
 CREATE INDEX pages_by_kept_reading ON pages (kept_reading_id);
+""",
+    # The re-reads of whole books and their restore points. None was launched before, so each request stays a page's
+    # own.
+    7: """
+CREATE TABLE restore_points (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id  TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    saved_at     TEXT NOT NULL,
+    saved_ts     REAL NOT NULL
+);
+CREATE INDEX restore_points_by_document ON restore_points (document_id, id);
+CREATE TABLE restore_point_pages (
+    restore_point_id  INTEGER NOT NULL REFERENCES restore_points(id) ON DELETE CASCADE,
+    page_id           TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    reading_id        TEXT REFERENCES readings(id),
+    rotation          INTEGER NOT NULL CHECK (rotation IN (0, 90, 180, 270)),
+    manual_number     INTEGER,
+    excluded          INTEGER NOT NULL CHECK (excluded IN (0, 1)),
+    position          REAL,
+    kept_at           TEXT,
+    kept_reading_id   TEXT REFERENCES readings(id)
+        CHECK ((kept_at IS NULL) = (kept_reading_id IS NULL)),
+    PRIMARY KEY (restore_point_id, page_id)
+);
+CREATE INDEX restore_point_pages_by_page ON restore_point_pages (page_id);
+CREATE INDEX restore_point_pages_by_reading ON restore_point_pages (reading_id);
+CREATE INDEX restore_point_pages_by_kept_reading ON restore_point_pages (kept_reading_id);
+CREATE TABLE document_rereads (
+    id                          INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id                 TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    restore_point_id            INTEGER NOT NULL REFERENCES restore_points(id),
+    engine_name                 TEXT,
+    engine_model                TEXT,
+    engine_pipeline_version     TEXT,
+    includes_kept               INTEGER NOT NULL CHECK (includes_kept IN (0, 1)),
+    page_count                  INTEGER NOT NULL CHECK (page_count > 0),
+    started_at                  TEXT NOT NULL,
+    started_ts                  REAL NOT NULL,
+    estimated_seconds_per_page  REAL CHECK (estimated_seconds_per_page > 0),
+    paused_at                   TEXT,
+    canceled_at                 TEXT
+);
+CREATE INDEX document_rereads_by_document ON document_rereads (document_id, id);
+CREATE INDEX document_rereads_by_restore_point ON document_rereads (restore_point_id);
+ALTER TABLE rereads ADD COLUMN document_reread_id INTEGER REFERENCES document_rereads(id) ON DELETE SET NULL;
+CREATE INDEX rereads_by_document_reread ON rereads (document_reread_id);
 """,
 }
 

@@ -55,6 +55,7 @@ class TestTheRoutesOfTheApi:
             "PATCH /api/pages/{page_id}",
             "POST /api/pages/{page_id}/reprocess",
             "PUT /api/pages/{page_id}/current-reading",
+            "DELETE /api/pages/{page_id}/kept",
             "GET /api/pages/{page_id}/journal",
             "GET /api/pages/{page_id}/readings",
             "GET /api/pages/{page_id}/readings/{reading_id}",

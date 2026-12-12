@@ -1,5 +1,6 @@
-"""The owner's choice of a page's current reading, through the HTTP API: with the real app, the OCR loop and the fake
-sandbox on a Unix socket, which reads a second engine's text, revised, once a test switches it."""
+"""The owner's choice of a page's current reading, and the end of the kept state it brings, through the HTTP API:
+with the real app, the OCR loop and the fake sandbox on a Unix socket, which reads a second engine's text, revised, once
+a test switches it."""
 
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ CHOICE_MOMENT = datetime(2026, 12, 6, 10, 30, 0, tzinfo=OFFSET)
 UNKNOWN_PAGE_ID = "9f000000-0000-4000-8000-000000000000"
 UNKNOWN_READING_ID = "9e000000-0000-4000-8000-000000000000"
 MALFORMED_READING_ID = "the-first-reading"
+#: A status that the OCR loop takes as the sandbox's refusal of the scan, which fails the page at once.
+REFUSAL_STATUS = 400
 
 
 def switch_to_the_second_engine(fake_ocr: FakeOcrServer) -> None:
@@ -374,6 +377,100 @@ def choice_during_a_reread(tmp_path_factory: pytest.TempPathFactory) -> ChoiceDu
         )
 
 
+@dataclass(frozen=True)
+class KeptPageReadAgain:
+    kept: dict[str, Any] | None
+    page_while_read_again: dict[str, Any]
+    page: dict[str, Any]
+    journal: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class KeptPageTurned:
+    kept: dict[str, Any] | None
+    page_once_turned: dict[str, Any]
+    page_once_its_reading_failed: dict[str, Any]
+    page_once_read_again: dict[str, Any]
+    journal: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class KeptStateEnded:
+    choice: Answer
+    ending: Answer
+    second_ending: Answer
+    unknown_page: Answer
+    journal: list[dict[str, Any]]
+
+
+def end_kept_state(client: TestClient, page_id: str) -> Answer:
+    return capture_answer(client.delete(f"/api/pages/{page_id}/kept", headers=AUTH))
+
+
+@pytest.fixture(scope="module")
+def kept_page_read_again(tmp_path_factory: pytest.TempPathFactory) -> KeptPageReadAgain:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client = api.client
+        document_id, page_id = read_the_page_then_again_by_the_second_engine(client, api.fake_ocr)
+        earlier_reading_id, _ = list_reading_ids(client, page_id)
+        kept = choose(client, page_id, earlier_reading_id).body["kept"]
+        api.fake_ocr.parses_released.clear()
+        try:
+            ask_to_read_again(client, page_id)
+            wait_until_its_reread_is_being_read(client, page_id)
+            page_while_read_again = read_page(client, page_id)
+        finally:
+            api.fake_ocr.parses_released.set()
+        wait_until_processed(client, document_id)
+        return KeptPageReadAgain(
+            kept=kept,
+            page_while_read_again=page_while_read_again,
+            page=read_page(client, page_id),
+            journal=read_journal(client, page_id),
+        )
+
+
+@pytest.fixture(scope="module")
+def kept_page_turned(tmp_path_factory: pytest.TempPathFactory) -> KeptPageTurned:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client = api.client
+        document_id, page_id = read_the_page_then_again_by_the_second_engine(client, api.fake_ocr)
+        earlier_reading_id, _ = list_reading_ids(client, page_id)
+        kept = choose(client, page_id, earlier_reading_id).body["kept"]
+        api.fake_ocr.fail_next(REFUSAL_STATUS)
+        page_once_turned: dict[str, Any] = client.patch(
+            f"/api/pages/{page_id}", json={"rotation": QUARTER_TURN_DEGREES}, headers=AUTH
+        ).json()
+        wait_until_processed(client, document_id)
+        page_once_its_reading_failed = read_page(client, page_id)
+        ask_to_read_again(client, page_id)
+        wait_until_processed(client, document_id)
+        return KeptPageTurned(
+            kept=kept,
+            page_once_turned=page_once_turned,
+            page_once_its_reading_failed=page_once_its_reading_failed,
+            page_once_read_again=read_page(client, page_id),
+            journal=read_journal(client, page_id),
+        )
+
+
+@pytest.fixture(scope="module")
+def kept_state_ended(tmp_path_factory: pytest.TempPathFactory) -> KeptStateEnded:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client = api.client
+        _, page_id = read_the_page_then_again_by_the_second_engine(client, api.fake_ocr)
+        earlier_reading_id, _ = list_reading_ids(client, page_id)
+        choice = choose(client, page_id, earlier_reading_id)
+        ending = end_kept_state(client, page_id)
+        return KeptStateEnded(
+            choice=choice,
+            ending=ending,
+            second_ending=end_kept_state(client, page_id),
+            unknown_page=end_kept_state(client, UNKNOWN_PAGE_ID),
+            journal=read_journal(client, page_id),
+        )
+
+
 class TestAReadingChosenByTheOwner:
     class TestWhenTheOwnerChoosesTheEarlierReadingOfAPageWhoseReReadWaits:
         def test_should_answer_the_page_with_the_chosen_reading_as_its_current_one(
@@ -551,3 +648,65 @@ class TestAReadingChosenByTheOwner:
                 ["first_reading", "reread", "chosen_by_owner"],
                 2,
             )
+
+
+class TestAKeptPage:
+    class TestWhenItsOwnerAsksToReadItAgain:
+        def test_should_stay_kept_while_its_re_read_is_under_way(self, kept_page_read_again: KeptPageReadAgain) -> None:
+            assert kept_page_read_again.page_while_read_again["kept"] == kept_page_read_again.kept
+
+        def test_should_stop_being_kept_once_the_re_read_s_reading_is_its_current_one(
+            self, kept_page_read_again: KeptPageReadAgain
+        ) -> None:
+            page = kept_page_read_again.page
+            assert (page["kept"], page["reading_engine"], list_causes(kept_page_read_again.journal)) == (
+                None,
+                SECOND_ENGINE_JSON,
+                ["first_reading", "reread", "chosen_by_owner", "reread"],
+            )
+
+    class TestWhenItsOwnerTurnsIt:
+        def test_should_stay_kept_while_its_reading_waits(self, kept_page_turned: KeptPageTurned) -> None:
+            page = kept_page_turned.page_once_turned
+            assert (page["rotation"], page["kept"]) == (QUARTER_TURN_DEGREES, kept_page_turned.kept)
+
+        def test_should_stay_kept_on_its_chosen_reading_when_its_reading_fails(
+            self, kept_page_turned: KeptPageTurned
+        ) -> None:
+            page = kept_page_turned.page_once_its_reading_failed
+            assert (page["status"], page["reading_engine"], page["kept"]) == (
+                "error",
+                FIRST_ENGINE_JSON,
+                kept_page_turned.kept,
+            )
+
+        def test_should_stop_being_kept_once_a_reading_of_the_page_as_it_is_turned_is_its_current_one(
+            self, kept_page_turned: KeptPageTurned
+        ) -> None:
+            page = kept_page_turned.page_once_read_again
+            assert (page["status"], page["kept"], list_causes(kept_page_turned.journal)) == (
+                "done",
+                None,
+                ["first_reading", "reread", "chosen_by_owner", "rotation"],
+            )
+
+    class TestWhenItsOwnerLetsReReadsUpdateItAgain:
+        def test_should_answer_the_page_no_longer_kept(self, kept_state_ended: KeptStateEnded) -> None:
+            ending = kept_state_ended.ending
+            assert (ending.status, ending.body["kept"]) == (200, None)
+
+        def test_should_leave_its_chosen_reading_current_and_its_journal_as_it_was(
+            self, kept_state_ended: KeptStateEnded
+        ) -> None:
+            assert (
+                kept_state_ended.ending.body["reading_engine"],
+                list_causes(kept_state_ended.journal),
+            ) == (FIRST_ENGINE_JSON, ["first_reading", "reread", "chosen_by_owner"])
+
+        def test_should_answer_the_same_page_again_so_that_a_retry_is_harmless(
+            self, kept_state_ended: KeptStateEnded
+        ) -> None:
+            assert kept_state_ended.second_ending == kept_state_ended.ending
+
+        def test_should_say_that_an_unknown_page_is_not_found(self, kept_state_ended: KeptStateEnded) -> None:
+            assert kept_state_ended.unknown_page == Answer(404, {"detail": "page not found"})

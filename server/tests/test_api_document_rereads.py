@@ -1,0 +1,513 @@
+"""The re-read of a book's stale pages, through the HTTP API, with the real app, the OCR loop and the fake sandbox on a
+Unix socket, whose parses a test holds, fails or refuses, and whose engine a test changes."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from scanmylib.config import Settings
+from scanmylib.devtools.fake_ocr import FakeOcrServer
+from support import (
+    AUTH,
+    PENDING_REREAD_STATES,
+    Answer,
+    capture_answer,
+    create_document,
+    new_id,
+    page_image,
+    running_api,
+    upload,
+    wait_for,
+    wait_until_processed,
+)
+
+FIRST_ENGINE_JSON = {"name": "fake-ocr", "model": "FakeOCR", "pipeline_version": "0"}
+SECOND_MODEL = "FakeOCR-2"
+SECOND_PIPELINE_VERSION = "1"
+SECOND_ENGINE_JSON = {"name": "fake-ocr", "model": SECOND_MODEL, "pipeline_version": SECOND_PIPELINE_VERSION}
+REFUSAL_STATUS = 415
+QUARTER_TURN_DEGREES = 90
+STALE_PAGE_NUMBER = 1
+EXCLUDED_PAGE_NUMBER = 2
+DUPLICATED_PAGE_NUMBER = 3
+KEPT_PAGE_NUMBER = 4
+PAGE_IN_ERROR_NUMBER = 5
+CURRENT_PAGE_NUMBER = 6
+FRESH_SCAN_PAGE_NUMBER = 9
+BOOK_PAGE_NUMBERS = (1, 2, 3)
+HELD_OWN_REREAD_PAGE_NUMBER = 2
+WAITING_OWN_REREAD_PAGE_NUMBER = 3
+LAUNCHED_PAGE_NUMBER = 1
+HEALTH_THAT_NAMES_NO_ENGINE = json.dumps({"status": "ok", "engine": {"state": "ready"}}).encode()
+PAGE_STATE_QUERY = (
+    "SELECT id, reading_id, rotation, manual_number, excluded, position, kept_at, kept_reading_id"
+    " FROM pages WHERE document_id = ?"
+)
+RESTORE_POINT_PAGE_QUERY = (
+    "SELECT page_id, reading_id, rotation, manual_number, excluded, position, kept_at, kept_reading_id"
+    " FROM restore_point_pages WHERE restore_point_id = ?"
+)
+UNDER_WAY_ANSWER = Answer(409, {"detail": "a re-read of this book is under way"})
+
+
+def measure_page_height(page_number: int) -> int:
+    return 1000 + page_number
+
+
+def read_document(client: TestClient, document_id: str) -> dict[str, Any]:
+    document: dict[str, Any] = client.get(f"/api/documents/{document_id}", headers=AUTH).json()
+    return document
+
+
+def list_documents_in_order(client: TestClient) -> list[tuple[str, str]]:
+    documents = client.get("/api/documents", headers=AUTH).json()["documents"]
+    return [(document["id"], document["updated_at"]) for document in documents]
+
+
+def upload_and_read(client: TestClient, document_id: str, page_number: int) -> str:
+    page_id: str = upload(client, document_id, page_image(page_number)).json()["id"]
+    wait_until_processed(client, document_id)
+    return page_id
+
+
+def switch_to_the_second_engine(fake_ocr: FakeOcrServer) -> None:
+    fake_ocr.model, fake_ocr.pipeline_version = SECOND_MODEL, SECOND_PIPELINE_VERSION
+
+
+def launch(client: TestClient, document_id: str, engine: dict[str, Any], *, include_kept: bool = False) -> Answer:
+    return capture_answer(
+        client.post(
+            f"/api/documents/{document_id}/reread",
+            json={"engine": engine, "include_kept": include_kept},
+            headers=AUTH,
+        )
+    )
+
+
+def read_again_and_keep_on_its_first_reading(client: TestClient, document_id: str, page_id: str) -> None:
+    """Choosing the current reading keeps nothing, so the page is kept on the reading that its re-read replaced."""
+    client.post(f"/api/pages/{page_id}/reprocess", headers=AUTH).raise_for_status()
+    wait_until_processed(client, document_id)
+    reading_id = client.get(f"/api/pages/{page_id}/readings", headers=AUTH).json()["readings"][0]["id"]
+    client.put(
+        f"/api/pages/{page_id}/current-reading", json={"reading_id": reading_id}, headers=AUTH
+    ).raise_for_status()
+
+
+def wait_until_the_sandbox_holds_a_parse(fake_ocr: FakeOcrServer, *, after: int) -> None:
+    wait_for(lambda: len(fake_ocr.requests) > after)
+
+
+def list_request_heights(fake_ocr: FakeOcrServer, *, after: int) -> list[int]:
+    return [request["height"] for request in fake_ocr.requests[after:]]
+
+
+def map_rereads(document: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
+    return {page["id"]: page["reread"] for page in document["pages"]}
+
+
+def map_reading_engines(document: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
+    return {page["id"]: page["reading_engine"] for page in document["pages"]}
+
+
+def read_database_rows(settings: Settings, query: str, parameters: tuple[object, ...]) -> list[tuple[object, ...]]:
+    with closing(sqlite3.connect(settings.db_path)) as connection:
+        return connection.execute(query, parameters).fetchall()
+
+
+def read_page_states(settings: Settings, document_id: str) -> dict[object, tuple[object, ...]]:
+    rows = read_database_rows(settings, PAGE_STATE_QUERY, (document_id,))
+    return {row[0]: row[1:] for row in rows}
+
+
+def read_restore_points(settings: Settings, document_id: str) -> list[dict[object, tuple[object, ...]]]:
+    point_ids = read_database_rows(
+        settings, "SELECT id FROM restore_points WHERE document_id = ? ORDER BY id", (document_id,)
+    )
+    return [
+        {row[0]: row[1:] for row in read_database_rows(settings, RESTORE_POINT_PAGE_QUERY, (point_id,))}
+        for (point_id,) in point_ids
+    ]
+
+
+def read_requests(settings: Settings) -> dict[object, tuple[object, ...]]:
+    rows = read_database_rows(settings, "SELECT page_id, state, attempts, document_reread_id FROM rereads", ())
+    return {row[0]: row[1:] for row in rows}
+
+
+def read_document_reread_ids(settings: Settings, document_id: str) -> list[object]:
+    rows = read_database_rows(settings, "SELECT id FROM document_rereads WHERE document_id = ?", (document_id,))
+    return [row[0] for row in rows]
+
+
+@dataclass(frozen=True)
+class LaunchedReread:
+    page_ids: dict[str, str]
+    duplicate_page_ids: tuple[str, str]
+    answer: Answer
+    rereads_once_launched: dict[str, dict[str, Any] | None]
+    page_states_before: dict[object, tuple[object, ...]]
+    restore_points_while_the_first_page_is_read: list[dict[object, tuple[object, ...]]]
+    second_launch_answer: Answer
+    heights_read_once_released: list[int]
+    reading_engines_once_over: dict[str, dict[str, Any] | None]
+    rereads_once_over: dict[str, dict[str, Any] | None]
+
+
+@pytest.fixture(scope="module")
+def launched_reread(tmp_path_factory: pytest.TempPathFactory) -> LaunchedReread:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, "Example Book", kind="book")
+        page_ids = {
+            "stale": upload_and_read(client, document_id, STALE_PAGE_NUMBER),
+            "excluded": upload_and_read(client, document_id, EXCLUDED_PAGE_NUMBER),
+            "kept": upload_and_read(client, document_id, KEPT_PAGE_NUMBER),
+            "in error": upload_and_read(client, document_id, PAGE_IN_ERROR_NUMBER),
+        }
+        duplicate_page_ids = (
+            upload_and_read(client, document_id, DUPLICATED_PAGE_NUMBER),
+            upload_and_read(client, document_id, DUPLICATED_PAGE_NUMBER),
+        )
+        client.patch(f"/api/pages/{page_ids['excluded']}", json={"excluded": True}, headers=AUTH).raise_for_status()
+        read_again_and_keep_on_its_first_reading(client, document_id, page_ids["kept"])
+        fake_ocr.fail_next(REFUSAL_STATUS)
+        client.patch(
+            f"/api/pages/{page_ids['in error']}", json={"rotation": QUARTER_TURN_DEGREES}, headers=AUTH
+        ).raise_for_status()
+        wait_until_processed(client, document_id)
+        switch_to_the_second_engine(fake_ocr)
+        page_ids["current"] = upload_and_read(client, document_id, CURRENT_PAGE_NUMBER)
+        other_document_id = create_document(client, "Another Example Book", kind="book")
+        upload_and_read(client, other_document_id, STALE_PAGE_NUMBER)
+        page_states_before = read_page_states(api.settings, document_id)
+        reading_count_before = len(fake_ocr.requests)
+        fake_ocr.parses_released.clear()
+        try:
+            answer = launch(client, document_id, SECOND_ENGINE_JSON)
+            wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
+            rereads_once_launched = map_rereads(read_document(client, document_id))
+            restore_points = read_restore_points(api.settings, document_id)
+            second_launch_answer = launch(client, document_id, SECOND_ENGINE_JSON)
+            upload(client, other_document_id, page_image(FRESH_SCAN_PAGE_NUMBER)).raise_for_status()
+        finally:
+            fake_ocr.parses_released.set()
+        wait_until_processed(client, other_document_id)
+        document_once_over = wait_until_processed(client, document_id)
+        return LaunchedReread(
+            page_ids=page_ids,
+            duplicate_page_ids=duplicate_page_ids,
+            answer=answer,
+            rereads_once_launched=rereads_once_launched,
+            page_states_before=page_states_before,
+            restore_points_while_the_first_page_is_read=restore_points,
+            second_launch_answer=second_launch_answer,
+            heights_read_once_released=list_request_heights(fake_ocr, after=reading_count_before),
+            reading_engines_once_over=map_reading_engines(document_once_over),
+            rereads_once_over=map_rereads(document_once_over),
+        )
+
+
+@dataclass(frozen=True)
+class LibraryOrder:
+    documents_before: list[tuple[str, str]]
+    documents_once_over: list[tuple[str, str]]
+
+
+@pytest.fixture(scope="module")
+def library_order(tmp_path_factory: pytest.TempPathFactory) -> LibraryOrder:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client = api.client
+        older_document_id = create_document(client, "Example Book", kind="book")
+        upload_and_read(client, older_document_id, STALE_PAGE_NUMBER)
+        newer_document_id = create_document(client, "Another Example Book", kind="book")
+        upload_and_read(client, newer_document_id, STALE_PAGE_NUMBER)
+        documents_before = list_documents_in_order(client)
+        switch_to_the_second_engine(api.fake_ocr)
+        launch(client, older_document_id, SECOND_ENGINE_JSON)
+        wait_until_processed(client, older_document_id)
+        return LibraryOrder(documents_before=documents_before, documents_once_over=list_documents_in_order(client))
+
+
+@dataclass(frozen=True)
+class RereadOfKeptPages:
+    kept_page_once_over: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def reread_of_kept_pages(tmp_path_factory: pytest.TempPathFactory) -> RereadOfKeptPages:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client = api.client
+        document_id = create_document(client, kind="book")
+        upload_and_read(client, document_id, STALE_PAGE_NUMBER)
+        kept_page_id = upload_and_read(client, document_id, KEPT_PAGE_NUMBER)
+        read_again_and_keep_on_its_first_reading(client, document_id, kept_page_id)
+        switch_to_the_second_engine(api.fake_ocr)
+        launch(client, document_id, SECOND_ENGINE_JSON, include_kept=True)
+        wait_until_processed(client, document_id)
+        kept_page_once_over: dict[str, Any] = client.get(f"/api/pages/{kept_page_id}", headers=AUTH).json()
+        return RereadOfKeptPages(kept_page_once_over=kept_page_once_over)
+
+
+@dataclass(frozen=True)
+class RereadJoinedByOwnRequests:
+    page_ids: dict[int, str]
+    requests_before: dict[object, tuple[object, ...]]
+    requests_once_launched: dict[object, tuple[object, ...]]
+    document_reread_ids: list[object]
+    heights_read_once_released: list[int]
+
+
+@pytest.fixture(scope="module")
+def reread_joined_by_own_requests(tmp_path_factory: pytest.TempPathFactory) -> RereadJoinedByOwnRequests:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        page_ids = {number: upload_and_read(client, document_id, number) for number in BOOK_PAGE_NUMBERS}
+        switch_to_the_second_engine(fake_ocr)
+        reading_count_before = len(fake_ocr.requests)
+        fake_ocr.parses_released.clear()
+        try:
+            client.post(f"/api/pages/{page_ids[HELD_OWN_REREAD_PAGE_NUMBER]}/reprocess", headers=AUTH)
+            wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
+            client.post(f"/api/pages/{page_ids[WAITING_OWN_REREAD_PAGE_NUMBER]}/reprocess", headers=AUTH)
+            requests_before = read_requests(api.settings)
+            launch(client, document_id, SECOND_ENGINE_JSON)
+            requests_once_launched = read_requests(api.settings)
+        finally:
+            fake_ocr.parses_released.set()
+        wait_until_processed(client, document_id)
+        return RereadJoinedByOwnRequests(
+            page_ids=page_ids,
+            requests_before=requests_before,
+            requests_once_launched=requests_once_launched,
+            document_reread_ids=read_document_reread_ids(api.settings, document_id),
+            heights_read_once_released=list_request_heights(fake_ocr, after=reading_count_before),
+        )
+
+
+@dataclass(frozen=True)
+class RestartedReread:
+    rereads_at_the_stop: dict[str, dict[str, Any] | None]
+    heights_read_after_the_restart: list[int]
+    rereads_after_the_restart: dict[str, dict[str, Any] | None]
+
+
+@pytest.fixture(scope="module")
+def restarted_reread(tmp_path_factory: pytest.TempPathFactory) -> RestartedReread:
+    directory: Path = tmp_path_factory.mktemp("api")
+    with running_api(directory) as api:
+        document_id = create_document(api.client, kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(api.client, document_id, number)
+        switch_to_the_second_engine(api.fake_ocr)
+        api.fake_ocr.unavailable = True
+        launch(api.client, document_id, SECOND_ENGINE_JSON)
+        rereads_at_the_stop = map_rereads(read_document(api.client, document_id))
+    with running_api(directory) as api:
+        document = wait_until_processed(api.client, document_id)
+        return RestartedReread(
+            rereads_at_the_stop=rereads_at_the_stop,
+            heights_read_after_the_restart=list_request_heights(api.fake_ocr, after=0),
+            rereads_after_the_restart=map_rereads(document),
+        )
+
+
+@dataclass(frozen=True)
+class RefusedLaunches:
+    of_an_unknown_document: Answer
+    of_a_book_without_a_stale_page: Answer
+    toward_an_engine_other_than_the_current_one: Answer
+    while_the_sandbox_names_no_engine: Answer
+    while_the_sandbox_is_stopped: Answer
+    document_reread_ids: list[object]
+
+
+@pytest.fixture(scope="module")
+def refused_launches(tmp_path_factory: pytest.TempPathFactory) -> RefusedLaunches:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        upload_and_read(client, document_id, STALE_PAGE_NUMBER)
+        of_a_book_without_a_stale_page = launch(client, document_id, FIRST_ENGINE_JSON)
+        switch_to_the_second_engine(fake_ocr)
+        of_an_unknown_document = launch(client, new_id(), SECOND_ENGINE_JSON)
+        toward_another_engine = launch(client, document_id, FIRST_ENGINE_JSON)
+        fake_ocr.status_body = HEALTH_THAT_NAMES_NO_ENGINE
+        while_the_sandbox_names_no_engine = launch(client, document_id, SECOND_ENGINE_JSON)
+        fake_ocr.status_body = None
+        fake_ocr.stop()
+        while_the_sandbox_is_stopped = launch(client, document_id, SECOND_ENGINE_JSON)
+        return RefusedLaunches(
+            of_an_unknown_document=of_an_unknown_document,
+            of_a_book_without_a_stale_page=of_a_book_without_a_stale_page,
+            toward_an_engine_other_than_the_current_one=toward_another_engine,
+            while_the_sandbox_names_no_engine=while_the_sandbox_names_no_engine,
+            while_the_sandbox_is_stopped=while_the_sandbox_is_stopped,
+            document_reread_ids=read_document_reread_ids(api.settings, document_id),
+        )
+
+
+class TestABookReRead:
+    class TestWhenItIsLaunched:
+        def test_should_answer_that_it_is_accepted_with_the_book_and_its_pages(
+            self, launched_reread: LaunchedReread
+        ) -> None:
+            answer = launched_reread.answer
+            assert (answer.status, len(answer.body["pages"])) == (202, len(launched_reread.page_states_before))
+
+        def test_should_request_the_re_read_of_each_read_page_that_another_engine_read_excluded_and_duplicates_included(
+            self, launched_reread: LaunchedReread
+        ) -> None:
+            page_ids = launched_reread.page_ids
+            requested_page_ids = {
+                page_id for page_id, reread in launched_reread.rereads_once_launched.items() if reread is not None
+            }
+            assert requested_page_ids == {page_ids["stale"], page_ids["excluded"], *launched_reread.duplicate_page_ids}
+
+        @pytest.mark.parametrize(
+            "kind",
+            ["kept", "in error", "current"],
+            ids=[
+                "a page kept by its owner, unless the kept pages are included",
+                "a page in error, which the current engine reads once it is tried again",
+                "a page that the current engine read",
+            ],
+        )
+        def test_should_leave_out_each_page_that_is_kept_in_error_or_current(
+            self, launched_reread: LaunchedReread, kind: str
+        ) -> None:
+            assert launched_reread.rereads_once_launched[launched_reread.page_ids[kind]] is None
+
+        def test_should_save_a_restore_point_of_every_page_of_the_book_before_the_first_page_lands(
+            self, launched_reread: LaunchedReread
+        ) -> None:
+            assert launched_reread.restore_points_while_the_first_page_is_read == [launched_reread.page_states_before]
+
+        def test_should_refuse_a_second_launch_while_it_is_under_way(self, launched_reread: LaunchedReread) -> None:
+            assert launched_reread.second_launch_answer == UNDER_WAY_ANSWER
+
+        def test_should_read_a_scan_uploaded_meanwhile_before_the_pages_that_wait(
+            self, launched_reread: LaunchedReread
+        ) -> None:
+            assert launched_reread.heights_read_once_released[1] == measure_page_height(FRESH_SCAN_PAGE_NUMBER)
+
+        def test_should_read_each_selected_page_once(self, launched_reread: LaunchedReread) -> None:
+            reread_heights = [
+                height
+                for height in launched_reread.heights_read_once_released
+                if height != measure_page_height(FRESH_SCAN_PAGE_NUMBER)
+            ]
+            assert sorted(reread_heights) == sorted(
+                measure_page_height(number)
+                for number in (STALE_PAGE_NUMBER, EXCLUDED_PAGE_NUMBER, DUPLICATED_PAGE_NUMBER, DUPLICATED_PAGE_NUMBER)
+            )
+
+    class TestWhenItIsOver:
+        def test_should_give_each_re_read_page_its_new_reading(self, launched_reread: LaunchedReread) -> None:
+            page_ids = launched_reread.page_ids
+            reread_page_ids = [page_ids["stale"], page_ids["excluded"], *launched_reread.duplicate_page_ids]
+            assert [launched_reread.reading_engines_once_over[page_id] for page_id in reread_page_ids] == [
+                SECOND_ENGINE_JSON
+            ] * len(reread_page_ids)
+
+        def test_should_leave_the_kept_page_and_the_page_in_error_on_their_reading(
+            self, launched_reread: LaunchedReread
+        ) -> None:
+            page_ids = launched_reread.page_ids
+            assert (
+                launched_reread.reading_engines_once_over[page_ids["kept"]],
+                launched_reread.reading_engines_once_over[page_ids["in error"]],
+            ) == (FIRST_ENGINE_JSON, FIRST_ENGINE_JSON)
+
+        def test_should_leave_no_request(self, launched_reread: LaunchedReread) -> None:
+            assert set(launched_reread.rereads_once_over.values()) == {None}
+
+        def test_should_keep_the_book_in_its_place_in_the_library_with_its_last_update(
+            self, library_order: LibraryOrder
+        ) -> None:
+            assert library_order.documents_once_over == library_order.documents_before
+
+    class TestWhenItIncludesTheKeptPages:
+        def test_should_re_read_a_stale_kept_page_and_end_its_kept_state_once_its_new_reading_lands(
+            self, reread_of_kept_pages: RereadOfKeptPages
+        ) -> None:
+            page = reread_of_kept_pages.kept_page_once_over
+            assert (page["reading_engine"], page["kept"]) == (SECOND_ENGINE_JSON, None)
+
+    class TestWhenPagesOfTheBookHaveTheirOwnReReadPending:
+        def test_should_make_them_join_the_book_s_re_read_with_their_state_and_attempts_as_they_were(
+            self, reread_joined_by_own_requests: RereadJoinedByOwnRequests
+        ) -> None:
+            page_ids = reread_joined_by_own_requests.page_ids
+            (document_reread_id,) = reread_joined_by_own_requests.document_reread_ids
+            joined_page_ids = (page_ids[HELD_OWN_REREAD_PAGE_NUMBER], page_ids[WAITING_OWN_REREAD_PAGE_NUMBER])
+            assert {
+                page_id: reread_joined_by_own_requests.requests_once_launched[page_id] for page_id in joined_page_ids
+            } == {
+                page_id: (*reread_joined_by_own_requests.requests_before[page_id][:2], document_reread_id)
+                for page_id in joined_page_ids
+            }
+
+        def test_should_read_each_page_once_the_one_being_read_then_the_one_waiting_in_its_place_then_the_others(
+            self, reread_joined_by_own_requests: RereadJoinedByOwnRequests
+        ) -> None:
+            assert reread_joined_by_own_requests.heights_read_once_released == [
+                measure_page_height(HELD_OWN_REREAD_PAGE_NUMBER),
+                measure_page_height(WAITING_OWN_REREAD_PAGE_NUMBER),
+                measure_page_height(LAUNCHED_PAGE_NUMBER),
+            ]
+
+    class TestWhenTheApiRestartsWhileItRuns:
+        def test_should_hold_its_pages_pending_at_the_stop(self, restarted_reread: RestartedReread) -> None:
+            assert {
+                None if reread is None else reread["state"] in PENDING_REREAD_STATES
+                for reread in restarted_reread.rereads_at_the_stop.values()
+            } == {True}
+
+        def test_should_read_each_of_its_pages_once_the_api_is_back(self, restarted_reread: RestartedReread) -> None:
+            assert sorted(restarted_reread.heights_read_after_the_restart) == [
+                measure_page_height(number) for number in BOOK_PAGE_NUMBERS
+            ]
+
+        def test_should_leave_no_request_once_its_pages_landed(self, restarted_reread: RestartedReread) -> None:
+            assert set(restarted_reread.rereads_after_the_restart.values()) == {None}
+
+    class TestWhenItCannotBeLaunched:
+        def test_should_refuse_an_unknown_book(self, refused_launches: RefusedLaunches) -> None:
+            assert refused_launches.of_an_unknown_document == Answer(404, {"detail": "document not found"})
+
+        def test_should_refuse_a_book_that_no_other_engine_read(self, refused_launches: RefusedLaunches) -> None:
+            assert refused_launches.of_a_book_without_a_stale_page == Answer(
+                409, {"detail": "no page of the book to re-read: another engine read none of them"}
+            )
+
+        def test_should_refuse_an_engine_other_than_the_current_one_so_that_a_swapped_sandbox_reads_nothing_unseen(
+            self, refused_launches: RefusedLaunches
+        ) -> None:
+            assert refused_launches.toward_an_engine_other_than_the_current_one == Answer(
+                409, {"detail": "the OCR engine is no longer the one the re-read was asked with"}
+            )
+
+        @pytest.mark.parametrize(
+            "situation",
+            ["while_the_sandbox_names_no_engine", "while_the_sandbox_is_stopped"],
+            ids=["while the sandbox names no engine", "while the sandbox is stopped"],
+        )
+        def test_should_refuse_while_the_current_engine_is_unknown(
+            self, refused_launches: RefusedLaunches, situation: str
+        ) -> None:
+            assert getattr(refused_launches, situation) == Answer(
+                409, {"detail": "the OCR engine cannot be reached, or names no engine to re-read the book with"}
+            )
+
+        def test_should_launch_nothing(self, refused_launches: RefusedLaunches) -> None:
+            assert refused_launches.document_reread_ids == []

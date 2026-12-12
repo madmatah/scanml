@@ -27,6 +27,7 @@ from .adapters.system_clock import SystemClock
 from .application.access import Access
 from .application.clock import Clock
 from .application.database_copies import DatabaseCopies
+from .application.document_rereads import DocumentRereads
 from .application.earlier_database_copies import set_aside_copies_of_an_earlier_database
 from .application.library import LibraryService
 from .application.ocr_loop import OcrLoop
@@ -90,6 +91,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
             clock,
             interval_seconds=settings.database_copy_interval_seconds,
         )
+        document_rereads = DocumentRereads(catalog, ocr_engine, clock)
         interrupted_readings = library.start()
 
         def start_reading_pages() -> None:
@@ -97,6 +99,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
             # Only from now on: a page queued earlier would have the engine loaded on the GPU before the loop can
             # read it, and the loop finds that page when it starts.
             library.add_work_listener(ocr_loop.notify)
+            document_rereads.add_work_listener(ocr_loop.notify)
 
         # The OCR loop starts once the store is reconciled, so that no page is read while its files are looked at.
         store_reconciliation.start(start_reading_pages)
@@ -105,6 +108,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
             settings=http_api_settings,
             library=library,
             page_readings=PageReadings(catalog, store),
+            document_rereads=document_rereads,
             access=access,
             ocr=ocr_engine,
             previews=HtmlPreviews(),

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from starlette.types import Lifespan
 
 from ..pillow_images import MAX_UPLOAD_BYTES
-from . import documents, pages, system, web
+from . import document_rereads, documents, pages, system, web
 from .dependencies import HttpApiSettings
 from .error_answers import add_error_answers
 from .middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware, body_limit
@@ -33,6 +33,7 @@ def build_fastapi_application(lifespan: Lifespan[FastAPI], settings: HttpApiSett
     app.include_router(system.public)
     app.include_router(system.protected)
     app.include_router(documents.router)
+    app.include_router(document_rereads.router)
     app.include_router(pages.router)
     app.include_router(web.router)
     app.mount("/static", WebUiStaticFiles(directory=settings.web_directory / "static", check_dir=False), name="static")

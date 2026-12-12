@@ -1,5 +1,5 @@
-"""The rows of the SQLite database, read into the records of documents, pages, readings and the lines of the readings'
-journal, and the summary of a document's layout written into them."""
+"""The rows of the SQLite database, read into the records of documents, pages, readings, the lines of the readings'
+journal and the re-reads of whole books, and the summary of a document's layout written into them."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...domain.document_rereads import DocumentRereadRecord
 from ...domain.documents import LayoutSummary
 from ...domain.ordering import Coverage, PageNumber
 from ...domain.reading_journal import JournalReading, ReadingChangeCause, ReadingChangeRecord
@@ -222,4 +223,18 @@ def build_page_claim(row: sqlite3.Row, *, is_reread: bool) -> PageClaim:
         rotation=row["rotation"],
         unwarp=bool(row["unwarp"]),
         is_reread=is_reread,
+    )
+
+
+def build_document_reread_record(row: sqlite3.Row) -> DocumentRereadRecord:
+    return DocumentRereadRecord(
+        id=row["id"],
+        document_id=row["document_id"],
+        restore_point_id=row["restore_point_id"],
+        engine=_read_engine_columns(row),
+        includes_kept=bool(row["includes_kept"]),
+        page_count=row["page_count"],
+        started_at=row["started_at"],
+        paused_at=row["paused_at"],
+        canceled_at=row["canceled_at"],
     )

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 MAX_DETECTED_NUMBERS = 8
 MAX_DETECTED_NUMBER_LENGTH = 32
-_MAX_IDENTIFIER_LENGTH = 64
+MAX_IDENTIFIER_LENGTH = 64
 _NOT_IDENTIFIER = re.compile(r"[^A-Za-z0-9 ._+-]")
 _UUID_BYTE_COUNT = 16
 _UUID_VERSION_SHIFT_BITS = 76
@@ -32,7 +32,7 @@ def clean_engine_identifier(declared: object) -> str | None:
     not get through."""
     if not isinstance(declared, str):
         return None
-    cleaned = _NOT_IDENTIFIER.sub("", declared).strip()[:_MAX_IDENTIFIER_LENGTH].strip()
+    cleaned = _NOT_IDENTIFIER.sub("", declared).strip()[:MAX_IDENTIFIER_LENGTH].strip()
     return cleaned or None
 
 

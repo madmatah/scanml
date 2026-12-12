@@ -14,6 +14,7 @@ from ...domain.readings import EngineIdentity
 from ...domain.records import (
     DocumentRecord,
     DocumentStats,
+    KeptState,
     PageClaim,
     PageRecord,
     ReadingFile,
@@ -119,6 +120,7 @@ def build_page_record(row: sqlite3.Row) -> PageRecord:
         placement=row["placement"],
         rank=row["rank"],
         reread=_build_reread_request(row),
+        kept=_build_kept_state(row),
     )
 
 
@@ -128,6 +130,21 @@ def _build_reread_request(row: sqlite3.Row) -> RereadRequest | None:
     if row["reread_state"] is None:
         return None
     return RereadRequest(state=RereadState(row["reread_state"]), error=row["reread_error"])
+
+
+def _build_kept_state(row: sqlite3.Row) -> KeptState | None:
+    """The kept reading's engine columns are read under aliases, since the current reading's share their names."""
+    if row["kept_reading_id"] is None:
+        return None
+    return KeptState(
+        kept_at=row["kept_at"],
+        reading_id=row["kept_reading_id"],
+        engine=EngineIdentity(
+            name=row["kept_engine_name"],
+            model=row["kept_engine_model"],
+            pipeline_version=row["kept_engine_pipeline_version"],
+        ),
+    )
 
 
 def _build_reading_engine(row: sqlite3.Row) -> EngineIdentity | None:

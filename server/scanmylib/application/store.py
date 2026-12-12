@@ -66,14 +66,14 @@ already holds raises StoreHoldsTheReading; each changes nothing. A file of the s
 through another of its names changes it. Another failure of the disk raises OSError, and may leave a part of a reading
 in its folder.
 
-Five ports share this contract, each with what its client calls: Store, for the library that receives and reads the
-pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that
-assembles a document from the text of its pages and puts back the names that its pages lost, MeasuredStore, which
-both of these extend, for the guard on a page's stored files, and PageReadingsStore, for the queries of a page's
-readings. The guard is the two functions that follow the ports,
-which are no port themselves: whoever gives a page's names to the files that the store keeps for it asks the guard
-first whether the store still keeps the scan, and each file of the reading, under the size that was recorded, and
-leaves the page as it is when it does not.
+Six ports share this contract, each with what its client calls: Store, for the library that receives and reads the
+pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that assembles
+a document from the text of its pages and puts back the names that its pages lost, MeasuredStore, which the last two
+extend, for the guard on a page's stored files, MeasuredReadingStore, which MeasuredStore and Store extend, for the
+guard on the files of a reading, and PageReadingsStore, for the queries of a page's readings. The guard is the two
+functions that follow the ports, which are no port themselves: whoever gives a page's names to the files that the store
+keeps for it asks the guard first whether the store still keeps the scan, and each file of the reading, under the size
+that was recorded, and leaves the page as it is when it does not.
 """
 
 from __future__ import annotations
@@ -126,7 +126,15 @@ class PublishedOcrOutput:
     paths_left_alone: tuple[str, ...]
 
 
-class Store(Protocol):
+class MeasuredReadingStore(Protocol):
+    def measure_reading_bytes(self, address: ReadingAddress, paths: Collection[str]) -> Mapping[str, int]: ...
+
+
+class MeasuredStore(MeasuredReadingStore, Protocol):
+    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
+
+
+class Store(MeasuredReadingStore, Protocol):
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan: ...
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
@@ -134,11 +142,6 @@ class Store(Protocol):
     def locate_reading(self, address: ReadingAddress) -> PurePath: ...
     def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
     def locate_document(self, document_id: str) -> PurePath: ...
-
-
-class MeasuredStore(Protocol):
-    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
-    def measure_reading_bytes(self, address: ReadingAddress, paths: Collection[str]) -> Mapping[str, int]: ...
 
 
 class ReconciledStore(MeasuredStore, Protocol):
@@ -194,7 +197,7 @@ def find_scan_not_as_recorded(
 
 
 def find_reading_files_not_as_recorded(
-    store: MeasuredStore, address: ReadingAddress, recorded_files: Sequence[ReadingFile]
+    store: MeasuredReadingStore, address: ReadingAddress, recorded_files: Sequence[ReadingFile]
 ) -> list[str]:
     recorded_sizes_bytes = {file.path: file.size_bytes for file in recorded_files}
     return find_files_not_as_recorded(

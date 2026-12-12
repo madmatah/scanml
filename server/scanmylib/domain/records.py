@@ -115,6 +115,14 @@ class RereadRequest:
 
 
 @dataclass(frozen=True)
+class KeptState:
+    kept_at: str
+    reading_id: str
+    #: What the engine of the kept reading declared of itself.
+    engine: EngineIdentity
+
+
+@dataclass(frozen=True)
 class PageRecord:
     id: str
     document_id: str
@@ -154,6 +162,8 @@ class PageRecord:
     #: Index of the page in the document's page list (reading order first).
     rank: int
     reread: RereadRequest | None
+    #: None unless the owner chose the page's reading.
+    kept: KeptState | None
 
     @property
     def ordering_input(self) -> PageInput:

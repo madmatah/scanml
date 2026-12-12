@@ -16,6 +16,7 @@ class ReadingChangeCause(enum.Enum):
     REREAD = "reread"
     ROTATION = "rotation"
     ADOPTION = "adoption"
+    CHOSEN_BY_OWNER = "chosen_by_owner"
 
 
 @dataclass(frozen=True)

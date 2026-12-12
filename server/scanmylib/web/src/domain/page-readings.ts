@@ -48,6 +48,8 @@ export type LengthChange =
 
 export type LengthLineName = { readonly kind: 'engine'; readonly name: string } | { readonly kind: 'day' };
 
+export type ChoiceRefusal = { readonly kind: 'other-rotation'; readonly rotation: number | null };
+
 export const currentReadingOf = (readings: readonly RecordedReading[]): RecordedReading | null => {
   return readings.find((reading) => reading.isCurrent) ?? null;
 };
@@ -61,15 +63,21 @@ export const defaultPickOf = (readings: readonly RecordedReading[]): string | nu
   return readings.findLast((reading) => !reading.isCurrent)?.id ?? null;
 };
 
-// A pick that a new load still lists, and that has not become the current reading, stays picked.
+export const canBeMadeCurrent = (reading: RecordedReading): boolean => {
+  return !reading.isCurrent && reading.matchesPageRotation;
+};
+
+export const choiceRefusalOf = (reading: RecordedReading): ChoiceRefusal | null => {
+  if (reading.isCurrent || reading.matchesPageRotation) return null;
+  return { kind: 'other-rotation', rotation: reading.rotation };
+};
+
 export const keptPickOf = (readings: readonly RecordedReading[], pickedId: string | null): string | null => {
   if (pickedId === null) return defaultPickOf(readings);
   const picked = findReading(readings, pickedId);
   return picked === null || picked.isCurrent ? defaultPickOf(readings) : picked.id;
 };
 
-// The first that applies: a reading made at another rotation is the reason it cannot be restored, which matters more
-// than what is known of its settings.
 export const readingNoteOf = (reading: RecordedReading): ReadingNote => {
   if (reading.isCurrent) return { kind: 'current' };
   if (!reading.matchesPageRotation) return { kind: 'other-rotation', rotation: reading.rotation };

@@ -10,6 +10,9 @@ import {
   TURNED_READING_ID,
 } from './page-readings.test-support.ts';
 import {
+  type ChoiceRefusal,
+  canBeMadeCurrent,
+  choiceRefusalOf,
   defaultPickOf,
   keptPickOf,
   type LengthChange,
@@ -53,6 +56,84 @@ describe('The readings of a page', () => {
         assert.equal(pickedId, null);
       });
     });
+  });
+
+  describe('The canBeMadeCurrent() function', () => {
+    const rows: { situation: string; reading: RecordedReading; rule: string; expected: boolean }[] = [
+      {
+        situation: 'When an earlier reading was made at the page’s rotation',
+        reading: sampleRecordedReading({ isCurrent: false, settings: null, isImported: true }),
+        rule: 'should let it become current, whatever is known of its settings',
+        expected: true,
+      },
+      {
+        situation: 'When an earlier reading was made before a turn of the page',
+        reading: sampleRecordedReading({ isCurrent: false, rotation: 90, matchesPageRotation: false }),
+        rule: 'should refuse it, as the api does',
+        expected: false,
+      },
+      {
+        situation: 'When the reading is already current',
+        reading: sampleRecordedReading(),
+        rule: 'should refuse it, since nothing would change',
+        expected: false,
+      },
+    ];
+
+    for (const { situation, reading, rule, expected } of rows) {
+      describe(situation, () => {
+        let isAllowed: boolean;
+        beforeEach(() => {
+          isAllowed = canBeMadeCurrent(reading);
+        });
+
+        it(rule, () => {
+          assert.equal(isAllowed, expected);
+        });
+      });
+    }
+  });
+
+  describe('The choiceRefusalOf() function', () => {
+    const rows: { situation: string; reading: RecordedReading; rule: string; expected: ChoiceRefusal | null }[] = [
+      {
+        situation: 'When an earlier reading was made at the page’s rotation',
+        reading: sampleRecordedReading({ isCurrent: false, settings: null, isImported: true }),
+        rule: 'should refuse nothing, so that the action shows',
+        expected: null,
+      },
+      {
+        situation: 'When an earlier reading was made before a turn of the page',
+        reading: sampleRecordedReading({ isCurrent: false, rotation: 90, matchesPageRotation: false }),
+        rule: 'should give its rotation as the reason, in place of an action that the api would refuse',
+        expected: { kind: 'other-rotation', rotation: 90 },
+      },
+      {
+        situation: 'When the rotation of the earlier reading is unknown',
+        reading: sampleRecordedReading({ isCurrent: false, rotation: null, matchesPageRotation: false }),
+        rule: 'should say that its rotation is unknown',
+        expected: { kind: 'other-rotation', rotation: null },
+      },
+      {
+        situation: 'When the reading is already current',
+        reading: sampleRecordedReading({ matchesPageRotation: false }),
+        rule: 'should refuse nothing, since the current reading offers no action',
+        expected: null,
+      },
+    ];
+
+    for (const { situation, reading, rule, expected } of rows) {
+      describe(situation, () => {
+        let refusal: ChoiceRefusal | null;
+        beforeEach(() => {
+          refusal = choiceRefusalOf(reading);
+        });
+
+        it(rule, () => {
+          assert.deepEqual(refusal, expected);
+        });
+      });
+    }
   });
 
   describe('The keptPickOf() function', () => {

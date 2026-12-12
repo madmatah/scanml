@@ -17,6 +17,7 @@ Command line (see server/README.md)::
 
     python -m scanmylib.devtools.fake_ocr --socket /run/scanmylib/ocr.sock --delay 1.5
     python -m scanmylib.devtools.fake_ocr --model FakeOCR-2 --pipeline-version 1
+    python -m scanmylib.devtools.fake_ocr --model FakeOCR-2 --pipeline-version 1 --text-revision 1
     python -m scanmylib.devtools.fake_ocr --fail-parses   # an engine that fails every page
     python -m scanmylib.devtools.fake_ocr --check   # health probe (compose healthcheck)
 
@@ -29,9 +30,14 @@ Its reading identity is `fake-ocr`, `FakeOCR`, `0` (name, model, pipeline
 version), declared by its health and its pages alike; `--model` and
 `--pipeline-version` give it another, to read pages under a second engine.
 
+Its text stays the same under any identity and any reading parameter: only
+its text revision changes it. Above 0 (`--text-revision 1`), one word of its
+paragraph changes and a paragraph is added, so that two readings of a page
+differ as two engines' would.
+
 Tests use `FakeOcrServer` in-process and adjust its attributes (`delay`,
 `unavailable`, `evil`, `status_body`, `fail_next`, `fails_every_parse`,
-`parses_released`, `model`, `pipeline_version`) and read `requests` / `load_requests`.
+`parses_released`, `model`, `pipeline_version`, `text_revision`) and read `requests` / `load_requests`.
 """
 
 from __future__ import annotations
@@ -69,6 +75,15 @@ DEFAULT_PIPELINE_VERSION = "0"
 _PROCESSING_FAILED_STATUS = 500
 _ACCEPTED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _FIGURE_NAME = "img_in_image_box_120_340_980_900.png"
+#: The word of the canned paragraph that a revised text changes, and the word that replaces it.
+_REVISED_WORD = ("carpenter", "joiner")
+#: The paragraph that a revised text adds, long enough for a comparison of readings to shorten it.
+_ADDED_PARAGRAPH = (
+    "The mill stood dry on its hill, its wheel still and its race choked with reeds. Every joint of its frame was "
+    "cut by hand: the posts were tenoned into the sills, the braces pegged with oak, and not one nail held the roof to "
+    "its rafters. The apprentice learned the trade by marking each joint twice before the saw touched it, a habit the "
+    "old builders kept long after the mill had stopped grinding."
+)
 _ROMAN = ((100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
 
 # A parse response is decoded JSON for the api, which takes nothing in it for granted: tests reshape it at will into
@@ -150,6 +165,15 @@ def _now() -> str:
 
 def canned_page(width: int, height: int, request_id: str | None) -> ParseResponse:
     """The parse response for an image of the given size (see the module docstring)."""
+    return _build_canned_page(width, height, request_id, is_revised=False)
+
+
+def revised_page(width: int, height: int, request_id: str | None) -> ParseResponse:
+    """The canned page with its text revised: one word of its paragraph changed, and a paragraph added."""
+    return _build_canned_page(width, height, request_id, is_revised=True)
+
+
+def _build_canned_page(width: int, height: int, request_id: str | None, *, is_revised: bool) -> ParseResponse:
     number = height % 1000
     variant = width % 10
     page_numbers: list[str] = []
@@ -164,11 +188,15 @@ def canned_page(width: int, height: int, request_id: str | None) -> ParseRespons
         page_numbers = [str(number)]
     label = " and ".join(page_numbers) or "no number"
     title = f"Chapter {number}" if number else "Preface"
+    original_word, revised_word = _REVISED_WORD
+    added_paragraphs = f"{_ADDED_PARAGRAPH}\n\n" if is_revised else ""
     markdown = (
         f"## {title}\n\n"
-        f"The carpenter measures twice and cuts once; the naïve café owner reads the résumé twice. "
+        f"The {revised_word if is_revised else original_word} measures twice and cuts once; "
+        f"the naïve café owner reads the résumé twice. "
         f"This page ({label}) was “recognized” by the ScanMyLib fake OCR engine, "
         f"for the {width}×{height} pixel image.\n\n"
+        f"{added_paragraphs}"
         f'<div style="text-align: center;"><img src="imgs/{_FIGURE_NAME}" alt="Image" width="40%" /></div>\n\n'
         f"Figure {number} — Mortise and tenon joint.\n"
     )
@@ -248,12 +276,14 @@ class FakeOcrServer:
         load_delay: float = 0.0,
         model: str = DEFAULT_MODEL,
         pipeline_version: str = DEFAULT_PIPELINE_VERSION,
+        text_revision: int = 0,
     ) -> None:
         self.socket_path = socket_path
         self.delay = delay
         self.load_delay = load_delay
         self.model = model
         self.pipeline_version = pipeline_version
+        self.text_revision = text_revision
         self.unavailable = False
         self.evil = False
         self.fails_every_parse = False
@@ -367,7 +397,8 @@ class FakeOcrServer:
     def _build_page(self, width: int, height: int, request_id: str | None) -> ParseResponse:
         if self.evil:
             return evil_page(width, height, request_id)
-        page = canned_page(width, height, request_id)
+        build_page = revised_page if self.text_revision > 0 else canned_page
+        page = build_page(width, height, request_id)
         page["engine"] = {**page["engine"], "model": self.model, "pipeline_version": self.pipeline_version}
         return page
 
@@ -520,12 +551,24 @@ def read_options(arguments: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--pipeline-version", default=DEFAULT_PIPELINE_VERSION, help="pipeline version of the reading identity"
     )
+    parser.add_argument(
+        "--text-revision",
+        type=_parse_text_revision,
+        default=0,
+        help="revision of its text: above 0, one word changes and a paragraph is added",
+    )
     parser.add_argument("--evil", action="store_true", help="return hostile markup (sanitizer demo)")
     parser.add_argument(
         "--fail-parses", action="store_true", help="answer every parse with a processing failure, the engine ready"
     )
     parser.add_argument("--check", action="store_true", help="exit 0 if a sandbox answers on --socket, else 1")
     return parser.parse_args(arguments)
+
+
+def _parse_text_revision(text: str) -> int:
+    if not text.isascii() or not text.isdigit():
+        raise argparse.ArgumentTypeError(f"not a whole number from 0 up: {text!r}")
+    return int(text)
 
 
 def build_server(options: argparse.Namespace) -> FakeOcrServer:
@@ -535,6 +578,7 @@ def build_server(options: argparse.Namespace) -> FakeOcrServer:
         load_delay=options.load_delay,
         model=options.model,
         pipeline_version=options.pipeline_version,
+        text_revision=options.text_revision,
     )
     server.evil = options.evil
     server.fails_every_parse = options.fail_parses

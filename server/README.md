@@ -118,6 +118,8 @@ generated illustration per page. It is part of the api image.
 --model NAME       model of the reading identity it declares (default FakeOCR)
 --pipeline-version VERSION
                    pipeline version of the reading identity (default 0)
+--text-revision N  revision of its text (default 0): above 0, one word changes
+                   and a paragraph is added
 --evil             return hostile markup (to see the sanitizer at work)
 --fail-parses      answer every parse with a processing failure, the engine ready
 --check            health probe: exit 0 if a sandbox answers on --socket
@@ -126,6 +128,11 @@ generated illustration per page. It is part of the api image.
 Its health and its pages declare one reading identity, `fake-ocr` (name), the
 model and the pipeline version, as the real sandbox does: give it another model
 to read pages as a second engine would.
+
+Its text does not change with its identity or the reading parameters: only
+`--text-revision` changes it. Above 0, one word of its paragraph changes and a
+paragraph of about 400 characters is added, so that two readings of a page
+differ, as a comparison of a page's readings shows them.
 
 With `--fail-parses`, it stands for an engine that fails every page: each parse
 answers `500 processing_failed` once its delay has passed, while its health
@@ -151,12 +158,13 @@ compose service `ocr-fake`: `scripts/dev-env.sh`, then `scripts/dev.sh up`
 
 To read pages under a second reading identity there, run the fake as a one-off
 container of the same service, with its settings and its isolation, in place of
-the default one:
+the default one, with a revised text so that a page read again by it differs
+from its first reading:
 
 ```sh
 scripts/dev.sh compose stop ocr-fake
 scripts/dev.sh compose run -d --rm ocr-fake \
-  python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1
+  python -m scanmylib.devtools.fake_ocr --delay 0.5 --model FakeOCR-2 --pipeline-version 1 --text-revision 1
 ```
 
 To see a re-read fail, kill the fake that runs, then run a one-off that fails

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { before, beforeEach, describe, it } from 'node:test';
 
 import frenchCatalog from '../../../../locales/fr.json' with { type: 'json' };
+import { ApiError } from '../../../application/api-errors.ts';
 import {
   CURRENT_READING_ID,
   EARLIER_READING_ID,
@@ -17,9 +18,20 @@ import { sampleEngine } from '../../../domain/reading-engines.test-support.ts';
 import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
 import type { Localization } from '../../i18next/localization.ts';
-import { choiceRefusalText, lengthLine, readingNoteText, readingTitle, settingsText } from './comparison-text.ts';
+import {
+  type ComparisonFailureText,
+  choiceRefusalText,
+  comparisonFailureText,
+  lengthLine,
+  readingNoteText,
+  readingTitle,
+  settingsText,
+} from './comparison-text.ts';
 
 const NOW = new Date(2026, 11, 12, 15);
+const NOT_FOUND = 404;
+const SERVER_ERROR = 500;
+const READING_TEXT_MISSING = 'The text of a reading of this page cannot be found in the library.';
 const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
 const SAMPLE_SETTINGS = { shouldUnwarp: true, shouldDetectOrientation: true, maxSidePixels: 4096 };
 
@@ -112,6 +124,75 @@ describe('The comparison text', () => {
 
       it('should give the reason of the reading made at another rotation alone, in place of the action', () => {
         assert.deepEqual(refusals, ['turned 90°: cannot be restored', null, null]);
+      });
+    });
+  });
+
+  describe('The comparisonFailureText() function', () => {
+    const rows: {
+      situation: string;
+      failure: unknown;
+      isPageMissing: boolean;
+      rule: string;
+      expected: ComparisonFailureText;
+    }[] = [
+      {
+        situation: 'When the page is missing',
+        failure: new ApiError(NOT_FOUND, 'page not found'),
+        isPageMissing: true,
+        rule: 'should say that the page is not found, with nothing to retry',
+        expected: {
+          title: 'Page not found',
+          message: 'This page does not exist or has been deleted.',
+          canRetry: false,
+        },
+      },
+      {
+        situation: 'When the api found no text of a reading of a page that is there',
+        failure: new ApiError(NOT_FOUND, 'the store lacks the text of this reading'),
+        isPageMissing: false,
+        rule: 'should say that the text of a reading is missing, rather than the page, and let the owner retry',
+        expected: { title: 'Could not load', message: READING_TEXT_MISSING, canRetry: true },
+      },
+      {
+        situation: 'When the api failed otherwise',
+        failure: new ApiError(SERVER_ERROR, 'the store is unavailable'),
+        isPageMissing: false,
+        rule: 'should give the api’s reason, and let the owner retry',
+        expected: {
+          title: 'Could not load',
+          message: 'An unexpected error occurred. (the store is unavailable)',
+          canRetry: true,
+        },
+      },
+    ];
+
+    for (const { situation, failure, isPageMissing, rule, expected } of rows) {
+      describe(situation, () => {
+        let text: ComparisonFailureText;
+        beforeEach(() => {
+          text = comparisonFailureText(english.i18next.t, { phase: 'failed', failure, isPageMissing });
+        });
+
+        it(rule, () => {
+          assert.deepEqual(text, expected);
+        });
+      });
+    }
+
+    describe('When the UI is in French', () => {
+      let text: ComparisonFailureText;
+      beforeEach(() => {
+        const failure = new ApiError(NOT_FOUND, 'the store lacks the text of this reading');
+        text = comparisonFailureText(french.i18next.t, { phase: 'failed', failure, isPageMissing: false });
+      });
+
+      it('should translate the missing text of a reading', () => {
+        assert.deepEqual(text, {
+          title: frenchCatalog['Could not load'],
+          message: frenchCatalog[READING_TEXT_MISSING],
+          canRetry: true,
+        });
       });
     });
   });

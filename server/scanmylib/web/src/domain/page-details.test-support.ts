@@ -37,6 +37,7 @@ export const samplePageDetails = (changes: Partial<PageDetails> = {}): PageDetai
     },
     readingEngine: sampleEngine(),
     reread: null,
+    kept: null,
     imageUrl: `/api/pages/${SAMPLE_PAGE_ID}/image`,
     markdown: 'Example text.',
     ...changes,

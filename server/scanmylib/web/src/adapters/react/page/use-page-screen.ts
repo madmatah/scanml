@@ -30,6 +30,8 @@ export interface PageScreenServices {
 
 export interface PageScreenState {
   readonly load: PageLoad;
+  // The day the screen opened, against which the kept notice's day shows its year.
+  readonly now: Date;
   readonly neighbors: PageNeighbors | null;
   readonly isBusy: boolean;
   readonly isConfirmingDelete: boolean;
@@ -42,6 +44,7 @@ export interface PageScreenState {
   readonly onRotate: (rotation: number) => void;
   readonly onExclude: (isExcluded: boolean) => void;
   readonly onReadAgain: () => void;
+  readonly onEndKeptState: () => void;
   readonly onDelete: () => void;
   readonly onDeleteClosed: (isConfirmed: boolean) => void;
   readonly onToggleFullWidth: () => void;
@@ -71,6 +74,8 @@ const actionSuccessMessage = (t: TFunction, action: PageAction): string => {
       return action.isExcluded ? t('Page excluded from the document.') : t('Page put back in the document.');
     case 'readAgain':
       return t('The text of this page will be read again.');
+    case 'endKeptState':
+      return t('Re-reads will update this page again.');
   }
 };
 
@@ -81,6 +86,7 @@ export const usePageScreen = (
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [load, setLoad] = useState<PageLoad>({ phase: 'loading' });
+  const [now] = useState(() => new Date());
   const [isBusy, setBusy] = useState(false);
   const [isConfirmingDelete, setConfirmingDelete] = useState(false);
   const [isScanFullWidth, setScanFullWidth] = useState(false);
@@ -169,6 +175,7 @@ export const usePageScreen = (
 
   return {
     load,
+    now,
     neighbors,
     isBusy,
     isConfirmingDelete,
@@ -181,6 +188,7 @@ export const usePageScreen = (
     onRotate: (rotation) => runAction({ kind: 'rotate', rotation }),
     onExclude: (isExcluded) => runAction({ kind: 'setExclusion', isExcluded }),
     onReadAgain: () => runAction({ kind: 'readAgain' }),
+    onEndKeptState: () => runAction({ kind: 'endKeptState' }),
     onDelete: () => setConfirmingDelete(true),
     onDeleteClosed: deleteClosed,
     onToggleFullWidth: () => setScanFullWidth(!isScanFullWidth),

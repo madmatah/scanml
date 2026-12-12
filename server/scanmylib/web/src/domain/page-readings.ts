@@ -36,11 +36,6 @@ export type ReadingNote =
   | { readonly kind: 'settings-unknown' }
   | { readonly kind: 'none' };
 
-export type ReadingDay =
-  | { readonly kind: 'today' }
-  | { readonly kind: 'day'; readonly date: Date; readonly isThisYear: boolean }
-  | { readonly kind: 'unknown' };
-
 export type LengthChange =
   | { readonly kind: 'longer'; readonly percent: number }
   | { readonly kind: 'shorter'; readonly percent: number }
@@ -86,15 +81,6 @@ export const readingNoteOf = (reading: RecordedReading): ReadingNote => {
   return { kind: 'none' };
 };
 
-export const readingDayOf = (createdAt: string, now: Date): ReadingDay => {
-  const date = new Date(createdAt);
-  if (Number.isNaN(date.getTime())) return { kind: 'unknown' };
-  const isThisYear = date.getFullYear() === now.getFullYear();
-  const isToday = isThisYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  return isToday ? { kind: 'today' } : { kind: 'day', date, isThisYear };
-};
-
-// The picked reading measured against the current one; nothing to measure against an empty current text.
 export const lengthChangeOf = ({ current, picked }: ReadingComparison): LengthChange | null => {
   if (current.characterCount <= 0) return null;
   const ratio = picked.characterCount / current.characterCount - 1;

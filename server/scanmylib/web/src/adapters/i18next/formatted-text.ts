@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next';
 
 import {
   byteSize,
+  calendarDayOf,
   type DateFormatting,
   elapsedTime,
   type NumberFormatting,
@@ -63,4 +64,17 @@ export const formatRelativeTime = (
 export const formatDateTime = (dates: DateFormatting, isoDate: string): string => {
   const date = new Date(isoDate);
   return Number.isNaN(date.getTime()) ? NO_VALUE : dates.formatDateTime(date);
+};
+
+// A sentence reads "The Dec 6 reading" or "on Dec 6", never "The Today reading".
+export const formatDayInSentence = (dates: DateFormatting, isoDate: string, now: Date): string => {
+  const day = calendarDayOf(isoDate, now);
+  switch (day.kind) {
+    case 'today':
+      return dates.formatDay(now, false);
+    case 'day':
+      return dates.formatDay(day.date, !day.isThisYear);
+    case 'unknown':
+      return NO_VALUE;
+  }
 };

@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import type { LoadedComparison } from '../../../application/comparison-loader.ts';
-import { isNotFound } from '../../../application/document-loader.ts';
 import type { DocumentStore } from '../../../application/document-store.ts';
 import type { PageReadingsStore } from '../../../application/page-readings-store.ts';
 import type { PageStore } from '../../../application/page-store.ts';
@@ -14,7 +13,6 @@ import { pageTitle } from '../../i18next/page-labels.ts';
 import { scanDescription } from '../page/page-text.ts';
 import { useScanLayout } from '../page/use-scan-layout.ts';
 import type { FormulaTypesetter } from '../sanitized-html/use-sanitized-html.ts';
-import { errorMessage } from '../shell/error-message.ts';
 import { ErrorState } from '../shell/error-state.tsx';
 import { LoadingState } from '../shell/loading-state.tsx';
 import { documentPath, PATHS, pagePath } from '../shell/navigation.ts';
@@ -23,6 +21,7 @@ import { useRouteId } from '../shell/use-route-id.ts';
 import {
   type ComparisonFormatting,
   choiceRefusalText,
+  comparisonFailureText,
   lengthLine,
   readingNoteText,
   readingTitle,
@@ -77,13 +76,13 @@ const ComparisonView: FC<ComparisonViewProps> = ({
     );
   }
   if (load.phase === 'failed') {
-    const isMissing = isNotFound(load.failure);
+    const failureText = comparisonFailureText(t, load);
     return (
       <section className="view comparison-view">
         <ErrorState
-          title={isMissing ? t('Page not found') : t('Could not load')}
-          message={isMissing ? t('This page does not exist or has been deleted.') : errorMessage(t, load.failure)}
-          {...(isMissing ? {} : { onRetry })}
+          title={failureText.title}
+          message={failureText.message}
+          {...(failureText.canRetry ? { onRetry } : {})}
           actions={
             <Link className="btn" to={PATHS.home}>
               {t('Back to the library')}

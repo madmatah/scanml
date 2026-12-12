@@ -414,6 +414,7 @@ def make_page_record(
         placement=None,
         rank=0,
         reread=reread,
+        kept=None,
     )
 
 

@@ -69,7 +69,7 @@ in its folder.
 Five ports share this contract, each with what its client calls: Store, for the library that receives and reads the
 pages, ReconciledStore, for the reconciliation at the start of the api, PublishedStore, for the publisher that
 assembles a document from the text of its pages and puts back the names that its pages lost, MeasuredStore, which
-both of these extend, for the guard on a page's stored files, and PageReadingsStore, for the queries of a page's
+these three extend, for the guard on a page's stored files, and PageReadingsStore, for the queries of a page's
 readings. The guard is the two functions that follow the ports,
 which are no port themselves: whoever gives a page's names to the files that the store keeps for it asks the guard
 first whether the store still keeps the scan, and each file of the reading, under the size that was recorded, and
@@ -126,7 +126,12 @@ class PublishedOcrOutput:
     paths_left_alone: tuple[str, ...]
 
 
-class Store(Protocol):
+class MeasuredStore(Protocol):
+    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
+    def measure_reading_bytes(self, address: ReadingAddress, paths: Collection[str]) -> Mapping[str, int]: ...
+
+
+class Store(MeasuredStore, Protocol):
     def write_scan(self, document_id: str, page_id: str, extension: str, encoded_scan: bytes) -> StoredScan: ...
     def write_reading(
         self, address: ReadingAddress, key: str, markdown: str, illustrations: Sequence[OutputImage], raw: RawOcrResult
@@ -134,11 +139,6 @@ class Store(Protocol):
     def locate_reading(self, address: ReadingAddress) -> PurePath: ...
     def locate_page(self, document_id: str, page_id: str) -> PurePath: ...
     def locate_document(self, document_id: str) -> PurePath: ...
-
-
-class MeasuredStore(Protocol):
-    def measure_scan_bytes(self, document_id: str, page_id: str, extension: str) -> int | None: ...
-    def measure_reading_bytes(self, address: ReadingAddress, paths: Collection[str]) -> Mapping[str, int]: ...
 
 
 class ReconciledStore(MeasuredStore, Protocol):

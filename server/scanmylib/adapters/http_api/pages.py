@@ -1,5 +1,5 @@
-"""Page routes: upload, corrections, reprocessing, the journal of its readings, its readings and their comparison,
-images."""
+"""Page routes: upload, corrections, reprocessing, the choice of its current reading, the journal of its readings, its
+readings and their comparison, images."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from ...domain.text import is_uuid
 from ..pillow_images import MAX_UPLOAD_BYTES, SCAN_MEDIA_TYPES
 from .dependencies import ServicesDep, require_auth, require_uuid
 from .reading_comparison import ComparedText, build_reading_files_url, compare_readings
-from .schemas import PagePatchBody
+from .schemas import PagePatchBody, ReadingChoiceBody
 from .serializers import (
     journal_json,
     page_json,
@@ -136,6 +136,11 @@ async def page_html(page_id: str, services: ServicesDep) -> dict[str, object]:
 @router.patch("/api/pages/{page_id}")
 async def patch_page(page_id: str, body: PagePatchBody, services: ServicesDep) -> dict[str, object]:
     return page_json(await services.library.patch_page(page_id, body.changes()))
+
+
+@router.put("/api/pages/{page_id}/current-reading")
+async def choose_page_reading(page_id: str, body: ReadingChoiceBody, services: ServicesDep) -> dict[str, object]:
+    return page_json(await services.library.choose_reading(page_id, body.reading_id))
 
 
 @router.get("/api/pages/{page_id}/journal")

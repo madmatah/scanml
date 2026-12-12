@@ -24,6 +24,7 @@ from scanmylib.domain.readings import EngineIdentity
 from scanmylib.domain.records import (
     DocumentChanges,
     DocumentRecord,
+    KeptState,
     OcrSummary,
     PageChanges,
     PageClaim,
@@ -369,6 +370,12 @@ class CompletedReread:
     page: PageRecord | None
     first_reading: ReadingRecord | None
     reread_reading: ReadingRecord | None
+
+
+@dataclass(frozen=True)
+class ChosenReading:
+    page_before: PageRecord | None
+    page: PageRecord | None
 
 
 @dataclass(frozen=True)
@@ -1118,6 +1125,60 @@ class TestTheSqliteCatalog:
 
             def test_should_say_that_it_did(self, completed_reread: CompletedReread) -> None:
                 assert completed_reread.is_changed is True
+
+    class TestTheChooseReadingMethod:
+        class TestWhenTheOwnerChoosesTheEarlierReadingOfAPageWhoseReReadWaits:
+            @pytest.fixture
+            def chosen_reading(self, tmp_path: Path) -> ChosenReading:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT)
+                    catalog.complete_reread(reread_the_next_page(catalog), LATER_READING)
+                    catalog.request_reread(NEW_PAGE_ID, LATER_MOMENT)
+                    page_before = catalog.get_page(NEW_PAGE_ID)
+                    earlier_reading = catalog.get_reading(READING_ID)
+                    if earlier_reading is None:
+                        raise LookupError(f"no reading {READING_ID}")
+                    catalog.choose_reading(NEW_PAGE_ID, earlier_reading, LATEST_MOMENT)
+                    return ChosenReading(page_before=page_before, page=catalog.get_page(NEW_PAGE_ID))
+
+            def test_should_read_the_page_as_not_kept_before_its_owner_chose_a_reading(
+                self, chosen_reading: ChosenReading
+            ) -> None:
+                page_before = chosen_reading.page_before
+                assert page_before is not None
+                assert page_before.kept is None
+
+            def test_should_make_the_chosen_reading_the_current_one_with_its_numbers_and_summary(
+                self, chosen_reading: ChosenReading
+            ) -> None:
+                page = chosen_reading.page
+                assert page is not None
+                assert (page.reading_id, page.detected_numbers, page.ocr) == (READING_ID, DETECTED_NUMBERS, OCR_SUMMARY)
+
+            def test_should_keep_the_page_on_it_under_the_moment_given_with_the_identity_of_its_engine(
+                self, chosen_reading: ChosenReading
+            ) -> None:
+                page = chosen_reading.page
+                assert page is not None
+                assert page.kept == KeptState(kept_at=LATEST_MOMENT_TEXT, reading_id=READING_ID, engine=ENGINE_IDENTITY)
+
+            def test_should_delete_its_re_read_request_so_that_no_re_read_undoes_the_choice(
+                self, chosen_reading: ChosenReading
+            ) -> None:
+                page = chosen_reading.page
+                assert page is not None
+                assert page.reread is None
+
+            def test_should_leave_the_page_read_without_error_or_attempts_under_its_generation(
+                self, chosen_reading: ChosenReading
+            ) -> None:
+                page = chosen_reading.page
+                assert page is not None
+                assert (page.status, page.error, page.attempts, page.generation) == ("done", None, 0, FIRST_GENERATION)
 
     class TestTheRecordScanMethod:
         class TestWhenAPageOfAnOlderLibraryHasNoRecordOfItsScan:

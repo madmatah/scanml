@@ -1,7 +1,8 @@
 """A page's rules: its key, the range of its numbers and of its seq, its OCR attempts, whether the OCR loop's claim on
 it is still current, and the summary of its OCR, the settings that a reading of it asks for, the orientation the
-sandbox detects among them, whether a reading was made at its current rotation, and the rotation and the moment of an
-OCR output that an older library holds."""
+sandbox detects among them, whether a reading was made at its current rotation, whether its owner may choose one of its
+readings and whether the page is still as that choice saw it, and the rotation and the moment of an OCR output that an
+older library holds."""
 
 from __future__ import annotations
 
@@ -98,3 +99,26 @@ def choose_reading_settings(claim: PageClaim, max_side_pixels: int) -> ReadingSe
 def matches_page_rotation(reading_rotation_degrees: int | None, page_rotation_degrees: int) -> bool:
     """A reading whose rotation is unknown may have been made at any rotation, so it matches none."""
     return reading_rotation_degrees is not None and reading_rotation_degrees == page_rotation_degrees
+
+
+def find_reading_choice_refusal(page: PageRecord, reading_rotation_degrees: int | None) -> str | None:
+    """A reading under way would replace the one the owner chose, and the text of a reading made at another rotation
+    would not be the text of the page as it is turned."""
+    if page.status in ("queued", "processing"):
+        return "the page is being read"
+    if page.status != "done":
+        return "the page is not read: its last reading failed"
+    if not matches_page_rotation(reading_rotation_degrees, page.rotation):
+        return "the reading was made at another rotation of the page"
+    return None
+
+
+def is_page_as_seen(page_as_seen: PageRecord, page: PageRecord) -> bool:
+    """A change of rotation, or a page queued again, takes no document's lock, so a choice of reading finds out only
+    by reading the page again whether it is still the page it checked."""
+    return (page.generation, page.status, page.rotation, page.reading_id) == (
+        page_as_seen.generation,
+        page_as_seen.status,
+        page_as_seen.rotation,
+        page_as_seen.reading_id,
+    )

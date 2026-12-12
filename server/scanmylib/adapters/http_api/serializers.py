@@ -6,7 +6,7 @@ from __future__ import annotations
 from ...application.page_readings import ComparedReadingTexts, PageReading, PageReadingText
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity, ReadingsSummary
-from ...domain.records import DocumentRecord, PageRecord, ReadingSettings, RereadRequest, RereadState
+from ...domain.records import DocumentRecord, KeptState, PageRecord, ReadingSettings, RereadRequest, RereadState
 from .reading_comparison import ComparedSide, ReadingComparison
 
 _OCR_FIELDS = ("engine", "duration_s", "at", "images", "chars")
@@ -69,9 +69,14 @@ def page_json(page: PageRecord) -> dict[str, object]:
         "ocr": {name: page.ocr.get(name) for name in _OCR_FIELDS} if done and page.ocr else None,
         "reading_engine": None if page.reading_engine is None else _engine_identity_json(page.reading_engine),
         "reread": None if page.reread is None else _reread_json(page.reread),
+        "kept": None if page.kept is None else _kept_json(page.kept),
         "thumb_url": f"/api/pages/{page.id}/thumb",
         "image_url": f"/api/pages/{page.id}/image",
     }
+
+
+def _kept_json(kept: KeptState) -> dict[str, object]:
+    return {"at": kept.kept_at, "reading_id": kept.reading_id, "engine": _engine_identity_json(kept.engine)}
 
 
 def _reread_json(request: RereadRequest) -> dict[str, object]:

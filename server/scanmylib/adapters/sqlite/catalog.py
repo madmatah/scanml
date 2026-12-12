@@ -1,5 +1,5 @@
-"""The catalog of documents, pages, readings, re-read requests and the journal of the readings, in the SQLite
-database."""
+"""The catalog of documents, pages and their kept state, readings, re-read requests and the journal of the readings, in
+the SQLite database."""
 
 from __future__ import annotations
 
@@ -50,11 +50,14 @@ _LAYOUT_COLUMNS = (
     "rank",
 )
 #: The readings and rereads tables repeat some of the pages' column names, so that only the reading's engine columns
-#: are taken, and the request's under aliases.
+#: are taken, and the kept reading's and the request's under aliases.
 _SELECT_PAGES = (
     "SELECT pages.*, readings.engine_name, readings.engine_model, readings.engine_pipeline_version,"
+    " kept.engine_name AS kept_engine_name, kept.engine_model AS kept_engine_model,"
+    " kept.engine_pipeline_version AS kept_engine_pipeline_version,"
     " rereads.state AS reread_state, rereads.error AS reread_error"
     " FROM pages LEFT JOIN readings ON readings.id = pages.reading_id"
+    " LEFT JOIN readings kept ON kept.id = pages.kept_reading_id"
     " LEFT JOIN rereads ON rereads.page_id = pages.id"
 )
 _SELECT_NEXT_QUEUED_PAGE = (
@@ -357,6 +360,22 @@ class SqliteCatalog:
             "UPDATE pages SET detected_numbers = ?, ocr = ?, reading_id = ? WHERE id = ?",
             (json.dumps(list(reading.detected_numbers)), _encode_summary(reading.summary), reading.id, page_id),
         )
+
+    def choose_reading(self, page_id: str, reading: ReadingRecord, chosen_at: datetime) -> None:
+        with self._database.transaction():
+            self._database.execute(
+                "UPDATE pages SET detected_numbers = ?, ocr = ?, reading_id = ?, kept_at = ?, kept_reading_id = ?"
+                " WHERE id = ?",
+                (
+                    json.dumps(list(reading.detected_numbers)),
+                    _encode_summary(reading.summary),
+                    reading.id,
+                    timestamps.iso(chosen_at),
+                    reading.id,
+                    page_id,
+                ),
+            )
+            self._database.execute("DELETE FROM rereads WHERE page_id = ?", (page_id,))
 
     def adopt_reading(self, page_id: str, reading: NewReading) -> None:
         with self._database.transaction():

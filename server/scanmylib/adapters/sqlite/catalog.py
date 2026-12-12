@@ -18,7 +18,7 @@ from ...application.catalog import (
     QueueCounts,
 )
 from ...domain import timestamps
-from ...domain.document_rereads import DocumentRereadRecord
+from ...domain.document_rereads import DocumentRereadRecord, RereadRequestCounts
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
@@ -383,12 +383,14 @@ class SqliteCatalog:
         )
         return build_document_reread_record(row) if row else None
 
-    def count_pending_reread_requests(self, document_reread_id: int) -> int:
-        row = self._database.one(
-            "SELECT COUNT(*) AS n FROM rereads WHERE document_reread_id = ? AND state IN ('waiting', 'reading')",
+    def count_reread_requests(self, document_reread_id: int) -> RereadRequestCounts:
+        (row,) = self._database.all(
+            "SELECT COALESCE(SUM(state IN ('waiting', 'reading')), 0) AS pending_count,"
+            " COALESCE(SUM(state = 'failed'), 0) AS failed_count"
+            " FROM rereads WHERE document_reread_id = ?",
             (document_reread_id,),
         )
-        return 0 if row is None else int(row["n"])
+        return RereadRequestCounts(pending_count=int(row["pending_count"]), failed_count=int(row["failed_count"]))
 
     def list_reading_costs(self, engine: EngineIdentity) -> list[ReadingCost]:
         rows = self._database.all(

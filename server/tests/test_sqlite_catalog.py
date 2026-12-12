@@ -24,7 +24,7 @@ from scanmylib.application.catalog import (
     NewReading,
 )
 from scanmylib.application.scan_images import ScanInfo
-from scanmylib.domain.document_rereads import DocumentRereadRecord
+from scanmylib.domain.document_rereads import DocumentRereadRecord, RereadRequestCounts
 from scanmylib.domain.documents import NewDocument
 from scanmylib.domain.pages import AttemptOutcome
 from scanmylib.domain.reading_journal import JournalReading, ReadingChange, ReadingChangeCause, ReadingChangeRecord
@@ -2208,10 +2208,10 @@ class TestTheSqliteCatalog:
             def test_should_read_none(self, reread: DocumentRereadRecord | None) -> None:
                 assert reread is None
 
-    class TestTheCountPendingRereadRequestsMethod:
+    class TestTheCountRereadRequestsMethod:
         class TestWhenItsPagesWaitAreReadOrFailed:
             @pytest.fixture
-            def pending_request_count(self, tmp_path: Path) -> int:
+            def request_counts(self, tmp_path: Path) -> RereadRequestCounts:
                 with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
                     catalog = SqliteCatalog(database)
                     add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
@@ -2224,7 +2224,23 @@ class TestTheSqliteCatalog:
                     catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, LATER_MOMENT, document_reread_id)
                     reread_the_next_page(catalog)
                     catalog.request_reread(SECOND_TIED_REREAD_PAGE_ID, LATER_MOMENT, document_reread_id)
-                    return catalog.count_pending_reread_requests(document_reread_id)
+                    return catalog.count_reread_requests(document_reread_id)
 
-            def test_should_count_those_that_wait_or_are_being_read(self, pending_request_count: int) -> None:
-                assert pending_request_count == 2
+            def test_should_count_as_pending_those_that_wait_or_are_being_read(
+                self, request_counts: RereadRequestCounts
+            ) -> None:
+                assert request_counts.pending_count == 2
+
+            def test_should_count_apart_those_that_failed(self, request_counts: RereadRequestCounts) -> None:
+                assert request_counts.failed_count == 1
+
+        class TestWhenNoneOfItsRequestsIsLeft:
+            @pytest.fixture
+            def request_counts(self, tmp_path: Path) -> RereadRequestCounts:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    return catalog.count_reread_requests(launch_a_book_reread(catalog, started_at=FIRST_MOMENT))
+
+            def test_should_count_none(self, request_counts: RereadRequestCounts) -> None:
+                assert request_counts == RereadRequestCounts(pending_count=0, failed_count=0)

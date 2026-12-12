@@ -9,14 +9,23 @@ The launch is one transaction, which touches no document, so that the book keeps
 either every page has its row in the restore point and every selected page its request, or nothing changed. A selected
 page whose request waits or is being read keeps it, its place in the line and its attempts included, and only joins the
 re-read: its request made again would put a request being read back to waiting, whose landing would then be dropped
-and the page read twice. Any other selected page gets a new request, which revives a failed one."""
+and the page read twice. Any other selected page gets a new request, which revives a failed one.
+
+While the book's latest re-read is under way, its progress follows it on the book; once it is over, nothing does, and
+the book shows its readings again."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from ..domain.document_rereads import RereadPages, derive_reread_state, select_pages_to_reread
+from ..domain.document_rereads import (
+    DocumentRereadProgress,
+    RereadPages,
+    derive_reread_state,
+    measure_reread_progress,
+    select_pages_to_reread,
+)
 from ..domain.readings import EngineIdentity
 from ..domain.records import Conflict, NotFound
 from ..domain.reread_estimates import PageCostEstimate, RereadCost, estimate_page_cost, estimate_reread_cost
@@ -113,6 +122,14 @@ class DocumentRereads:
                     self._catalog.link_reread_request(page_id, document_reread_id)
         self._work_queued()
 
+    def read_progress(self, document_id: str) -> DocumentRereadProgress | None:
+        """None when the book's latest re-read is over, or when it has none."""
+        latest_reread = self._catalog.get_latest_document_reread(document_id)
+        if latest_reread is None:
+            return None
+        progress = measure_reread_progress(latest_reread, self._catalog.count_reread_requests(latest_reread.id))
+        return progress if progress.state.is_under_way else None
+
     def _require_document(self, document_id: str) -> None:
         if self._catalog.get_document(document_id) is None:
             raise NotFound("document not found")
@@ -121,8 +138,8 @@ class DocumentRereads:
         latest_reread = self._catalog.get_latest_document_reread(document_id)
         if latest_reread is None:
             return
-        pending_request_count = self._catalog.count_pending_reread_requests(latest_reread.id)
-        if derive_reread_state(latest_reread, pending_request_count).is_under_way:
+        request_counts = self._catalog.count_reread_requests(latest_reread.id)
+        if derive_reread_state(latest_reread, request_counts.pending_count).is_under_way:
             raise Conflict("a re-read of this book is under way")
 
 

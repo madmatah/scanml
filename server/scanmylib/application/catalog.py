@@ -41,7 +41,8 @@ with their document, and a page's row of a restore point with its page. The cost
 for each reading that the identity, compared part by part, a null part matching only a null one, made in the whole
 library, whether current or not, the duration that its summary recorded, None when it recorded none, and the total size
 of its files. The sizes of a document's current readings are the total size of the files of each of its pages' current
-reading, by page id, for the pages that have one. Adopting a reading records,
+reading, by page id, for the pages that have one. The failed requests of a book re-read are those of its pages whose
+re-read failed. Adopting a reading records,
 with its files, the reading that the OCR output of a page of an older library already is, and makes it the page's
 current reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its
 summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading is recorded
@@ -73,7 +74,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from ..domain.document_rereads import DocumentRereadRecord
+from ..domain.document_rereads import DocumentRereadRecord, RereadRequestCounts
 from ..domain.documents import LayoutSummary, NewDocument
 from ..domain.ordering import Placement
 from ..domain.pages import AttemptOutcome
@@ -215,7 +216,7 @@ class DocumentRereadsCatalog(Protocol):
     def get_document(self, document_id: str) -> DocumentRecord | None: ...
     def list_pages(self, document_id: str) -> list[PageRecord]: ...
     def get_latest_document_reread(self, document_id: str) -> DocumentRereadRecord | None: ...
-    def count_pending_reread_requests(self, document_reread_id: int) -> int: ...
+    def count_reread_requests(self, document_reread_id: int) -> RereadRequestCounts: ...
     def add_restore_point(self, document_id: str, saved_at: datetime, pages: Sequence[RestorePointPage]) -> int: ...
     def add_document_reread(self, reread: NewDocumentReread) -> int: ...
     def request_reread(self, page_id: str, requested_at: datetime, document_reread_id: int | None = None) -> None: ...

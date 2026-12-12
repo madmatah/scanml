@@ -7,10 +7,13 @@ from dataclasses import replace
 import pytest
 
 from scanmylib.domain.document_rereads import (
+    DocumentRereadProgress,
     DocumentRereadRecord,
     DocumentRereadState,
+    RereadRequestCounts,
     RereadSelection,
     derive_reread_state,
+    measure_reread_progress,
     select_pages_to_reread,
 )
 from scanmylib.domain.readings import EngineIdentity, EnginePageCount
@@ -110,6 +113,9 @@ REREAD = DocumentRereadRecord(
 PAUSED_AT = "2026-10-13T14:30:00+02:00"
 CANCELED_AT = "2026-10-13T14:40:00+02:00"
 PENDING_REQUEST_COUNT = 125
+FAILED_REQUEST_COUNT = 2
+#: The pages launched less those pending: 212 - 125, the failed ones among them.
+DONE_PAGE_COUNT = 87
 
 
 def list_ids(pages: list[PageRecord]) -> tuple[str, ...]:
@@ -262,6 +268,40 @@ class TestTheDocumentRereads:
         ) -> None:
             state, expected_state = compared_states
             assert state is expected_state
+
+    class TestTheMeasureRereadProgressFunction:
+        class TestWhenPagesLandedOrFailedAndOthersWait:
+            @pytest.fixture
+            def progress(self) -> DocumentRereadProgress:
+                return measure_reread_progress(
+                    REREAD,
+                    RereadRequestCounts(pending_count=PENDING_REQUEST_COUNT, failed_count=FAILED_REQUEST_COUNT),
+                )
+
+            def test_should_count_as_done_every_page_launched_whose_request_no_longer_waits_nor_is_read_failed_included(
+                self, progress: DocumentRereadProgress
+            ) -> None:
+                assert progress.done_count == DONE_PAGE_COUNT
+
+            def test_should_count_the_failed_requests_apart(self, progress: DocumentRereadProgress) -> None:
+                assert progress.failed_count == FAILED_REQUEST_COUNT
+
+            def test_should_give_the_state_that_its_moments_and_its_pending_requests_derive(
+                self, progress: DocumentRereadProgress
+            ) -> None:
+                assert progress.state is DocumentRereadState.RUNNING
+
+        class TestWhenNoRequestIsPendingAnyMore:
+            @pytest.fixture
+            def progress(self) -> DocumentRereadProgress:
+                return measure_reread_progress(
+                    REREAD, RereadRequestCounts(pending_count=0, failed_count=FAILED_REQUEST_COUNT)
+                )
+
+            def test_should_count_every_page_launched_as_done_so_that_the_progress_ends_full_with_failures(
+                self, progress: DocumentRereadProgress
+            ) -> None:
+                assert (progress.done_count, progress.state) == (REREAD.page_count, DocumentRereadState.FINISHED)
 
     class TestTheDocumentRereadState:
         @pytest.mark.parametrize(

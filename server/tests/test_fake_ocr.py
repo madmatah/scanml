@@ -34,6 +34,7 @@ REQUEST_ID = "abc"
 FAILURE_STATUS = 400
 #: Above the bound of `wait_for`, so that a held parse never outlasts its client.
 HELD_PARSE_TIMEOUT_SECONDS = 60.0
+OTHER_IMAGE_SIZE = (321, 124)
 READING_IDENTITY_KEYS = ("name", "model", "pipeline_version")
 DEFAULT_IDENTITY = {"name": "fake-ocr", "model": "FakeOCR", "pipeline_version": "0"}
 SECOND_MODEL = "FakeOCR-2"
@@ -87,6 +88,19 @@ class FailingEngineSession:
 
 @dataclass(frozen=True)
 class HeldParse:
+    answers_while_held: list[int]
+    status_once_released: int
+
+
+@dataclass(frozen=True)
+class HeldHeight:
+    status_of_another_height: int
+    answers_while_held: list[int]
+    status_once_released: int
+
+
+@dataclass(frozen=True)
+class HeldHealth:
     answers_while_held: list[int]
     status_once_released: int
 
@@ -206,6 +220,45 @@ def hold_a_parse(fake_ocr: FakeOcrServer) -> HeldParse:
             fake_ocr.parses_released.set()
             poster.join()
     return HeldParse(answers_while_held, answer_statuses[0])
+
+
+def hold_the_parses_of_a_height(fake_ocr: FakeOcrServer) -> HeldHeight:
+    answer_statuses: list[int] = []
+    transport = httpx.HTTPTransport(uds=str(fake_ocr.socket_path))
+    with httpx.Client(transport=transport, base_url="http://ocr", timeout=HELD_PARSE_TIMEOUT_SECONDS) as sandbox:
+        fake_ocr.hold_parses_of_heights([IMAGE_SIZE[1]])
+        status_of_another_height = sandbox.post(
+            "/v1/parse", content=jpeg(*OTHER_IMAGE_SIZE), headers={"Content-Type": "image/jpeg"}
+        ).status_code
+        poster = threading.Thread(
+            target=lambda: answer_statuses.append(
+                sandbox.post("/v1/parse", content=jpeg(*IMAGE_SIZE), headers={"Content-Type": "image/jpeg"}).status_code
+            )
+        )
+        poster.start()
+        try:
+            wait_for(lambda: len(fake_ocr.requests) > 1)
+            answers_while_held = list(answer_statuses)
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+            poster.join()
+    return HeldHeight(status_of_another_height, answers_while_held, answer_statuses[0])
+
+
+def hold_the_health(fake_ocr: FakeOcrServer) -> HeldHealth:
+    answer_statuses: list[int] = []
+    transport = httpx.HTTPTransport(uds=str(fake_ocr.socket_path))
+    with httpx.Client(transport=transport, base_url="http://ocr", timeout=HELD_PARSE_TIMEOUT_SECONDS) as sandbox:
+        fake_ocr.health_released.clear()
+        prober = threading.Thread(target=lambda: answer_statuses.append(sandbox.get("/health").status_code))
+        prober.start()
+        try:
+            wait_for(lambda: fake_ocr.health_requests)
+            answers_while_held = list(answer_statuses)
+        finally:
+            fake_ocr.health_released.set()
+            prober.join()
+    return HeldHealth(answers_while_held, answer_statuses[0])
 
 
 def serve_with_its_default_identity(socket_path: Path) -> FakeOcrServer:
@@ -373,6 +426,22 @@ class TestTheFakeOcrSandbox:
             ) -> None:
                 assert failing_engine_session.engine_state_after_the_parses == "ready"
 
+        class TestWhenItsAnswersAreHeld:
+            @pytest.fixture(scope="class")
+            @classmethod
+            def held_health(cls) -> HeldHealth:
+                with (
+                    temporary_socket_directory() as socket_directory,
+                    serving_fake_ocr(locate_socket(socket_directory)) as fake_ocr,
+                ):
+                    return hold_the_health(fake_ocr)
+
+            def test_should_answer_none_until_they_are_released(self, held_health: HeldHealth) -> None:
+                assert held_health.answers_while_held == []
+
+            def test_should_answer_once_released(self, held_health: HeldHealth) -> None:
+                assert held_health.status_once_released == 200
+
     class TestWhenItsReadingIdentityIsChosen:
         @pytest.fixture(
             scope="class",
@@ -518,6 +587,27 @@ class TestTheFakeOcrSandbox:
 
             def test_should_answer_the_failure_with_its_status_once_released(self, held_parse: HeldParse) -> None:
                 assert held_parse.status_once_released == FAILURE_STATUS
+
+        class TestWhenTheParsesOfAHeightAreHeld:
+            @pytest.fixture(scope="class")
+            @classmethod
+            def held_height(cls) -> HeldHeight:
+                with (
+                    temporary_socket_directory() as socket_directory,
+                    serving_fake_ocr(locate_socket(socket_directory)) as fake_ocr,
+                ):
+                    return hold_the_parses_of_a_height(fake_ocr)
+
+            def test_should_answer_a_parse_of_another_height(self, held_height: HeldHeight) -> None:
+                assert held_height.status_of_another_height == 200
+
+            def test_should_answer_none_of_that_height_until_it_is_no_longer_held(
+                self, held_height: HeldHeight
+            ) -> None:
+                assert held_height.answers_while_held == []
+
+            def test_should_answer_the_page_once_its_height_is_no_longer_held(self, held_height: HeldHeight) -> None:
+                assert held_height.status_once_released == 200
 
     class TestTheUnloadRoute:
         class TestWhenTheEngineIsLoaded:

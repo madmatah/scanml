@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,8 +22,10 @@ from support import (
     Answer,
     capture_answer,
     create_document,
+    has_pending_reread,
     new_id,
     page_image,
+    read_until,
     running_api,
     upload,
     wait_for,
@@ -47,6 +50,10 @@ PAGE_NUMBERS_IN_UPLOAD_ORDER = (4, 2, 5, 1, 3)
 HELD_OWN_REREAD_PAGE_NUMBER = 2
 WAITING_OWN_REREAD_PAGE_NUMBER = 3
 LAUNCHED_PAGE_NUMBER = 1
+JOINED_PAGE_NUMBERS = (HELD_OWN_REREAD_PAGE_NUMBER, WAITING_OWN_REREAD_PAGE_NUMBER)
+FOLLOWED_PAGE_NUMBERS = (1, 2, 3, 4, 5)
+FAILING_PAGE_NUMBER = 1
+LAST_PAGE_NUMBER = 5
 HEALTH_THAT_NAMES_NO_ENGINE = json.dumps({"status": "ok", "engine": {"state": "ready"}}).encode()
 PAGE_STATE_QUERY = (
     "SELECT id, reading_id, rotation, manual_number, excluded, position, kept_at, kept_reading_id"
@@ -168,6 +175,20 @@ def read_current_reading_sizes(settings: Settings, document_id: str) -> dict[obj
 
 def read_reading_sizes_of_the_model(settings: Settings, model: str) -> list[int]:
     return [int(str(row[0])) for row in read_database_rows(settings, READING_SIZES_OF_A_MODEL_QUERY, (model,))]
+
+
+def read_started_at(settings: Settings, document_id: str) -> object:
+    ((started_at,),) = read_database_rows(
+        settings, "SELECT started_at FROM document_rereads WHERE document_id = ?", (document_id,)
+    )
+    return started_at
+
+
+def read_until_done(client: TestClient, document_id: str, done_count: int) -> dict[str, Any]:
+    return read_until(
+        lambda: read_document(client, document_id),
+        lambda document: document["reread"] is not None and document["reread"]["done_count"] == done_count,
+    )
 
 
 def read_document_reread_ids(settings: Settings, document_id: str) -> list[object]:
@@ -316,6 +337,7 @@ class RereadJoinedByOwnRequests:
     page_ids: dict[int, str]
     requests_before: dict[object, tuple[object, ...]]
     requests_once_launched: dict[object, tuple[object, ...]]
+    reread_once_the_joined_pages_landed: dict[str, Any] | None
     document_reread_ids: list[object]
     heights_read_once_released: list[int]
 
@@ -336,15 +358,102 @@ def reread_joined_by_own_requests(tmp_path_factory: pytest.TempPathFactory) -> R
             requests_before = read_requests(api.settings)
             launch(client, document_id, SECOND_ENGINE_JSON)
             requests_once_launched = read_requests(api.settings)
+            fake_ocr.hold_parses_of_heights([measure_page_height(LAUNCHED_PAGE_NUMBER)])
+            fake_ocr.parses_released.set()
+            reread_once_the_joined_pages_landed = read_until_done(client, document_id, len(JOINED_PAGE_NUMBERS))[
+                "reread"
+            ]
         finally:
             fake_ocr.parses_released.set()
+            fake_ocr.hold_parses_of_heights([])
         wait_until_processed(client, document_id)
         return RereadJoinedByOwnRequests(
             page_ids=page_ids,
             requests_before=requests_before,
             requests_once_launched=requests_once_launched,
+            reread_once_the_joined_pages_landed=reread_once_the_joined_pages_landed,
             document_reread_ids=read_document_reread_ids(api.settings, document_id),
             heights_read_once_released=list_request_heights(fake_ocr, after=reading_count_before),
+        )
+
+
+@dataclass(frozen=True)
+class BookReadWhileItsLastPageLands:
+    document: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def book_read_while_its_last_page_lands(tmp_path_factory: pytest.TempPathFactory) -> BookReadWhileItsLastPageLands:
+    """The book is read while the answer of the sandbox's health is held, and its last page lands meanwhile."""
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(client, document_id, number)
+        switch_to_the_second_engine(fake_ocr)
+        fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[-1])])
+        try:
+            launch(client, document_id, SECOND_ENGINE_JSON)
+            read_until_done(client, document_id, len(BOOK_PAGE_NUMBERS) - 1)
+            health_request_count = fake_ocr.health_requests
+            fake_ocr.health_released.clear()
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                reading = executor.submit(read_document, client, document_id)
+                wait_for(lambda: fake_ocr.health_requests > health_request_count)
+                fake_ocr.hold_parses_of_heights([])
+                wait_for(lambda: read_requests(api.settings) == {})
+                fake_ocr.health_released.set()
+                document = reading.result()
+        finally:
+            fake_ocr.health_released.set()
+            fake_ocr.hold_parses_of_heights([])
+        return BookReadWhileItsLastPageLands(document=document)
+
+
+def count_pending_pages(document: dict[str, Any]) -> int:
+    return sum(1 for page in document["pages"] if has_pending_reread(page))
+
+
+def count_pending_pages_of_the_reread(document: dict[str, Any]) -> int:
+    reread = document["reread"]
+    return 0 if reread is None else reread["page_count"] - reread["done_count"]
+
+
+@dataclass(frozen=True)
+class FollowedReread:
+    reread_id: object
+    started_at: object
+    reread_once_launched: dict[str, Any] | None
+    reread_while_the_last_page_is_read: dict[str, Any] | None
+    failing_page_while_the_last_page_is_read: dict[str, Any]
+    reread_once_over: dict[str, Any] | None
+
+
+@pytest.fixture(scope="module")
+def followed_reread(tmp_path_factory: pytest.TempPathFactory) -> FollowedReread:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        page_ids = {number: upload_and_read(client, document_id, number) for number in FOLLOWED_PAGE_NUMBERS}
+        switch_to_the_second_engine(fake_ocr)
+        fake_ocr.fail_next(REFUSAL_STATUS)
+        fake_ocr.hold_parses_of_heights([measure_page_height(FAILING_PAGE_NUMBER)])
+        try:
+            reread_once_launched = launch(client, document_id, SECOND_ENGINE_JSON).body["reread"]
+            fake_ocr.hold_parses_of_heights([measure_page_height(LAST_PAGE_NUMBER)])
+            document = read_until_done(client, document_id, len(FOLLOWED_PAGE_NUMBERS) - 1)
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        failing_page_id = page_ids[FAILING_PAGE_NUMBER]
+        return FollowedReread(
+            reread_id=read_document_reread_ids(api.settings, document_id)[0],
+            started_at=read_started_at(api.settings, document_id),
+            reread_once_launched=reread_once_launched,
+            reread_while_the_last_page_is_read=document["reread"],
+            failing_page_while_the_last_page_is_read=next(
+                page for page in document["pages"] if page["id"] == failing_page_id
+            ),
+            reread_once_over=wait_until_processed(client, document_id)["reread"],
         )
 
 
@@ -603,6 +712,46 @@ class TestABookReRead:
                 for number in (STALE_PAGE_NUMBER, EXCLUDED_PAGE_NUMBER, DUPLICATED_PAGE_NUMBER, DUPLICATED_PAGE_NUMBER)
             )
 
+    class TestWhenItIsFollowedOnItsBook:
+        def test_should_give_with_the_book_its_state_its_engine_its_pages_and_the_moment_of_its_launch(
+            self, followed_reread: FollowedReread
+        ) -> None:
+            assert followed_reread.reread_once_launched == {
+                "id": followed_reread.reread_id,
+                "state": "running",
+                "engine": SECOND_ENGINE_JSON,
+                "page_count": len(FOLLOWED_PAGE_NUMBERS),
+                "done_count": 0,
+                "failed_count": 0,
+                "started_at": followed_reread.started_at,
+            }
+
+        class TestWhenAPageFailedAndTheLastOneIsBeingRead:
+            def test_should_count_as_done_every_page_but_the_one_being_read_the_failed_one_included(
+                self, followed_reread: FollowedReread
+            ) -> None:
+                reread = followed_reread.reread_while_the_last_page_is_read
+                assert reread is not None and reread["done_count"] == len(FOLLOWED_PAGE_NUMBERS) - 1
+
+            def test_should_count_the_failed_page(self, followed_reread: FollowedReread) -> None:
+                reread = followed_reread.reread_while_the_last_page_is_read
+                assert reread is not None and reread["failed_count"] == 1
+
+            def test_should_leave_the_failed_page_its_reading(self, followed_reread: FollowedReread) -> None:
+                page = followed_reread.failing_page_while_the_last_page_is_read
+                assert (page["reading_engine"], page["reread"]["state"]) == (FIRST_ENGINE_JSON, "failed")
+
+        class TestWhenItIsOver:
+            def test_should_give_it_no_more_with_the_book(self, followed_reread: FollowedReread) -> None:
+                assert followed_reread.reread_once_over is None
+
+        class TestWhenItsLastPageLandsWhileTheBookIsRead:
+            def test_should_give_the_pages_and_the_progress_as_they_were_at_one_moment(
+                self, book_read_while_its_last_page_lands: BookReadWhileItsLastPageLands
+            ) -> None:
+                document = book_read_while_its_last_page_lands.document
+                assert count_pending_pages(document) == count_pending_pages_of_the_reread(document)
+
     class TestWhenItIsOver:
         def test_should_give_each_re_read_page_its_new_reading(self, launched_reread: LaunchedReread) -> None:
             page_ids = launched_reread.page_ids
@@ -656,6 +805,15 @@ class TestABookReRead:
                 page_id: (*reread_joined_by_own_requests.requests_before[page_id][:2], document_reread_id)
                 for page_id in joined_page_ids
             }
+
+        def test_should_count_each_of_them_once_among_the_pages_launched_and_once_among_those_done(
+            self, reread_joined_by_own_requests: RereadJoinedByOwnRequests
+        ) -> None:
+            reread = reread_joined_by_own_requests.reread_once_the_joined_pages_landed
+            assert reread is not None and (reread["page_count"], reread["done_count"]) == (
+                len(BOOK_PAGE_NUMBERS),
+                len(JOINED_PAGE_NUMBERS),
+            )
 
         def test_should_read_each_page_once_the_one_being_read_then_the_one_waiting_in_its_place_then_the_others(
             self, reread_joined_by_own_requests: RereadJoinedByOwnRequests

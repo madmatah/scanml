@@ -1,11 +1,12 @@
 """JSON shapes of the Document and Page objects, of a page's journal, of its readings and of their comparison, and of
-the preview of a book's re-read (docs/API.md)."""
+the preview and the progress of a book's re-read (docs/API.md)."""
 
 from __future__ import annotations
 
 from ...application.document_readings import DocumentReadings
 from ...application.document_rereads import RereadPreview, RereadPreviewGroup
 from ...application.page_readings import ComparedReadingTexts, PageReading, PageReadingText
+from ...domain.document_rereads import DocumentRereadProgress
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity
 from ...domain.records import DocumentRecord, KeptState, PageRecord, ReadingSettings, RereadRequest, RereadState
@@ -160,6 +161,19 @@ def readings_json(readings: DocumentReadings) -> dict[str, object]:
         ],
         "stale_pages": summary.stale_page_count,
         "rereadable_pages": readings.rereadable_page_count,
+    }
+
+
+def document_reread_json(progress: DocumentRereadProgress) -> dict[str, object]:
+    reread = progress.reread
+    return {
+        "id": reread.id,
+        "state": progress.state.value,
+        "engine": _engine_identity_json(reread.engine),
+        "page_count": reread.page_count,
+        "done_count": progress.done_count,
+        "failed_count": progress.failed_count,
+        "started_at": reread.started_at,
     }
 
 

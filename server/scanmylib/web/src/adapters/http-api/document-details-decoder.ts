@@ -47,6 +47,7 @@ const readPageSummary = (page: ResponseFields): PageSummary => {
     thumbnailUrl: page.apiPath('thumb_url'),
     readAt: page.nullableObject('ocr')?.nullableString('at') ?? null,
     readingEngine: readNullableEngineIdentity(page, 'reading_engine'),
+    isKept: page.nullableObject('kept') !== null,
   };
 };
 

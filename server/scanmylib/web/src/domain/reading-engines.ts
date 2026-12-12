@@ -56,7 +56,7 @@ export const engineNameOf = (engine: EngineIdentity): EngineName | null => {
   return { family, version };
 };
 
-const shownNameOf = (engine: EngineIdentity): string | null => {
+export const shownNameOf = (engine: EngineIdentity): string | null => {
   const name = engineNameOf(engine);
   if (name === null) return null;
   return name.version === null ? name.family : `${name.family} ${name.version}`;

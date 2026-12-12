@@ -5,6 +5,7 @@ import type { SessionServer } from '../../application/session.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../domain/document-details.ts';
 import type { DocumentSummary } from '../../domain/document-summary.ts';
 import type { PageDetails } from '../../domain/page-details.ts';
+import type { ReadingComparison, RecordedReading } from '../../domain/page-readings.ts';
 import type { PairingDetails } from '../../domain/pairing-details.ts';
 import type { ServerStatus } from '../../domain/server-status.ts';
 import { createApiClient, type Fetch } from './api-client.ts';
@@ -22,6 +23,8 @@ interface Exchange {
 const TOKEN = 'a-token';
 const DOCUMENT_ID = '95bbeb79-4351-432f-a53c-d3658892ff50';
 const PAGE_ID = 'de215798-031a-4b20-a867-49c12e3baabe';
+const READING_ID = '3f5e2a10-6c1d-4b7e-9a2f-1c8d0e4b6a21';
+const EARLIER_READING_ID = '8b2c4d6e-1f3a-4c5b-8d7e-9f0a1b2c3d4e';
 const NO_CONTENT = 204;
 const OK = 200;
 const ACCEPTED = 202;
@@ -80,6 +83,27 @@ const documentBody = (): Record<string, unknown> => {
     stats: { pages: 1, done: 1, queued: 0, processing: 0, error: 0, excluded: 0, duplicates: 0 },
     coverage: { ranges: [[11, 11]], label: '11', gaps: [], min: 11, max: 11, unnumbered: 0 },
     cover_thumb_url: null,
+  };
+};
+
+const readingBody = (): Record<string, unknown> => {
+  return {
+    id: READING_ID,
+    created_at: '2026-12-12T12:00:00+00:00',
+    engine: { name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipeline_version: 'v1.8' },
+    rotation: 0,
+    settings: { unwarp: true, detect_orientation: true, max_side_pixels: 4096 },
+    current: true,
+    imported: false,
+    matches_page_rotation: true,
+  };
+};
+
+const comparisonBody = (): Record<string, unknown> => {
+  return {
+    current: { reading_id: READING_ID, html: '<p>The <ins>joiner</ins> measures.</p>', characters: 20 },
+    picked: { reading_id: EARLIER_READING_ID, html: '<p>The <del>carpenter</del> measures.</p>', characters: 23 },
+    is_marked: true,
   };
 };
 
@@ -767,6 +791,77 @@ describe('The api client', () => {
           })),
           [{ request: `DELETE /api/pages/${PAGE_ID}`, guard: '1' }],
         );
+      });
+    });
+  });
+
+  describe('The listReadings() call', () => {
+    describe('When the api answers the readings of the page', () => {
+      const screen = new AbortController();
+      let sent: Exchange;
+      let readings: RecordedReading[];
+      beforeEach(async () => {
+        sent = exchange(() => jsonResponse(OK, { page_id: PAGE_ID, readings: [readingBody()] }));
+        readings = await createApiClient(sent.fetchFromApi, ignoreUnauthorized).listReadings(PAGE_ID, screen.signal);
+      });
+
+      it('should ask for the readings of the page, with the signal of the screen', () => {
+        assert.deepEqual(
+          sent.requests.map(({ path, init }) => ({ request: `${init.method} ${path}`, signal: init.signal })),
+          [{ request: `GET /api/pages/${PAGE_ID}/readings`, signal: screen.signal }],
+        );
+      });
+
+      it('should give the decoded readings', () => {
+        assert.deepEqual(
+          readings.map(({ id, isCurrent }) => ({ id, isCurrent })),
+          [{ id: READING_ID, isCurrent: true }],
+        );
+      });
+    });
+  });
+
+  describe('The readComparison() call', () => {
+    describe('When the api answers the comparison of a reading with the current one', () => {
+      const screen = new AbortController();
+      let sent: Exchange;
+      let comparison: ReadingComparison;
+      beforeEach(async () => {
+        sent = exchange(() => jsonResponse(OK, comparisonBody()));
+        comparison = await createApiClient(sent.fetchFromApi, ignoreUnauthorized).readComparison(
+          PAGE_ID,
+          READING_ID,
+          screen.signal,
+        );
+      });
+
+      it('should ask for the comparison of that reading, with the signal of the screen', () => {
+        assert.deepEqual(
+          sent.requests.map(({ path, init }) => ({ request: `${init.method} ${path}`, signal: init.signal })),
+          [{ request: `GET /api/pages/${PAGE_ID}/readings/${READING_ID}/comparison`, signal: screen.signal }],
+        );
+      });
+
+      it('should give the marked HTML of both sides as the api wrote it', () => {
+        assert.deepEqual(
+          [comparison.current.sanitizedHtml, comparison.picked.sanitizedHtml],
+          ['<p>The <ins>joiner</ins> measures.</p>', '<p>The <del>carpenter</del> measures.</p>'],
+        );
+      });
+    });
+
+    describe('When the page has no current reading', () => {
+      let act: () => Promise<ReadingComparison>;
+      beforeEach(() => {
+        const client = createApiClient(
+          exchange(() => jsonResponse(CONFLICT, { detail: 'the page has no current reading' })).fetchFromApi,
+          ignoreUnauthorized,
+        );
+        act = () => client.readComparison(PAGE_ID, READING_ID, new AbortController().signal);
+      });
+
+      it('should fail with the status and the detail of the api', async () => {
+        await assert.rejects(act(), { name: 'ApiError', status: CONFLICT, detail: 'the page has no current reading' });
       });
     });
   });

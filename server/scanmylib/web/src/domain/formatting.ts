@@ -60,6 +60,7 @@ export type ElapsedTime =
 
 export interface DateFormatting {
   readonly formatDateTime: (date: Date) => string;
+  readonly formatDay: (date: Date, includesYear: boolean) => string;
   readonly formatRelativeTime: (amount: number, unit: RelativeTimeUnit) => string;
 }
 
@@ -84,9 +85,12 @@ export const elapsedTime = (dateMilliseconds: number, nowMilliseconds: number): 
 
 export const createDateFormatting = (locale: string): DateFormatting => {
   const dateTimes = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const days = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+  const daysWithYear = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' });
   const relativeTimes = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   return {
     formatDateTime: (date) => dateTimes.format(date),
+    formatDay: (date, includesYear) => (includesYear ? daysWithYear : days).format(date),
     formatRelativeTime: (amount, unit) => relativeTimes.format(amount, unit),
   };
 };

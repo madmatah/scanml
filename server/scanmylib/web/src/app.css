@@ -2638,6 +2638,136 @@ textarea.input {
   font-size: 0.9rem;
 }
 
+/* Comparing a page's readings */
+
+.timeline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.timeline-entry {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 11rem;
+  height: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+button.timeline-entry {
+  cursor: pointer;
+}
+
+button.timeline-entry:hover {
+  border-color: var(--border-strong);
+}
+
+.timeline-entry b {
+  font-size: 0.9rem;
+}
+
+.timeline-entry.is-current {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.timeline-entry.is-selected {
+  border-color: var(--info);
+  box-shadow: inset 0 0 0 1px var(--info);
+}
+
+/* A reading made at another rotation of the page cannot be restored. */
+.timeline-entry.is-off:not(.is-selected) {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.compare[aria-busy="true"] .compare-pane:last-child {
+  opacity: 0.6;
+}
+
+.compare-pane {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+}
+
+.compare-pane-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.compare-pane-title .pane-title {
+  font-size: 0.95rem;
+}
+
+.compare-pane .scan-viewport {
+  border-radius: var(--radius-sm);
+}
+
+.compare-pane .state {
+  padding-block: var(--space-5);
+}
+
+.reading-settings {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.compared-text {
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.compared-text del {
+  background: var(--danger-soft);
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
+.compared-text ins {
+  background: var(--ok-soft);
+  color: var(--ok);
+  text-decoration: none;
+}
+
+.compared-text .hidden-characters {
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+}
+
+.compare-hint {
+  margin: var(--space-3) 0 0;
+}
+
+@media (max-width: 860px) {
+  .compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* 8. Reading -------------------------------------------------------------- */
 
 /* The whole document, in a column of comfortable line length. */

@@ -25,7 +25,7 @@ import { errorMessage } from '../shell/error-message.ts';
 import { ErrorState } from '../shell/error-state.tsx';
 import { Icon, type IconName } from '../shell/icon.tsx';
 import { LoadingState } from '../shell/loading-state.tsx';
-import { documentPath, PATHS, pagePath } from '../shell/navigation.ts';
+import { comparisonPath, documentPath, PATHS, pagePath } from '../shell/navigation.ts';
 import type { Toasts } from '../shell/toasts.ts';
 import { useRouteId } from '../shell/use-route-id.ts';
 import { buildRereadNotice, detailRows, numberHelp } from './page-text.ts';
@@ -415,6 +415,12 @@ const PageToolbar: FC<PageToolbarProps> = ({
           </span>
           <span className="label-short">{page.isExcluded ? t('Put back') : t('Exclude')}</span>
         </ActionButton>
+        {page.readingEngine !== null && (
+          <Link className="btn" to={comparisonPath(page.id)}>
+            <Icon name="columns" />
+            {t('Compare readings')}
+          </Link>
+        )}
         <ActionButton className="btn" isUnavailable={isBusy || hasPendingReading(page)} onActivate={onReadAgain}>
           <Icon name="refresh" />
           {t('Read the text again')}

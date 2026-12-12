@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
 import {
+  createDateFormatting,
   createNumberFormatting,
   type ElapsedTime,
   elapsedTime,
@@ -37,6 +38,32 @@ describe('The formatting', () => {
 
       it('should write the number as Intl does for French', () => {
         assert.equal(text, frenchIntegers.format(number));
+      });
+    });
+  });
+
+  describe('The formatDay() function of a date formatting', () => {
+    const date = new Date('2025-10-12T12:00:00+00:00');
+
+    describe('When the year goes without saying', () => {
+      let text: string;
+      beforeEach(() => {
+        text = createDateFormatting(ENGLISH_LOCALE).formatDay(date, false);
+      });
+
+      it('should give the day and the short month alone', () => {
+        assert.equal(text, 'Oct 12');
+      });
+    });
+
+    describe('When the year is needed', () => {
+      let text: string;
+      beforeEach(() => {
+        text = createDateFormatting(ENGLISH_LOCALE).formatDay(date, true);
+      });
+
+      it('should add the year', () => {
+        assert.equal(text, 'Oct 12, 2025');
       });
     });
   });

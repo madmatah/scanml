@@ -1,6 +1,6 @@
 export const PATHS = { home: '/', login: '/login', pairing: '/pairing' } as const;
 
-export type RouteName = 'home' | 'document' | 'reader' | 'page' | 'pairing' | 'login' | 'unknown';
+export type RouteName = 'home' | 'document' | 'reader' | 'page' | 'comparison' | 'pairing' | 'login' | 'unknown';
 
 export type Section = 'library' | 'pairing';
 
@@ -27,6 +27,10 @@ export const pagePath = (pageId: string): string => {
   return `/pages/${pageId}`;
 };
 
+export const comparisonPath = (pageId: string): string => {
+  return `/pages/${pageId}/readings`;
+};
+
 export const idOfAddress = (segment: string | undefined): string | null => {
   return segment !== undefined && UUID.test(segment) ? segment.toLowerCase() : null;
 };
@@ -37,6 +41,7 @@ const isRouteName = (name: string): name is RouteName => {
     name === 'document' ||
     name === 'reader' ||
     name === 'page' ||
+    name === 'comparison' ||
     name === 'pairing' ||
     name === 'login' ||
     name === 'unknown'
@@ -51,7 +56,7 @@ export interface AddressIds {
 export const routeNameOf = (matchedId: string, { documentId, pageId }: AddressIds): RouteName => {
   if (!isRouteName(matchedId)) return 'unknown';
   if ((matchedId === 'document' || matchedId === 'reader') && idOfAddress(documentId) === null) return 'unknown';
-  if (matchedId === 'page' && idOfAddress(pageId) === null) return 'unknown';
+  if ((matchedId === 'page' || matchedId === 'comparison') && idOfAddress(pageId) === null) return 'unknown';
   return matchedId;
 };
 
@@ -112,6 +117,7 @@ export const sectionOf = (route: RouteName): Section | null => {
     case 'document':
     case 'reader':
     case 'page':
+    case 'comparison':
       return 'library';
     case 'pairing':
       return 'pairing';

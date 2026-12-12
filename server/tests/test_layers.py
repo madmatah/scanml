@@ -58,6 +58,7 @@ DOMAIN_ALLOWLIST = frozenset(
         "collections.abc",
         "dataclasses",
         "datetime",
+        "difflib",
         "enum",
         "itertools",
         "json",

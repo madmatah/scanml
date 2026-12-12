@@ -78,6 +78,10 @@ _SELECT_READING_CHANGES = (
     " JOIN readings t ON t.id = c.to_reading_id"
     " WHERE c.page_id = ? ORDER BY c.id"
 )
+_SELECT_PAGE_READINGS = (
+    "SELECT r.*, EXISTS (SELECT 1 FROM reading_changes c WHERE c.to_reading_id = r.id AND c.cause = ?)"
+    " AS is_imported FROM readings r WHERE r.page_id = ?"
+)
 
 
 def _encode_summary(summary: OcrSummary | None) -> str | None:
@@ -413,9 +417,7 @@ class SqliteCatalog:
 
     def list_page_readings(self, page_id: str) -> list[ListedReading]:
         rows = self._database.all(
-            "SELECT r.*, EXISTS (SELECT 1 FROM reading_changes c WHERE c.to_reading_id = r.id AND c.cause = ?)"
-            " AS is_imported FROM readings r WHERE r.page_id = ? ORDER BY r.created_ts, r.id",
-            (ReadingChangeCause.ADOPTION.value, page_id),
+            f"{_SELECT_PAGE_READINGS} ORDER BY r.created_ts, r.id", (ReadingChangeCause.ADOPTION.value, page_id)
         )
         file_rows = self._database.all(
             "SELECT f.reading_id, f.path, f.sha256, f.size_bytes FROM reading_files f"
@@ -431,6 +433,17 @@ class SqliteCatalog:
             )
             for row in rows
         ]
+
+    def get_page_reading(self, page_id: str, reading_id: str) -> ListedReading | None:
+        row = self._database.one(
+            f"{_SELECT_PAGE_READINGS} AND r.id = ?", (ReadingChangeCause.ADOPTION.value, page_id, reading_id)
+        )
+        if row is None:
+            return None
+        file_rows = self._database.all(
+            "SELECT path, sha256, size_bytes FROM reading_files WHERE reading_id = ? ORDER BY path", (reading_id,)
+        )
+        return ListedReading(reading=build_reading_record(row, file_rows), is_imported=bool(row["is_imported"]))
 
     def record_reading_change(self, change: ReadingChange) -> None:
         self._database.execute(

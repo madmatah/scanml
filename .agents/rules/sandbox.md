@@ -11,6 +11,7 @@ paths:
   - "server/scanmylib/adapters/ocr_sandbox/**"
   - "server/scanmylib/adapters/pillow_images.py"
   - "server/scanmylib/adapters/http_api/preview.py"
+  - "server/scanmylib/adapters/http_api/reading_comparison.py"
   - "server/scanmylib/domain/assemble.py"
   - "server/scanmylib/devtools/**"
   - "android/app/src/main/AndroidManifest.xml"

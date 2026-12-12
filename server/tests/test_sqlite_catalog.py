@@ -295,6 +295,37 @@ def read_a_page_then_read_it_again_with_another_page_read_between(catalog: Sqlit
     catalog.record_reading_change(REREAD_READING_CHANGE)
 
 
+def import_a_reading_then_read_its_page_again_and_read_another_page(database: Database) -> None:
+    imported_reading = replace(NEW_READING, id=UNKNOWN_READING_ID, settings=None)
+    insert_document(database, DOCUMENT_ID, updated_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS)
+    insert_page(
+        database,
+        DOCUMENT_ID,
+        NEW_PAGE_ID,
+        status="queued",
+        rank=0,
+        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
+    )
+    catalog = SqliteCatalog(database)
+    catalog.adopt_reading(NEW_PAGE_ID, imported_reading)
+    catalog.record_reading_change(
+        replace(FIRST_READING_CHANGE, to_reading_id=imported_reading.id, cause=ReadingChangeCause.ADOPTION)
+    )
+    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
+    catalog.record_reading_change(
+        replace(REREAD_READING_CHANGE, from_reading_id=imported_reading.id, cause=ReadingChangeCause.REREAD)
+    )
+    insert_page(
+        database,
+        DOCUMENT_ID,
+        KEPT_PAGE_ID,
+        status="queued",
+        rank=1,
+        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
+    )
+    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
+
+
 def count_reading_changes(database: Database) -> int:
     row = database.one("SELECT COUNT(*) AS line_count FROM reading_changes")
     return 0 if row is None else int(row["line_count"])
@@ -388,6 +419,13 @@ class RemovedPageWithAJournal:
 class ListedPageReadings:
     listed: list[ListedReading]
     read_alone: list[ReadingRecord | None]
+
+
+@dataclass(frozen=True)
+class GottenPageReadings:
+    gotten: list[ListedReading | None]
+    listed: list[ListedReading]
+    of_another_page: ListedReading | None
 
 
 @dataclass(frozen=True)
@@ -1378,42 +1416,12 @@ class TestTheSqliteCatalog:
         class TestWhenAPageImportedAReadingThenWasReadAgainAndAnotherPageWasRead:
             @pytest.fixture
             def page_readings(self, tmp_path: Path) -> ListedPageReadings:
-                imported_reading = replace(NEW_READING, id=UNKNOWN_READING_ID, settings=None)
                 with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
-                    insert_document(database, DOCUMENT_ID, updated_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS)
-                    insert_page(
-                        database,
-                        DOCUMENT_ID,
-                        NEW_PAGE_ID,
-                        status="queued",
-                        rank=0,
-                        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
-                    )
+                    import_a_reading_then_read_its_page_again_and_read_another_page(database)
                     catalog = SqliteCatalog(database)
-                    catalog.adopt_reading(NEW_PAGE_ID, imported_reading)
-                    catalog.record_reading_change(
-                        replace(
-                            FIRST_READING_CHANGE, to_reading_id=imported_reading.id, cause=ReadingChangeCause.ADOPTION
-                        )
-                    )
-                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING)
-                    catalog.record_reading_change(
-                        replace(
-                            REREAD_READING_CHANGE, from_reading_id=imported_reading.id, cause=ReadingChangeCause.REREAD
-                        )
-                    )
-                    insert_page(
-                        database,
-                        DOCUMENT_ID,
-                        KEPT_PAGE_ID,
-                        status="queued",
-                        rank=1,
-                        captured_timestamp_seconds=MOMENT_TIMESTAMP_SECONDS,
-                    )
-                    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
                     return ListedPageReadings(
                         listed=catalog.list_page_readings(NEW_PAGE_ID),
-                        read_alone=[catalog.get_reading(imported_reading.id), catalog.get_reading(LATER_READING_ID)],
+                        read_alone=[catalog.get_reading(UNKNOWN_READING_ID), catalog.get_reading(LATER_READING_ID)],
                     )
 
             def test_should_list_the_readings_of_the_page_oldest_first_whatever_their_ids_and_none_of_the_other_page(
@@ -1439,6 +1447,38 @@ class TestTheSqliteCatalog:
 
             def test_should_list_none(self, page_readings: list[ListedReading]) -> None:
                 assert page_readings == []
+
+    class TestTheGetPageReadingMethod:
+        class TestWhenAPageImportedAReadingThenWasReadAgainAndAnotherPageWasRead:
+            @pytest.fixture
+            def page_readings(self, tmp_path: Path) -> GottenPageReadings:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    import_a_reading_then_read_its_page_again_and_read_another_page(database)
+                    catalog = SqliteCatalog(database)
+                    return GottenPageReadings(
+                        gotten=[
+                            catalog.get_page_reading(NEW_PAGE_ID, UNKNOWN_READING_ID),
+                            catalog.get_page_reading(NEW_PAGE_ID, LATER_READING_ID),
+                        ],
+                        listed=catalog.list_page_readings(NEW_PAGE_ID),
+                        of_another_page=catalog.get_page_reading(NEW_PAGE_ID, OTHER_PAGE_READING_ID),
+                    )
+
+            def test_should_say_that_the_reading_its_journal_brought_in_by_adoption_was_imported_and_no_other(
+                self, page_readings: GottenPageReadings
+            ) -> None:
+                imported_flags = [None if gotten is None else gotten.is_imported for gotten in page_readings.gotten]
+                assert imported_flags == [True, False]
+
+            def test_should_give_each_reading_of_the_page_as_its_list_gives_it_with_its_own_files(
+                self, page_readings: GottenPageReadings
+            ) -> None:
+                assert page_readings.gotten == page_readings.listed
+
+            def test_should_give_none_for_a_reading_of_another_page_so_that_no_page_shows_another_s(
+                self, page_readings: GottenPageReadings
+            ) -> None:
+                assert page_readings.of_another_page is None
 
     class TestTheListCurrentReadingsMethod:
         class TestWhenOneOfItsPagesWasReadTwiceAnotherOnceAndAThirdNotYet:

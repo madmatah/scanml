@@ -1,4 +1,4 @@
-import { type FC, useId } from 'react';
+import { type FC, type ReactNode, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
@@ -22,6 +22,7 @@ import type { Toasts } from '../shell/toasts.ts';
 import { useRouteId } from '../shell/use-route-id.ts';
 import {
   type ComparisonFormatting,
+  choiceRefusalText,
   lengthLine,
   readingNoteText,
   readingTitle,
@@ -61,7 +62,12 @@ const ComparisonView: FC<ComparisonViewProps> = ({
   typesetFormulas,
 }) => {
   const { t } = useTranslation();
-  const { load, now, onRetry, onPick } = useComparisonScreen(pageId, { pages, documents, readings, toasts });
+  const { load, now, isBusy, onRetry, onPick, onMakeCurrent } = useComparisonScreen(pageId, {
+    pages,
+    documents,
+    readings,
+    toasts,
+  });
 
   if (load.phase === 'loading') {
     return (
@@ -116,7 +122,9 @@ const ComparisonView: FC<ComparisonViewProps> = ({
         now={now}
         formatting={{ numbers: formatting, dates }}
         typesetFormulas={typesetFormulas}
+        isBusy={isBusy}
         onPick={onPick}
+        onMakeCurrent={onMakeCurrent}
       />
     </section>
   );
@@ -127,10 +135,20 @@ interface ComparedReadingsProps {
   readonly now: Date;
   readonly formatting: ComparisonFormatting;
   readonly typesetFormulas: FormulaTypesetter;
+  readonly isBusy: boolean;
   readonly onPick: (readingId: string) => void;
+  readonly onMakeCurrent: (readingId: string) => void;
 }
 
-const ComparedReadings: FC<ComparedReadingsProps> = ({ load, now, formatting, typesetFormulas, onPick }) => {
+const ComparedReadings: FC<ComparedReadingsProps> = ({
+  load,
+  now,
+  formatting,
+  typesetFormulas,
+  isBusy,
+  onPick,
+  onMakeCurrent,
+}) => {
   const { t } = useTranslation();
   const { page, document: shownDocument, readings, pickedId, comparison, isComparing } = load;
   if (comparison === null) {
@@ -159,6 +177,7 @@ const ComparedReadings: FC<ComparedReadingsProps> = ({ load, now, formatting, ty
             now={now}
             dates={formatting.dates}
             typesetFormulas={typesetFormulas}
+            choice={null}
           />
         )}
         {picked !== null && pickedReading !== null ? (
@@ -168,6 +187,7 @@ const ComparedReadings: FC<ComparedReadingsProps> = ({ load, now, formatting, ty
             now={now}
             dates={formatting.dates}
             typesetFormulas={typesetFormulas}
+            choice={<ReadingChoice reading={pickedReading} isBusy={isBusy} onMakeCurrent={onMakeCurrent} />}
           />
         ) : (
           <div className="pane compare-pane">
@@ -262,9 +282,10 @@ interface ReadingPaneProps {
   readonly now: Date;
   readonly dates: DateFormatting;
   readonly typesetFormulas: FormulaTypesetter;
+  readonly choice: ReactNode;
 }
 
-const ReadingPane: FC<ReadingPaneProps> = ({ reading, side, now, dates, typesetFormulas }) => {
+const ReadingPane: FC<ReadingPaneProps> = ({ reading, side, now, dates, typesetFormulas, choice }) => {
   const { t } = useTranslation();
   const titleId = useId();
   return (
@@ -281,7 +302,36 @@ const ReadingPane: FC<ReadingPaneProps> = ({ reading, side, now, dates, typesetF
       ) : (
         <ComparedText sanitizedHtml={side.sanitizedHtml} typesetFormulas={typesetFormulas} />
       )}
+      {choice}
     </section>
+  );
+};
+
+interface ReadingChoiceProps {
+  readonly reading: RecordedReading;
+  // Marked aria-disabled rather than disabled: a disabled button loses the focus, which would leave the button just
+  // used.
+  readonly isBusy: boolean;
+  readonly onMakeCurrent: (readingId: string) => void;
+}
+
+const ReadingChoice: FC<ReadingChoiceProps> = ({ reading, isBusy, onMakeCurrent }) => {
+  const { t } = useTranslation();
+  const refusal = choiceRefusalText(t, reading);
+  if (refusal !== null) return <p className="hint reading-choice">{refusal}</p>;
+  return (
+    <div className="reading-choice">
+      <button
+        type="button"
+        className="btn"
+        aria-disabled={isBusy ? 'true' : undefined}
+        onClick={() => {
+          if (!isBusy) onMakeCurrent(reading.id);
+        }}
+      >
+        {t('Make this reading current')}
+      </button>
+    </div>
   );
 };
 

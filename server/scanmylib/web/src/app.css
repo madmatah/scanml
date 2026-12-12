@@ -2758,6 +2758,10 @@ button.timeline-entry:hover {
   font-size: 0.85rem;
 }
 
+.reading-choice {
+  margin: var(--space-2) 0 0;
+}
+
 .compare-hint {
   margin: var(--space-3) 0 0;
 }

@@ -17,7 +17,7 @@ import { sampleEngine } from '../../../domain/reading-engines.test-support.ts';
 import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
 import type { Localization } from '../../i18next/localization.ts';
-import { lengthLine, readingNoteText, readingTitle, settingsText } from './comparison-text.ts';
+import { choiceRefusalText, lengthLine, readingNoteText, readingTitle, settingsText } from './comparison-text.ts';
 
 const NOW = new Date('2026-12-12T15:00:00+00:00');
 const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
@@ -99,6 +99,19 @@ describe('The comparison text', () => {
       it('should translate the reason the reading cannot be restored', () => {
         const rotation = frenchCatalog['turned {{degrees}}°'].replace('{{degrees}}', '90');
         assert.equal(note, frenchCatalog['{{rotation}}: cannot be restored'].replace('{{rotation}}', rotation));
+      });
+    });
+  });
+
+  describe('The choiceRefusalText() function', () => {
+    describe('When the sample readings are picked in turn', () => {
+      let refusals: (string | null)[];
+      beforeEach(() => {
+        refusals = sampleTimeline().map((reading) => choiceRefusalText(english.i18next.t, reading));
+      });
+
+      it('should give the reason of the reading made at another rotation alone, in place of the action', () => {
+        assert.deepEqual(refusals, ['turned 90°: cannot be restored', null, null]);
       });
     });
   });

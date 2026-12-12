@@ -151,6 +151,9 @@ export const createApiClient = (fetchFromApi: Fetch, onUnauthorized: () => void)
       const path = `${pagePath(pageId)}/readings/${encodeURIComponent(readingId)}/comparison`;
       return decodeReadingComparison(await readJson(await request('GET', path, undefined, signal)));
     },
+    async makeReadingCurrent(pageId, readingId) {
+      await request('PUT', `${pagePath(pageId)}/current-reading`, { reading_id: readingId });
+    },
     markdownUrl: (documentId) => `${documentPath(documentId)}/markdown`,
     archiveUrl: (documentId, includesScans) => `${documentPath(documentId)}/export.zip?scans=${includesScans ? 1 : 0}`,
   };

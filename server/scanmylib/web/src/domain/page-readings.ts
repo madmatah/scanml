@@ -65,6 +65,11 @@ export const defaultPickOf = (readings: readonly RecordedReading[]): string | nu
   return readings.findLast((reading) => !reading.isCurrent)?.id ?? null;
 };
 
+// The api makes current only a reading made at the page's rotation: another would not match the page as it is turned.
+export const canBeMadeCurrent = (reading: RecordedReading): boolean => {
+  return !reading.isCurrent && reading.matchesPageRotation;
+};
+
 // A pick that a new load still lists, and that has not become the current reading, stays picked.
 export const keptPickOf = (readings: readonly RecordedReading[], pickedId: string | null): string | null => {
   if (pickedId === null) return defaultPickOf(readings);

@@ -1,6 +1,7 @@
 import type { DocumentWithPages } from '../domain/document-details.ts';
 import type { PageDetails } from '../domain/page-details.ts';
 import {
+  canBeMadeCurrent,
   currentReadingOf,
   findReading,
   keptPickOf,
@@ -27,20 +28,27 @@ export type ComparisonLoad =
   | { readonly phase: 'failed'; readonly failure: unknown }
   | LoadedComparison;
 
+export type ReadingChoiceOutcome =
+  | { readonly kind: 'succeeded' }
+  | { readonly kind: 'failed'; readonly failure: unknown };
+
 export interface ComparisonLoaderOptions {
   readonly readPage: (signal: AbortSignal) => Promise<PageDetails>;
   readonly readDocument: (documentId: string, signal: AbortSignal) => Promise<DocumentWithPages>;
   readonly listReadings: (signal: AbortSignal) => Promise<RecordedReading[]>;
   readonly readComparison: (readingId: string, signal: AbortSignal) => Promise<ReadingComparison>;
+  readonly makeReadingCurrent: (readingId: string) => Promise<void>;
   readonly leaving: AbortSignal;
   readonly onChange: (load: ComparisonLoad) => void;
   readonly onRefreshFailed: (failure: unknown) => void;
   readonly onPickFailed: (failure: unknown) => void;
+  readonly onBusyChange: (isBusy: boolean) => void;
 }
 
 export interface ComparisonLoader {
   load(): Promise<void>;
   pick(readingId: string): Promise<void>;
+  makeCurrent(readingId: string, onOutcome: (outcome: ReadingChoiceOutcome) => void): Promise<void>;
 }
 
 export const createComparisonLoader = ({
@@ -48,16 +56,20 @@ export const createComparisonLoader = ({
   readDocument,
   listReadings,
   readComparison,
+  makeReadingCurrent,
   leaving,
   onChange,
   onRefreshFailed,
   onPickFailed,
+  onBusyChange,
 }: ComparisonLoaderOptions): ComparisonLoader => {
   let shown: LoadedComparison | null = null;
   // The last load or pick whose comparison came, which a failed pick goes back to.
   let settled: LoadedComparison | null = null;
   // Each load and each pick supersedes the ones before it, whose answers, if they come later, are dropped.
   let lastRequest = 0;
+  // Set at once, so that a second click that comes before the first choice's render is dropped.
+  let isChoosing = false;
 
   const show = (load: LoadedComparison): void => {
     shown = load;
@@ -73,12 +85,12 @@ export const createComparisonLoader = ({
     return current === null ? Promise.resolve(null) : readComparison(pickedId ?? current.id, leaving);
   };
 
-  const load = async (): Promise<void> => {
+  const loadPicking = async (wantedPickId: string | null): Promise<void> => {
     lastRequest += 1;
     const request = lastRequest;
     try {
       const [page, readings] = await Promise.all([readPage(leaving), listReadings(leaving)]);
-      const pickedId = keptPickOf(readings, shown?.pickedId ?? null);
+      const pickedId = keptPickOf(readings, wantedPickId);
       const [document, comparison] = await Promise.all([
         readDocument(page.documentId, leaving),
         compare(readings, pickedId),
@@ -96,10 +108,12 @@ export const createComparisonLoader = ({
     }
   };
 
+  const load = (): Promise<void> => loadPicking(shown?.pickedId ?? null);
+
   const pick = async (readingId: string): Promise<void> => {
     const before = shown;
     const fallback = settled;
-    if (before === null || fallback === null || before.pickedId === readingId) return;
+    if (isChoosing || before === null || fallback === null || before.pickedId === readingId) return;
     const picked = findReading(before.readings, readingId);
     if (picked === null || picked.isCurrent) return;
     lastRequest += 1;
@@ -116,5 +130,30 @@ export const createComparisonLoader = ({
     }
   };
 
-  return { load, pick };
+  const setChoosing = (isNowChoosing: boolean): void => {
+    isChoosing = isNowChoosing;
+    onBusyChange(isNowChoosing);
+  };
+
+  const makeCurrent = async (readingId: string, onOutcome: (outcome: ReadingChoiceOutcome) => void): Promise<void> => {
+    const before = shown;
+    if (isChoosing || before === null) return;
+    const chosen = findReading(before.readings, readingId);
+    if (chosen === null || !canBeMadeCurrent(chosen)) return;
+    const left = currentReadingOf(before.readings);
+    setChoosing(true);
+    let nextPickId = before.pickedId;
+    try {
+      await makeReadingCurrent(readingId);
+      nextPickId = left?.id ?? null;
+      onOutcome({ kind: 'succeeded' });
+    } catch (failure) {
+      onOutcome({ kind: 'failed', failure });
+    }
+    // A load tells its own failures, so it never rejects; the choice stays unavailable until the page shows its outcome.
+    await loadPicking(nextPickId);
+    setChoosing(false);
+  };
+
+  return { load, pick, makeCurrent };
 };

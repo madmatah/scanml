@@ -210,7 +210,9 @@ and served as hashed files that the browser keeps until the next deployment chan
   exclusion from the document, reading the text again, deletion, and:
   - **Compare readings**: the timeline of the page's readings, and its scan beside its current reading and the one
     picked in the timeline, each with what read it and with which settings, what changed between the two texts marked,
-    a long change shortened, and how much longer or shorter the picked reading is.
+    a long change shortened, and how much longer or shorter the picked reading is; "Make this reading current" brings
+    the page back to the picked reading, which keeps the page from re-reads, unless the reading was made at another
+    rotation of the page, whose reason the pane shows in its place.
 - **Pairing**: installing the app and pairing a phone.
 
 ## Output

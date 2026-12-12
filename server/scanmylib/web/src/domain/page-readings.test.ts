@@ -10,6 +10,7 @@ import {
   TURNED_READING_ID,
 } from './page-readings.test-support.ts';
 import {
+  canBeMadeCurrent,
   defaultPickOf,
   keptPickOf,
   type LengthChange,
@@ -53,6 +54,42 @@ describe('The readings of a page', () => {
         assert.equal(pickedId, null);
       });
     });
+  });
+
+  describe('The canBeMadeCurrent() function', () => {
+    const rows: { situation: string; reading: RecordedReading; rule: string; expected: boolean }[] = [
+      {
+        situation: 'When an earlier reading was made at the page’s rotation',
+        reading: sampleRecordedReading({ isCurrent: false, settings: null, isImported: true }),
+        rule: 'should let it become current, whatever is known of its settings',
+        expected: true,
+      },
+      {
+        situation: 'When an earlier reading was made before a turn of the page',
+        reading: sampleRecordedReading({ isCurrent: false, rotation: 90, matchesPageRotation: false }),
+        rule: 'should refuse it, as the api does',
+        expected: false,
+      },
+      {
+        situation: 'When the reading is already current',
+        reading: sampleRecordedReading(),
+        rule: 'should refuse it, since nothing would change',
+        expected: false,
+      },
+    ];
+
+    for (const { situation, reading, rule, expected } of rows) {
+      describe(situation, () => {
+        let isAllowed: boolean;
+        beforeEach(() => {
+          isAllowed = canBeMadeCurrent(reading);
+        });
+
+        it(rule, () => {
+          assert.equal(isAllowed, expected);
+        });
+      });
+    }
   });
 
   describe('The keptPickOf() function', () => {

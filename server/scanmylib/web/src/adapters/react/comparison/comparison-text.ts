@@ -64,6 +64,12 @@ export const readingNoteText = (t: TFunction, reading: RecordedReading): string 
   }
 };
 
+// Why the picked reading cannot be made current, in place of the action; none when it can.
+export const choiceRefusalText = (t: TFunction, reading: RecordedReading): string | null => {
+  if (reading.isCurrent || reading.matchesPageRotation) return null;
+  return t('{{rotation}}: cannot be restored', { rotation: rotationText(t, reading.rotation) });
+};
+
 export const settingsText = (t: TFunction, settings: ReadingSettings | null, rotation: number | null): string => {
   if (settings === null) return t('Settings unknown (read before they were recorded)');
   return [

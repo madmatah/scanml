@@ -16,7 +16,12 @@ import {
 import type { ReadingComparison, RecordedReading } from '../domain/page-readings.ts';
 import { sampleDocumentReadings } from '../domain/reading-engines.test-support.ts';
 import { ApiError, NetworkError } from './api-errors.ts';
-import { type ComparisonLoad, type ComparisonLoader, createComparisonLoader } from './comparison-loader.ts';
+import {
+  type ComparisonLoad,
+  type ComparisonLoader,
+  createComparisonLoader,
+  type ReadingChoiceOutcome,
+} from './comparison-loader.ts';
 
 interface PendingCall<Answer> {
   readonly arguments: readonly unknown[];
@@ -34,10 +39,12 @@ interface Arrangement {
   readonly documentReads: FakeCalls<DocumentWithPages>;
   readonly readingLists: FakeCalls<RecordedReading[]>;
   readonly comparisonReads: FakeCalls<ReadingComparison>;
+  readonly choices: FakeCalls<void>;
   readonly leaving: AbortController;
   readonly loads: ComparisonLoad[];
   readonly refreshFailures: unknown[];
   readonly pickFailures: unknown[];
+  readonly busyChanges: boolean[];
   readonly loader: ComparisonLoader;
 }
 
@@ -49,6 +56,7 @@ interface ShownState {
 }
 
 const NOT_FOUND = 404;
+const CONFLICT = 409;
 const SERVER_ERROR = 500;
 
 const settle = async (): Promise<void> => {
@@ -97,29 +105,35 @@ const arrange = (): Arrangement => {
   const documentReads = createFakeCalls<DocumentWithPages>();
   const readingLists = createFakeCalls<RecordedReading[]>();
   const comparisonReads = createFakeCalls<ReadingComparison>();
+  const choices = createFakeCalls<void>();
   const leaving = new AbortController();
   const loads: ComparisonLoad[] = [];
   const refreshFailures: unknown[] = [];
   const pickFailures: unknown[] = [];
+  const busyChanges: boolean[] = [];
   const loader = createComparisonLoader({
     readPage: (signal) => pageReads.call(signal),
     readDocument: (documentId, signal) => documentReads.call(documentId, signal),
     listReadings: (signal) => readingLists.call(signal),
     readComparison: (readingId, signal) => comparisonReads.call(readingId, signal),
+    makeReadingCurrent: (readingId) => choices.call(readingId),
     leaving: leaving.signal,
     onChange: (load) => loads.push(load),
     onRefreshFailed: (failure) => refreshFailures.push(failure),
     onPickFailed: (failure) => pickFailures.push(failure),
+    onBusyChange: (isBusy) => busyChanges.push(isBusy),
   });
   return {
     pageReads,
     documentReads,
     readingLists,
     comparisonReads,
+    choices,
     leaving,
     loads,
     refreshFailures,
     pickFailures,
+    busyChanges,
     loader,
   };
 };
@@ -143,6 +157,11 @@ const showTimeline = async (arrangement: Arrangement): Promise<void> => {
   await startLoad(arrangement);
   await answerFirstReads(arrangement, 0, sampleTimeline());
   await arrangement.comparisonReads.calls[0]?.answer(comparisonWith(EARLIER_READING_ID));
+};
+
+// The sample readings once the imported one is made current.
+const timelineAfterChoice = (): RecordedReading[] => {
+  return sampleTimeline().map((reading) => ({ ...reading, isCurrent: reading.id === EARLIER_READING_ID }));
 };
 
 const shownStates = (loads: readonly ComparisonLoad[]): ShownState[] => {
@@ -434,6 +453,33 @@ describe('The comparison loader', () => {
       });
     });
 
+    describe('When a reading is picked while a choice is in progress', () => {
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        await showTimeline(arrangement);
+        void arrangement.loader.makeCurrent(EARLIER_READING_ID, () => {});
+        await settle();
+        void arrangement.loader.pick(TURNED_READING_ID);
+        await settle();
+        await arrangement.choices.calls[0]?.answer();
+        await answerFirstReads(arrangement, 1, timelineAfterChoice());
+        await arrangement.comparisonReads.calls[1]?.answer(comparisonWith(CURRENT_READING_ID));
+      });
+
+      it('should ignore the pick, so that the page read again shows the choice', () => {
+        assert.deepEqual(arrangement.loads.at(-1), {
+          phase: 'loaded',
+          page: samplePageDetails(),
+          document: sampleDocumentWithPages(),
+          readings: timelineAfterChoice(),
+          pickedId: CURRENT_READING_ID,
+          comparison: comparisonWith(CURRENT_READING_ID),
+          isComparing: false,
+        });
+      });
+    });
+
     describe('When the screen is left while the comparison is read', () => {
       let arrangement: Arrangement;
       beforeEach(async () => {
@@ -450,6 +496,115 @@ describe('The comparison loader', () => {
           { loads: arrangement.loads.length, pickFailures: arrangement.pickFailures },
           { loads: 2, pickFailures: [] },
         );
+      });
+    });
+  });
+
+  describe('The makeCurrent() method', () => {
+    describe('When an earlier reading made at the page’s rotation is made current', () => {
+      let arrangement: Arrangement;
+      let outcomes: ReadingChoiceOutcome[];
+      let busyBeforeTheReload: boolean[];
+      beforeEach(async () => {
+        arrangement = arrange();
+        outcomes = [];
+        await showTimeline(arrangement);
+        void arrangement.loader.makeCurrent(EARLIER_READING_ID, (outcome) => outcomes.push(outcome));
+        await settle();
+        await arrangement.choices.calls[0]?.answer();
+        busyBeforeTheReload = [...arrangement.busyChanges];
+        await answerFirstReads(arrangement, 1, timelineAfterChoice());
+        await arrangement.comparisonReads.calls[1]?.answer(
+          sampleComparison({
+            current: sampleComparedSide({ readingId: EARLIER_READING_ID }),
+            picked: sampleComparedSide({ readingId: CURRENT_READING_ID }),
+          }),
+        );
+      });
+
+      it('should ask the api to make that reading current', () => {
+        assert.deepEqual(arrangement.choices.calls[0]?.arguments, [EARLIER_READING_ID]);
+      });
+
+      it('should tell that it succeeded', () => {
+        assert.deepEqual(outcomes, [{ kind: 'succeeded' }]);
+      });
+
+      it('should read the page again and pick the reading it left, so that the owner sees what they left', () => {
+        assert.deepEqual(shownStates(arrangement.loads).at(-1), {
+          phase: 'loaded',
+          pickedId: CURRENT_READING_ID,
+          comparedId: CURRENT_READING_ID,
+          isComparing: false,
+        });
+      });
+
+      it('should stay busy until the page shows the choice', () => {
+        assert.deepEqual(
+          { beforeTheReload: busyBeforeTheReload, after: arrangement.busyChanges },
+          { beforeTheReload: [true], after: [true, false] },
+        );
+      });
+    });
+
+    describe('When the api refuses the choice', () => {
+      const failure = new ApiError(CONFLICT, 'the page changed while its reading was being chosen');
+      let arrangement: Arrangement;
+      let outcomes: ReadingChoiceOutcome[];
+      beforeEach(async () => {
+        arrangement = arrange();
+        outcomes = [];
+        await showTimeline(arrangement);
+        void arrangement.loader.makeCurrent(EARLIER_READING_ID, (outcome) => outcomes.push(outcome));
+        await settle();
+        await arrangement.choices.calls[0]?.fail(failure);
+        await answerFirstReads(arrangement, 1, sampleTimeline());
+        await arrangement.comparisonReads.calls[1]?.answer(comparisonWith(EARLIER_READING_ID));
+      });
+
+      it('should tell the failure', () => {
+        assert.deepEqual(outcomes, [{ kind: 'failed', failure }]);
+      });
+
+      it('should read the page again, since it may have changed, and keep the pick', () => {
+        assert.deepEqual(shownStates(arrangement.loads).at(-1), {
+          phase: 'loaded',
+          pickedId: EARLIER_READING_ID,
+          comparedId: EARLIER_READING_ID,
+          isComparing: false,
+        });
+      });
+    });
+
+    describe('When a reading made at another rotation of the page is asked for', () => {
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        await showTimeline(arrangement);
+        void arrangement.loader.makeCurrent(TURNED_READING_ID, () => {});
+        await settle();
+      });
+
+      it('should ask the api nothing, which would refuse it', () => {
+        assert.deepEqual(
+          { choices: arrangement.choices.calls.length, busyChanges: arrangement.busyChanges },
+          { choices: 0, busyChanges: [] },
+        );
+      });
+    });
+
+    describe('When a second choice comes before the first one ends', () => {
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        await showTimeline(arrangement);
+        void arrangement.loader.makeCurrent(EARLIER_READING_ID, () => {});
+        void arrangement.loader.makeCurrent(EARLIER_READING_ID, () => {});
+        await settle();
+      });
+
+      it('should drop it', () => {
+        assert.equal(arrangement.choices.calls.length, 1);
       });
     });
   });

@@ -67,7 +67,8 @@ _SELECT_PAGES = (
     "SELECT pages.*, readings.engine_name, readings.engine_model, readings.engine_pipeline_version,"
     " kept.engine_name AS kept_engine_name, kept.engine_model AS kept_engine_model,"
     " kept.engine_pipeline_version AS kept_engine_pipeline_version,"
-    " rereads.state AS reread_state, rereads.error AS reread_error"
+    " rereads.state AS reread_state, rereads.error AS reread_error,"
+    " rereads.document_reread_id AS reread_document_reread_id"
     " FROM pages LEFT JOIN readings ON readings.id = pages.reading_id"
     " LEFT JOIN readings kept ON kept.id = pages.kept_reading_id"
     " LEFT JOIN rereads ON rereads.page_id = pages.id"
@@ -82,6 +83,7 @@ _SELECT_NEXT_WAITING_REREAD = (
     "SELECT p.id, p.document_id, p.generation, r.attempts, p.key, p.scan_ext, p.rotation, d.slug, d.unwarp"
     " FROM rereads r JOIN pages p ON p.id = r.page_id JOIN documents d ON d.id = p.document_id"
     " WHERE r.state = 'waiting' AND p.status = 'done'"
+    " AND NOT EXISTS (SELECT 1 FROM document_rereads b WHERE b.id = r.document_reread_id AND b.paused_at IS NOT NULL)"
     " ORDER BY r.requested_ts, r.document_reread_id, p.rank, r.page_id LIMIT 1"
 )
 _SELECT_READING_CHANGES = (
@@ -329,6 +331,9 @@ class SqliteCatalog:
             "UPDATE rereads SET document_reread_id = ? WHERE page_id = ?", (document_reread_id, page_id)
         )
 
+    def unlink_reread_request(self, page_id: str) -> None:
+        self._database.execute("UPDATE rereads SET document_reread_id = NULL WHERE page_id = ?", (page_id,))
+
     def add_restore_point(self, document_id: str, saved_at: datetime, pages: Sequence[RestorePointPage]) -> int:
         with self._database.transaction():
             restore_point_id = self._insert(
@@ -371,6 +376,14 @@ class SqliteCatalog:
                 reread.estimated_seconds_per_page,
             ),
         )
+
+    def pause_document_reread(self, document_reread_id: int, paused_at: datetime) -> None:
+        self._database.execute(
+            "UPDATE document_rereads SET paused_at = ? WHERE id = ?", (timestamps.iso(paused_at), document_reread_id)
+        )
+
+    def resume_document_reread(self, document_reread_id: int) -> None:
+        self._database.execute("UPDATE document_rereads SET paused_at = NULL WHERE id = ?", (document_reread_id,))
 
     def _insert(self, sql: str, params: Sequence[object]) -> int:
         row_id = self._database.execute(sql, params).lastrowid

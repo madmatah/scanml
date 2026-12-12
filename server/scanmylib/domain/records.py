@@ -112,6 +112,8 @@ class RereadState(enum.Enum):
 class RereadRequest:
     state: RereadState
     error: str | None
+    #: The book re-read that the request is one page of, None for the page's own.
+    document_reread_id: int | None = None
 
 
 @dataclass(frozen=True)

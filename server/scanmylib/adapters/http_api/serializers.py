@@ -83,7 +83,11 @@ def _kept_json(kept: KeptState) -> dict[str, object]:
 
 
 def _reread_json(request: RereadRequest) -> dict[str, object]:
-    return {"state": request.state.value, "error": request.error if request.state is RereadState.FAILED else None}
+    return {
+        "state": request.state.value,
+        "error": request.error if request.state is RereadState.FAILED else None,
+        "document_reread_id": request.document_reread_id,
+    }
 
 
 def journal_json(page_id: str, changes: list[ReadingChangeRecord]) -> dict[str, object]:

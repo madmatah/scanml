@@ -1842,7 +1842,7 @@ class TestAPage:
             assert (reprocessing.status, reprocessing.body["status"], reprocessing.body["reread"]) == (
                 202,
                 "done",
-                {"state": "waiting", "error": None},
+                {"state": "waiting", "error": None, "document_reread_id": None},
             )
 
         def test_should_send_it_to_the_sandbox_again(self, reprocessed_page: ReprocessedPage) -> None:

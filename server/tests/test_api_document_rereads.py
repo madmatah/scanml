@@ -54,6 +54,7 @@ JOINED_PAGE_NUMBERS = (HELD_OWN_REREAD_PAGE_NUMBER, WAITING_OWN_REREAD_PAGE_NUMB
 FOLLOWED_PAGE_NUMBERS = (1, 2, 3, 4, 5)
 FAILING_PAGE_NUMBER = 1
 LAST_PAGE_NUMBER = 5
+OWN_REREAD_DURING_A_PAUSE_PAGE_NUMBER = 2
 HEALTH_THAT_NAMES_NO_ENGINE = json.dumps({"status": "ok", "engine": {"state": "ready"}}).encode()
 PAGE_STATE_QUERY = (
     "SELECT id, reading_id, rotation, manual_number, excluded, position, kept_at, kept_reading_id"
@@ -77,6 +78,10 @@ UNDER_WAY_ANSWER = Answer(409, {"detail": "a re-read of this book is under way"}
 UNKNOWN_ENGINE_ANSWER = Answer(
     409, {"detail": "the OCR engine cannot be reached, or names no engine to re-read the book with"}
 )
+NO_REREAD_UNDER_WAY_ANSWER = Answer(409, {"detail": "no re-read of this book is under way"})
+UNKNOWN_DOCUMENT_ANSWER = Answer(404, {"detail": "document not found"})
+#: The actions on a re-read under way, each a route of its own.
+REREAD_ACTIONS = ("pause", "resume")
 
 
 def measure_page_height(page_number: int) -> int:
@@ -111,6 +116,10 @@ def launch(client: TestClient, document_id: str, engine: dict[str, Any], *, incl
             headers=AUTH,
         )
     )
+
+
+def act_on_the_reread(client: TestClient, document_id: str, action: str) -> Answer:
+    return capture_answer(client.post(f"/api/documents/{document_id}/reread/{action}", headers=AUTH))
 
 
 def preview(client: TestClient, document_id: str) -> Answer:
@@ -510,6 +519,151 @@ def restarted_reread(tmp_path_factory: pytest.TempPathFactory) -> RestartedRerea
 
 
 @dataclass(frozen=True)
+class PausedReread:
+    pause_answer: Answer
+    second_pause_answer: Answer
+    reread_once_the_page_being_read_landed: dict[str, Any] | None
+    heights_read_while_paused: list[int]
+    resume_answer: Answer
+    heights_read_once_resumed: list[int]
+
+
+@pytest.fixture(scope="module")
+def paused_reread(tmp_path_factory: pytest.TempPathFactory) -> PausedReread:
+    """The scan uploaded into another book while the re-read is paused is read through the same loop: once it is read,
+    the loop has taken its turn after the page that was being read, so that a page of the paused re-read read then
+    would show."""
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(client, document_id, number)
+        other_document_id = create_document(client, "Another Example Book", kind="book")
+        switch_to_the_second_engine(fake_ocr)
+        reading_count_before = len(fake_ocr.requests)
+        fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
+        try:
+            launch(client, document_id, SECOND_ENGINE_JSON)
+            wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
+            pause_answer = act_on_the_reread(client, document_id, "pause")
+            second_pause_answer = act_on_the_reread(client, document_id, "pause")
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        reread_once_the_page_being_read_landed = read_until_done(client, document_id, 1)["reread"]
+        upload_and_read(client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
+        heights_read_while_paused = list_request_heights(fake_ocr, after=reading_count_before)
+        resume_answer = act_on_the_reread(client, document_id, "resume")
+        wait_until_processed(client, document_id)
+        return PausedReread(
+            pause_answer=pause_answer,
+            second_pause_answer=second_pause_answer,
+            reread_once_the_page_being_read_landed=reread_once_the_page_being_read_landed,
+            heights_read_while_paused=heights_read_while_paused,
+            resume_answer=resume_answer,
+            heights_read_once_resumed=list_request_heights(
+                fake_ocr, after=reading_count_before + len(heights_read_while_paused)
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class PageRereadDuringAPause:
+    reread_id: object
+    page_reread_before: dict[str, Any] | None
+    page_reread_once_asked: dict[str, Any] | None
+    heights_read_while_paused: list[int]
+
+
+@pytest.fixture(scope="module")
+def page_reread_during_a_pause(tmp_path_factory: pytest.TempPathFactory) -> PageRereadDuringAPause:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        page_ids = {number: upload_and_read(client, document_id, number) for number in BOOK_PAGE_NUMBERS}
+        switch_to_the_second_engine(fake_ocr)
+        reading_count_before = len(fake_ocr.requests)
+        fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
+        try:
+            launch(client, document_id, SECOND_ENGINE_JSON)
+            wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
+            act_on_the_reread(client, document_id, "pause")
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        read_until_done(client, document_id, 1)
+        reading_count_while_paused = len(fake_ocr.requests)
+        page_id = page_ids[OWN_REREAD_DURING_A_PAUSE_PAGE_NUMBER]
+        page_reread_before = map_rereads(read_document(client, document_id))[page_id]
+        page_reread_once_asked = capture_answer(client.post(f"/api/pages/{page_id}/reprocess", headers=AUTH)).body[
+            "reread"
+        ]
+        read_until(lambda: read_document(client, document_id), lambda document: map_rereads(document)[page_id] is None)
+        heights_read_while_paused = list_request_heights(fake_ocr, after=reading_count_while_paused)
+        act_on_the_reread(client, document_id, "resume")
+        wait_until_processed(client, document_id)
+        return PageRereadDuringAPause(
+            reread_id=read_document_reread_ids(api.settings, document_id)[0],
+            page_reread_before=page_reread_before,
+            page_reread_once_asked=page_reread_once_asked,
+            heights_read_while_paused=heights_read_while_paused,
+        )
+
+
+@dataclass(frozen=True)
+class PausedRereadRestarted:
+    reread_after_the_restart: dict[str, Any] | None
+    heights_read_after_the_restart: list[int]
+    heights_read_once_resumed: list[int]
+
+
+@pytest.fixture(scope="module")
+def paused_reread_restarted(tmp_path_factory: pytest.TempPathFactory) -> PausedRereadRestarted:
+    directory: Path = tmp_path_factory.mktemp("api")
+    with running_api(directory) as api:
+        document_id = create_document(api.client, kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(api.client, document_id, number)
+        other_document_id = create_document(api.client, "Another Example Book", kind="book")
+        switch_to_the_second_engine(api.fake_ocr)
+        api.fake_ocr.unavailable = True
+        launch(api.client, document_id, SECOND_ENGINE_JSON)
+        act_on_the_reread(api.client, document_id, "pause")
+    with running_api(directory) as api:
+        switch_to_the_second_engine(api.fake_ocr)
+        upload_and_read(api.client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
+        reread_after_the_restart = read_document(api.client, document_id)["reread"]
+        heights_read_after_the_restart = list_request_heights(api.fake_ocr, after=0)
+        act_on_the_reread(api.client, document_id, "resume")
+        wait_until_processed(api.client, document_id)
+        return PausedRereadRestarted(
+            reread_after_the_restart=reread_after_the_restart,
+            heights_read_after_the_restart=heights_read_after_the_restart,
+            heights_read_once_resumed=list_request_heights(api.fake_ocr, after=len(heights_read_after_the_restart)),
+        )
+
+
+@dataclass(frozen=True)
+class RefusedRereadActions:
+    on_a_book_without_a_reread_under_way: dict[str, Answer]
+    on_an_unknown_book: dict[str, Answer]
+
+
+@pytest.fixture(scope="module")
+def refused_reread_actions(tmp_path_factory: pytest.TempPathFactory) -> RefusedRereadActions:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        document_id = create_document(api.client, kind="book")
+        upload_and_read(api.client, document_id, STALE_PAGE_NUMBER)
+        unknown_document_id = new_id()
+        return RefusedRereadActions(
+            on_a_book_without_a_reread_under_way={
+                action: act_on_the_reread(api.client, document_id, action) for action in REREAD_ACTIONS
+            },
+            on_an_unknown_book={
+                action: act_on_the_reread(api.client, unknown_document_id, action) for action in REREAD_ACTIONS
+            },
+        )
+
+
+@dataclass(frozen=True)
 class RefusedLaunches:
     of_an_unknown_document: Answer
     of_a_book_without_a_stale_page: Answer
@@ -885,6 +1039,102 @@ class TestABookReRead:
 
         def test_should_leave_no_request_once_its_pages_landed(self, restarted_reread: RestartedReread) -> None:
             assert set(restarted_reread.rereads_after_the_restart.values()) == {None}
+
+    class TestWhenItIsPaused:
+        def test_should_answer_the_book_with_its_re_read_paused(self, paused_reread: PausedReread) -> None:
+            answer = paused_reread.pause_answer
+            assert (answer.status, answer.body["reread"]["state"]) == (200, "paused")
+
+        def test_should_answer_a_second_pause_alike_so_that_a_client_may_pause_twice(
+            self, paused_reread: PausedReread
+        ) -> None:
+            assert paused_reread.second_pause_answer == paused_reread.pause_answer
+
+        def test_should_let_the_page_being_read_land(self, paused_reread: PausedReread) -> None:
+            reread = paused_reread.reread_once_the_page_being_read_landed
+            assert reread is not None and (reread["state"], reread["done_count"]) == ("paused", 1)
+
+        def test_should_read_no_other_page_of_the_book_while_a_scan_uploaded_meanwhile_is_read(
+            self, paused_reread: PausedReread
+        ) -> None:
+            assert paused_reread.heights_read_while_paused == [
+                measure_page_height(BOOK_PAGE_NUMBERS[0]),
+                measure_page_height(FRESH_SCAN_PAGE_NUMBER),
+            ]
+
+        class TestWhenItIsResumed:
+            def test_should_answer_the_book_with_its_re_read_running(self, paused_reread: PausedReread) -> None:
+                answer = paused_reread.resume_answer
+                assert (answer.status, answer.body["reread"]["state"]) == (200, "running")
+
+            def test_should_read_the_pages_left_in_their_order_without_waiting_for_another_event(
+                self, paused_reread: PausedReread
+            ) -> None:
+                assert paused_reread.heights_read_once_resumed == [
+                    measure_page_height(number) for number in BOOK_PAGE_NUMBERS[1:]
+                ]
+
+        class TestWhenAPageOfTheBookIsAskedToBeReReadOnItsOwn:
+            def test_should_name_before_it_the_book_s_re_read_that_its_request_is_one_page_of(
+                self, page_reread_during_a_pause: PageRereadDuringAPause
+            ) -> None:
+                assert page_reread_during_a_pause.page_reread_before == {
+                    "state": "waiting",
+                    "error": None,
+                    "document_reread_id": page_reread_during_a_pause.reread_id,
+                }
+
+            def test_should_answer_its_request_as_its_own_so_that_a_client_tells_it_from_the_book_s(
+                self, page_reread_during_a_pause: PageRereadDuringAPause
+            ) -> None:
+                assert page_reread_during_a_pause.page_reread_once_asked == {
+                    "state": "waiting",
+                    "error": None,
+                    "document_reread_id": None,
+                }
+
+            def test_should_read_that_page_as_usual_and_no_other_page_of_the_book(
+                self, page_reread_during_a_pause: PageRereadDuringAPause
+            ) -> None:
+                assert page_reread_during_a_pause.heights_read_while_paused == [
+                    measure_page_height(OWN_REREAD_DURING_A_PAUSE_PAGE_NUMBER)
+                ]
+
+    class TestWhenTheApiRestartsWhileItIsPaused:
+        def test_should_keep_it_paused(self, paused_reread_restarted: PausedRereadRestarted) -> None:
+            reread = paused_reread_restarted.reread_after_the_restart
+            assert reread is not None and reread["state"] == "paused"
+
+        def test_should_read_none_of_its_pages_while_a_scan_uploaded_meanwhile_is_read(
+            self, paused_reread_restarted: PausedRereadRestarted
+        ) -> None:
+            assert paused_reread_restarted.heights_read_after_the_restart == [
+                measure_page_height(FRESH_SCAN_PAGE_NUMBER)
+            ]
+
+        def test_should_read_each_of_its_pages_once_resumed(
+            self, paused_reread_restarted: PausedRereadRestarted
+        ) -> None:
+            assert sorted(paused_reread_restarted.heights_read_once_resumed) == [
+                measure_page_height(number) for number in BOOK_PAGE_NUMBERS
+            ]
+
+    class TestWhenNoneIsUnderWay:
+        def test_should_refuse_each_action_on_it_with_the_reason(
+            self, refused_reread_actions: RefusedRereadActions
+        ) -> None:
+            answers = refused_reread_actions.on_a_book_without_a_reread_under_way
+            mismatched_actions = [action for action, answer in answers.items() if answer != NO_REREAD_UNDER_WAY_ANSWER]
+            assert len(answers) == len(REREAD_ACTIONS)
+            assert mismatched_actions == []
+
+        def test_should_refuse_each_action_on_an_unknown_book(
+            self, refused_reread_actions: RefusedRereadActions
+        ) -> None:
+            answers = refused_reread_actions.on_an_unknown_book
+            mismatched_actions = [action for action, answer in answers.items() if answer != UNKNOWN_DOCUMENT_ANSWER]
+            assert len(answers) == len(REREAD_ACTIONS)
+            assert mismatched_actions == []
 
     class TestWhenItCannotBeLaunched:
         def test_should_refuse_an_unknown_book(self, refused_launches: RefusedLaunches) -> None:

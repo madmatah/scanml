@@ -443,6 +443,13 @@ class ClaimedRereads:
 
 
 @dataclass(frozen=True)
+class ClaimsAroundAPause:
+    page_id_claimed_while_paused: str
+    claim_once_only_the_paused_requests_wait: PageClaim | None
+    page_id_claimed_once_resumed: str
+
+
+@dataclass(frozen=True)
 class LinkedRequest:
     rows_before: list[tuple[object, ...]]
     rows_once_linked: list[tuple[object, ...]]
@@ -1160,6 +1167,42 @@ class TestTheSqliteCatalog:
                     NEW_PAGE_ID,
                 ]
 
+        class TestWhenTheRequestsOfAPausedBookReReadWaitBeforeAPageSOwn:
+            @pytest.fixture
+            def claims_around_a_pause(self, tmp_path: Path) -> ClaimsAroundAPause:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, FIRST_TIED_REREAD_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    document_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, FIRST_MOMENT, document_reread_id)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, LATER_MOMENT)
+                    catalog.pause_document_reread(document_reread_id, LATER_MOMENT)
+                    page_id_claimed_while_paused = reread_the_next_page(catalog).page_id
+                    claim_once_only_the_paused_requests_wait = catalog.claim_next_page()
+                    catalog.resume_document_reread(document_reread_id)
+                    return ClaimsAroundAPause(
+                        page_id_claimed_while_paused=page_id_claimed_while_paused,
+                        claim_once_only_the_paused_requests_wait=claim_once_only_the_paused_requests_wait,
+                        page_id_claimed_once_resumed=reread_the_next_page(catalog).page_id,
+                    )
+
+            def test_should_claim_the_page_s_own_request_though_the_book_s_was_made_first(
+                self, claims_around_a_pause: ClaimsAroundAPause
+            ) -> None:
+                assert claims_around_a_pause.page_id_claimed_while_paused == EARLIER_REREAD_PAGE_ID
+
+            def test_should_claim_none_while_only_the_requests_of_the_paused_re_read_wait(
+                self, claims_around_a_pause: ClaimsAroundAPause
+            ) -> None:
+                assert claims_around_a_pause.claim_once_only_the_paused_requests_wait is None
+
+            def test_should_claim_the_book_s_requests_again_once_its_re_read_is_resumed(
+                self, claims_around_a_pause: ClaimsAroundAPause
+            ) -> None:
+                assert claims_around_a_pause.page_id_claimed_once_resumed == FIRST_TIED_REREAD_PAGE_ID
+
         class TestWhenAReReadWaitsOnAPageThatIsNotRead:
             @pytest.fixture
             def claim(self, tmp_path: Path) -> PageClaim | None:
@@ -1229,6 +1272,24 @@ class TestTheSqliteCatalog:
                 self, request_rows: list[tuple[object, ...]]
             ) -> None:
                 assert request_rows == [(EARLIER_REREAD_PAGE_ID, "waiting", 0, None, LATER_MOMENT.timestamp(), None)]
+
+    class TestTheUnlinkRereadRequestMethod:
+        class TestWhenTheRequestOfABookReReadWaits:
+            @pytest.fixture
+            def request_rows(self, tmp_path: Path) -> list[tuple[object, ...]]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    document_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT, document_reread_id)
+                    catalog.unlink_reread_request(EARLIER_REREAD_PAGE_ID)
+                    return read_request_rows(database)
+
+            def test_should_make_it_the_page_s_own_with_its_state_and_its_place_in_the_line_as_they_were(
+                self, request_rows: list[tuple[object, ...]]
+            ) -> None:
+                assert request_rows == [(EARLIER_REREAD_PAGE_ID, "waiting", 0, None, FIRST_MOMENT.timestamp(), None)]
 
     class TestTheEndRereadAttemptMethod:
         class TestWhenItsReReadFails:
@@ -2257,6 +2318,34 @@ class TestTheSqliteCatalog:
 
             def test_should_read_none(self, reread: DocumentRereadRecord | None) -> None:
                 assert reread is None
+
+    class TestThePauseDocumentRereadMethod:
+        class TestWhenTheReReadRuns:
+            @pytest.fixture
+            def reread(self, tmp_path: Path) -> DocumentRereadRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    catalog.pause_document_reread(launch_a_book_reread(catalog, started_at=FIRST_MOMENT), LATER_MOMENT)
+                    return catalog.get_latest_document_reread(DOCUMENT_ID)
+
+            def test_should_record_it_paused_at_the_moment_given(self, reread: DocumentRereadRecord | None) -> None:
+                assert reread is not None and reread.paused_at == LATER_MOMENT_TEXT
+
+    class TestTheResumeDocumentRereadMethod:
+        class TestWhenTheReReadIsPaused:
+            @pytest.fixture
+            def reread(self, tmp_path: Path) -> DocumentRereadRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    document_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    catalog.pause_document_reread(document_reread_id, LATER_MOMENT)
+                    catalog.resume_document_reread(document_reread_id)
+                    return catalog.get_latest_document_reread(DOCUMENT_ID)
+
+            def test_should_record_it_no_longer_paused(self, reread: DocumentRereadRecord | None) -> None:
+                assert reread is not None and reread.paused_at is None
 
     class TestTheCountRereadRequestsMethod:
         class TestWhenItsPagesWaitAreReadOrFailed:

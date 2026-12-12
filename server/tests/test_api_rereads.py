@@ -39,8 +39,8 @@ FAILURE_STATUS = 500
 REFUSAL_STATUS = 415
 FAILURE_MESSAGE = "OCR failed: HTTP 500 (processing_failed: simulated failure)"
 REFUSAL_MESSAGE_START = "Image refused by the OCR:"
-WAITING_REREAD_JSON = {"state": "waiting", "error": None}
-READING_REREAD_JSON = {"state": "reading", "error": None}
+WAITING_REREAD_JSON = {"state": "waiting", "error": None, "document_reread_id": None}
+READING_REREAD_JSON = {"state": "reading", "error": None, "document_reread_id": None}
 SOURCE_OF_THE_FIRST_READINGS = 'source: "ScanMyLib — OCR FakeOCR"'
 SOURCE_ONCE_A_PAGE_IS_READ_AGAIN = 'source: "ScanMyLib — OCR FakeOCR, FakeOCR-2"'
 
@@ -312,7 +312,7 @@ class TestAReadPageReadAgain:
             assert (page["status"], page["in_document"], page["reread"]) == (
                 "done",
                 True,
-                {"state": "reading", "error": None},
+                {"state": "reading", "error": None, "document_reread_id": None},
             )
 
         def test_should_keep_its_current_reading(self, held_rereads: HeldRereads) -> None:
@@ -385,7 +385,11 @@ class TestAReadPageReadAgain:
             assert (page["status"], page["error"], page["in_document"]) == ("done", None, True)
 
         def test_should_report_the_failed_re_read_with_its_error(self, failed_reread: FailedReread) -> None:
-            assert failed_reread.page_once_failed["reread"] == {"state": "failed", "error": FAILURE_MESSAGE}
+            assert failed_reread.page_once_failed["reread"] == {
+                "state": "failed",
+                "error": FAILURE_MESSAGE,
+                "document_reread_id": None,
+            }
 
         def test_should_try_it_as_many_times_as_a_first_reading(self, failed_reread: FailedReread) -> None:
             assert failed_reread.attempt_count == MAX_OCR_RETRIES + 1

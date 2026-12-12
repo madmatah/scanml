@@ -47,6 +47,8 @@ class TestTheRoutesOfTheApi:
             "DELETE /api/documents/{document_id}/order",
             "GET /api/documents/{document_id}/reread-preview",
             "POST /api/documents/{document_id}/reread",
+            "POST /api/documents/{document_id}/reread/pause",
+            "POST /api/documents/{document_id}/reread/resume",
             "GET /api/documents/{document_id}/markdown",
             "GET /api/documents/{document_id}/html",
             "GET /api/documents/{document_id}/export.zip",

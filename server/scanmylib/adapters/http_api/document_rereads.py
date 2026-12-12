@@ -1,4 +1,4 @@
-"""The routes of a book's re-read: its preview and its launch."""
+"""The routes of a book's re-read: its preview, its launch, its pause and its resume."""
 
 from __future__ import annotations
 
@@ -23,4 +23,18 @@ async def launch_reread(document_id: str, body: DocumentRereadBody, services: Se
     """409 while the engine cannot be reached or names none, when it is not the one in the body, while a re-read of the
     book is under way, and when no page of the book is to be re-read."""
     await services.document_rereads.launch(document_id, body.engine.identity(), includes_kept=body.include_kept)
+    return await describe_document_with_pages(services, services.library.require_document(document_id))
+
+
+@router.post("/{document_id}/reread/pause")
+async def pause_reread(document_id: str, services: ServicesDep) -> dict[str, object]:
+    """409 while no re-read of the book is under way."""
+    services.document_rereads.pause(document_id)
+    return await describe_document_with_pages(services, services.library.require_document(document_id))
+
+
+@router.post("/{document_id}/reread/resume")
+async def resume_reread(document_id: str, services: ServicesDep) -> dict[str, object]:
+    """409 while no re-read of the book is under way."""
+    services.document_rereads.resume(document_id)
     return await describe_document_with_pages(services, services.library.require_document(document_id))

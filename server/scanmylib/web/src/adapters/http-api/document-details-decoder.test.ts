@@ -71,6 +71,7 @@ const pageBody = (): Record<string, unknown> => {
     height: 1011,
     ocr: null,
     reading_engine: OLDER_ENGINE_BODY,
+    kept: null,
     thumb_url: `/api/pages/${PAGE_ID}/thumb`,
     image_url: `/api/pages/${PAGE_ID}/image`,
   };
@@ -96,6 +97,7 @@ const DECODED_PAGE: PageSummary = {
   thumbnailUrl: `/api/pages/${PAGE_ID}/thumb`,
   readAt: null,
   readingEngine: OLDER_ENGINE,
+  isKept: false,
 };
 
 describe('The document details decoder', () => {
@@ -201,6 +203,22 @@ describe('The document details decoder', () => {
 
       it('should give it no engine', () => {
         assert.equal(page?.readingEngine, null);
+      });
+    });
+
+    describe('When a page is kept by its owner', () => {
+      const kept = {
+        at: '2026-12-06T10:00:00+00:00',
+        reading_id: '8b2c4d6e-1f3a-4c5b-8d7e-9f0a1b2c3d4e',
+        engine: OLDER_ENGINE_BODY,
+      };
+      let page: PageSummary | undefined;
+      beforeEach(() => {
+        page = decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), kept }])).pages[0];
+      });
+
+      it('should give it as kept, so that the grid can show the kept pages alone', () => {
+        assert.equal(page?.isKept, true);
       });
     });
 

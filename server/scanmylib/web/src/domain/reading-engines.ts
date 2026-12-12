@@ -125,9 +125,12 @@ export interface ReadPage {
   readonly readingEngine: EngineIdentity | null;
 }
 
-export type PageFilter = 'all' | 'stale';
+export interface FilteredPage extends ReadPage {
+  // Its owner chose its reading, which re-reads then leave as it is.
+  readonly isKept: boolean;
+}
 
-export const PAGE_FILTERS: readonly PageFilter[] = ['all', 'stale'];
+export type PageFilter = 'all' | 'stale' | 'kept';
 
 export interface StalePageMark {
   readonly version: string | null;
@@ -167,12 +170,41 @@ export const canFilterStalePages = (readings: DocumentReadings): readings is Fil
   return readings.stalePageCount !== null && readings.stalePageCount > 0;
 };
 
-// A reload that leaves no stale page, or an engine that can no longer be reached, would otherwise show an empty grid.
-export const pageFilterInEffect = (chosenFilter: PageFilter, readings: DocumentReadings): PageFilter => {
-  return canFilterStalePages(readings) ? chosenFilter : 'all';
+export const countKeptPages = (pages: readonly FilteredPage[]): number => {
+  return pages.filter((page) => page.isKept).length;
 };
 
-export const filterPages = <Page extends ReadPage>(
+export type OfferedPageFilter =
+  | { readonly filter: 'all' }
+  | { readonly filter: 'stale' | 'kept'; readonly pageCount: number };
+
+// The filters show while one of them can apply, the kept pages' always among them, so that its count of zero says that
+// none is kept yet.
+export const offeredPageFilters = (readings: DocumentReadings, keptPageCount: number): OfferedPageFilter[] => {
+  const all: OfferedPageFilter = { filter: 'all' };
+  const kept: OfferedPageFilter = { filter: 'kept', pageCount: keptPageCount };
+  if (canFilterStalePages(readings)) return [all, { filter: 'stale', pageCount: readings.stalePageCount }, kept];
+  return keptPageCount > 0 ? [all, kept] : [];
+};
+
+// A reload that leaves no stale or kept page, or an engine that can no longer be reached, would otherwise show an empty
+// grid.
+export const pageFilterInEffect = (
+  chosenFilter: PageFilter,
+  readings: DocumentReadings,
+  keptPageCount: number,
+): PageFilter => {
+  switch (chosenFilter) {
+    case 'all':
+      return 'all';
+    case 'stale':
+      return canFilterStalePages(readings) ? 'stale' : 'all';
+    case 'kept':
+      return keptPageCount > 0 ? 'kept' : 'all';
+  }
+};
+
+export const filterPages = <Page extends FilteredPage>(
   pages: readonly Page[],
   filter: PageFilter,
   staleMarks: StalePageMarks,
@@ -182,6 +214,8 @@ export const filterPages = <Page extends ReadPage>(
       return pages;
     case 'stale':
       return pages.filter((page) => stalePageMarkOf(page, staleMarks) !== null);
+    case 'kept':
+      return pages.filter((page) => page.isKept);
   }
 };
 

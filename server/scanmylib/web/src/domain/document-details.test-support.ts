@@ -17,6 +17,7 @@ export const samplePage = (id: string, changes: Partial<PageSummary> = {}): Page
     thumbnailUrl: `/api/pages/${id}/thumb`,
     readAt: null,
     readingEngine: null,
+    isKept: false,
     ...changes,
   };
 };

@@ -1121,6 +1121,15 @@ textarea.input {
   color: var(--text);
 }
 
+.toggle-button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toggle-button[aria-disabled="true"]:hover {
+  color: var(--text-muted);
+}
+
 .toggle-button[aria-pressed="true"] {
   background: var(--surface);
   color: var(--text);

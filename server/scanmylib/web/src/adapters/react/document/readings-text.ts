@@ -1,12 +1,12 @@
 import type { TFunction } from 'i18next';
 
 import {
-  canFilterStalePages,
   type DocumentReadings,
   type EngineLabel,
   engineIdentityKey,
   labelEngineReadings,
-  PAGE_FILTERS,
+  type OfferedPageFilter,
+  offeredPageFilters,
   type PageFilter,
   type StalePageMark,
 } from '../../../domain/reading-engines.ts';
@@ -26,6 +26,8 @@ export interface StalePageMarkText {
 export interface PageFilterButton {
   readonly filter: PageFilter;
   readonly label: string;
+  // A filter of no page stays in its place, unavailable, rather than show an empty grid.
+  readonly isAvailable: boolean;
 }
 
 export interface ReadingLine {
@@ -79,20 +81,33 @@ export const stalePageMarkText = (t: TFunction, mark: StalePageMark): StalePageM
   return { text: mark.version ?? engine, title: t('Read by {{engine}}, an older engine', { engine }) };
 };
 
-const pageFilterLabel = (t: TFunction, filter: PageFilter, stalePageCount: number): string => {
-  switch (filter) {
+const pageFilterLabel = (t: TFunction, offered: OfferedPageFilter): string => {
+  switch (offered.filter) {
     case 'all':
       return t('All', { context: 'pages' });
     case 'stale':
       return t('Read by an older engine · {{count, number}}', {
-        count: stalePageCount,
+        count: offered.pageCount,
         defaultValue_one: 'Read by an older engine · {{count, number}}',
         defaultValue_other: 'Read by an older engine · {{count, number}}',
+      });
+    case 'kept':
+      return t('Kept by you · {{count, number}}', {
+        count: offered.pageCount,
+        defaultValue_one: 'Kept by you · {{count, number}}',
+        defaultValue_other: 'Kept by you · {{count, number}}',
       });
   }
 };
 
-export const pageFilterButtons = (t: TFunction, readings: DocumentReadings): PageFilterButton[] => {
-  if (!canFilterStalePages(readings)) return [];
-  return PAGE_FILTERS.map((filter) => ({ filter, label: pageFilterLabel(t, filter, readings.stalePageCount) }));
+export const pageFilterButtons = (
+  t: TFunction,
+  readings: DocumentReadings,
+  keptPageCount: number,
+): PageFilterButton[] => {
+  return offeredPageFilters(readings, keptPageCount).map((offered) => ({
+    filter: offered.filter,
+    label: pageFilterLabel(t, offered),
+    isAvailable: offered.filter === 'all' || offered.pageCount > 0,
+  }));
 };

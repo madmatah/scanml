@@ -1,9 +1,10 @@
-"""JSON shapes of the Document and Page objects, of a page's journal, of its readings and of their comparison
-(docs/API.md)."""
+"""JSON shapes of the Document and Page objects, of a page's journal, of its readings and of their comparison, and of
+the preview of a book's re-read (docs/API.md)."""
 
 from __future__ import annotations
 
 from ...application.document_readings import DocumentReadings
+from ...application.document_rereads import RereadPreview, RereadPreviewGroup
 from ...application.page_readings import ComparedReadingTexts, PageReading, PageReadingText
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity
@@ -159,4 +160,25 @@ def readings_json(readings: DocumentReadings) -> dict[str, object]:
         ],
         "stale_pages": summary.stale_page_count,
         "rereadable_pages": readings.rereadable_page_count,
+    }
+
+
+def reread_preview_json(preview: RereadPreview) -> dict[str, object]:
+    return {
+        "engine": _engine_identity_json(preview.engine),
+        "seconds_per_page": preview.seconds_per_page,
+        "pages": _reread_preview_group_json(preview.pages),
+        "kept_pages": _reread_preview_group_json(preview.kept_pages),
+    }
+
+
+def _reread_preview_group_json(group: RereadPreviewGroup) -> dict[str, object]:
+    return {
+        "engines": [
+            {"engine": _engine_identity_json(entry.engine), "pages": entry.page_count}
+            for entry in group.pages.engines_left
+        ],
+        "page_count": group.pages.page_count,
+        "added_bytes": group.cost.added_bytes,
+        "estimated_seconds": group.cost.estimated_seconds,
     }

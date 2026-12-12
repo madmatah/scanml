@@ -37,7 +37,11 @@ page's own. Adding a restore point records, under the moment given, the state of
 re-read records it as started at the moment given: each returns the id it records it under, each larger than the ids
 before it. The latest re-read of a document is the one added last, None when the document has none, and the pending
 requests of a book re-read are those of its pages that wait or are being read. A restore point and a book re-read go
-with their document, and a page's row of a restore point with its page. Adopting a reading records,
+with their document, and a page's row of a restore point with its page. The costs of the readings of an identity are,
+for each reading that the identity, compared part by part, a null part matching only a null one, made in the whole
+library, whether current or not, the duration that its summary recorded, None when it recorded none, and the total size
+of its files. The sizes of a document's current readings are the total size of the files of each of its pages' current
+reading, by page id, for the pages that have one. Adopting a reading records,
 with its files, the reading that the OCR output of a page of an older library already is, and makes it the page's
 current reading, all of it together: the rest of the page stays as it is, its status, its detected numbers and its
 summary included, and a reading whose rotation or summary is unknown is recorded without one. A reading is recorded
@@ -87,6 +91,7 @@ from ..domain.records import (
     ReadingSettings,
     ScanRecord,
 )
+from ..domain.reread_estimates import ReadingCost
 from ..domain.rereads import RereadOutcome
 from ..domain.restore_points import RestorePointPage
 from .scan_images import ScanInfo
@@ -215,3 +220,5 @@ class DocumentRereadsCatalog(Protocol):
     def add_document_reread(self, reread: NewDocumentReread) -> int: ...
     def request_reread(self, page_id: str, requested_at: datetime, document_reread_id: int | None = None) -> None: ...
     def link_reread_request(self, page_id: str, document_reread_id: int) -> None: ...
+    def list_reading_costs(self, engine: EngineIdentity) -> list[ReadingCost]: ...
+    def sum_current_reading_sizes(self, document_id: str) -> Mapping[str, int]: ...

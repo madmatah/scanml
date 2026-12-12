@@ -1,4 +1,4 @@
-"""The routes of a book's re-read: its launch."""
+"""The routes of a book's re-read: its preview and its launch."""
 
 from __future__ import annotations
 
@@ -7,8 +7,15 @@ from fastapi import APIRouter, Depends
 from .dependencies import ServicesDep, require_auth
 from .documents import describe_document_with_pages
 from .schemas import DocumentRereadBody
+from .serializers import reread_preview_json
 
 router = APIRouter(prefix="/api/documents", dependencies=[Depends(require_auth)])
+
+
+@router.get("/{document_id}/reread-preview")
+async def preview_reread(document_id: str, services: ServicesDep) -> dict[str, object]:
+    """409 while the engine cannot be reached or names none."""
+    return reread_preview_json(await services.document_rereads.preview(document_id))
 
 
 @router.post("/{document_id}/reread", status_code=202)

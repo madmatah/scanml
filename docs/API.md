@@ -101,6 +101,7 @@ Document object:
 | DELETE | `/api/documents/{id}` | – | `204`; folder moved to `LIBRARY/.trash/<slug>-<timestamp>`, and the folder that the store keeps for the document, with the scan and every reading of its pages, inside it, under `store/<document id>/`, or, where a symbolic link or a file, not a folder, stands at the document's name, or where its folder already holds an entry `store`, in a trash folder of its own, `LIBRARY/.trash/<slug>-<timestamp>-store`, under the same `store/<document id>/` |
 | PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` + `"readings"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
 | DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"` + `"readings"`: every `position` cleared, automatic order |
+| GET | `/api/documents/{id}/reread-preview` | – | what a re-read of the book would read and cost ([Re-reading a book](#re-reading-a-book)); `409` while the current engine is unknown, `404` unknown document |
 | POST | `/api/documents/{id}/reread` | `{"engine": {"name", "model", "pipeline_version"}, "include_kept"?}` | `202` Document + `"pages"` + `"readings"`, the book's stale pages queued to be read again behind a restore point ([Re-reading a book](#re-reading-a-book)); `409` with its reason, `404` unknown document, `422` |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
 | GET | `/api/documents/{id}/html` | – | `{"html": "<sanitized HTML of the whole document>"}` |
@@ -174,6 +175,52 @@ trusted only as labels: a sandbox that declares another identity changes
 which pages are stale, and nothing else.
 
 ### Re-reading a book
+
+`GET /api/documents/{id}/reread-preview` gives what a re-read of the book
+would read and what it would cost, before it is launched:
+
+```json
+{
+  "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
+  "seconds_per_page": 2.4,
+  "pages": {
+    "engines": [
+      { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" }, "pages": 212 }
+    ],
+    "page_count": 212,
+    "added_bytes": 31000000,
+    "estimated_seconds": 508.8
+  },
+  "kept_pages": {
+    "engines": [
+      { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" }, "pages": 3 }
+    ],
+    "page_count": 3,
+    "added_bytes": 438679,
+    "estimated_seconds": 7.2
+  }
+}
+```
+
+- `engine` is the current engine, which the re-read reads with, and which the
+  launch takes back in its body.
+- `pages` are the pages that the launch takes, as `rereadable_pages` counts
+  them ([Readings](#readings)), and `kept_pages` the kept pages it leaves out
+  unless `include_kept` is true: a client that offers to include them adds
+  the two groups. Each group gives the identities its pages leave, with their
+  number of pages, in the order of `engines` in `readings`.
+- `seconds_per_page` is the median of the durations of the readings that the
+  current engine made, in the whole library, once it made three: a reading
+  that waited for the engine to load would pull a mean far up. It is null
+  before, and so is each `estimated_seconds`, the seconds a page times the
+  group's pages.
+- `added_bytes` is the disk space that the group's new readings add: the mean
+  total size of the files of the readings that the current engine made, times
+  the group's pages, once it made three; before, the total size of the files
+  of the pages' current readings, which a new reading roughly repeats. It is
+  never null.
+- `409` answers while the current engine cannot be reached or names no
+  engine, with the same `detail` as the launch's.
 
 `POST /api/documents/{id}/reread` reads the book's stale pages again with the
 current engine, in one launch:

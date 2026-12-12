@@ -173,6 +173,7 @@ def document_reread_json(progress: DocumentRereadProgress) -> dict[str, object]:
         "page_count": reread.page_count,
         "done_count": progress.done_count,
         "failed_count": progress.failed_count,
+        "seconds_left": progress.seconds_left,
         "started_at": reread.started_at,
     }
 

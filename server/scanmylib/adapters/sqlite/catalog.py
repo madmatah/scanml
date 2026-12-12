@@ -356,8 +356,8 @@ class SqliteCatalog:
     def add_document_reread(self, reread: NewDocumentReread) -> int:
         return self._insert(
             "INSERT INTO document_rereads (document_id, restore_point_id, engine_name, engine_model,"
-            " engine_pipeline_version, includes_kept, page_count, started_at, started_ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " engine_pipeline_version, includes_kept, page_count, started_at, started_ts, estimated_seconds_per_page)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 reread.document_id,
                 reread.restore_point_id,
@@ -368,6 +368,7 @@ class SqliteCatalog:
                 reread.page_count,
                 timestamps.iso(reread.started_at),
                 reread.started_at.timestamp(),
+                reread.estimated_seconds_per_page,
             ),
         )
 
@@ -391,6 +392,16 @@ class SqliteCatalog:
             (document_reread_id,),
         )
         return RereadRequestCounts(pending_count=int(row["pending_count"]), failed_count=int(row["failed_count"]))
+
+    def list_reread_durations(self, document_reread_id: int) -> list[float | None]:
+        rows = self._database.all(
+            "SELECT json_extract(r.summary, '$.duration_s') AS duration_seconds"
+            " FROM document_rereads d JOIN pages p ON p.document_id = d.document_id JOIN readings r ON r.page_id = p.id"
+            " WHERE d.id = ? AND r.engine_name IS d.engine_name AND r.engine_model IS d.engine_model"
+            " AND r.engine_pipeline_version IS d.engine_pipeline_version AND r.created_ts >= d.started_ts",
+            (document_reread_id,),
+        )
+        return [None if row["duration_seconds"] is None else float(row["duration_seconds"]) for row in rows]
 
     def list_reading_costs(self, engine: EngineIdentity) -> list[ReadingCost]:
         rows = self._database.all(

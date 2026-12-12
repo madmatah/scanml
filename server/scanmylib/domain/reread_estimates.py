@@ -1,5 +1,6 @@
 """A re-read's estimates: the seconds that a page takes and the disk space that a re-read adds, from what the readings
-that the current engine already made cost, known once it made a few."""
+that the current engine already made cost, known once it made a few, and, while the re-read runs, the time it has left,
+from what its own readings took once they are a few."""
 
 from __future__ import annotations
 
@@ -82,3 +83,15 @@ def estimate_reread_cost(
         added_bytes=added_bytes,
         estimated_seconds=None if page_cost.seconds_per_page is None else page_cost.seconds_per_page * page_count,
     )
+
+
+def estimate_seconds_left(
+    launch_seconds_per_page: float | None, reread_durations_seconds: Collection[float | None], pending_page_count: int
+) -> float | None:
+    """The median of the re-read's own readings replaces the launch's figure once they are a few, rather than blending
+    with it: a blend would need a weight to tune, for a figure that the owner reads in minutes."""
+    durations_seconds = _list_recorded_durations(reread_durations_seconds)
+    seconds_per_page = (
+        _find_median(durations_seconds) if len(durations_seconds) >= MIN_READING_COUNT else launch_seconds_per_page
+    )
+    return None if seconds_per_page is None else seconds_per_page * pending_page_count

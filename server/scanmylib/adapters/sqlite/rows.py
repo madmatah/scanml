@@ -235,6 +235,7 @@ def build_document_reread_record(row: sqlite3.Row) -> DocumentRereadRecord:
         includes_kept=bool(row["includes_kept"]),
         page_count=row["page_count"],
         started_at=row["started_at"],
+        estimated_seconds_per_page=row["estimated_seconds_per_page"],
         paused_at=row["paused_at"],
         canceled_at=row["canceled_at"],
     )

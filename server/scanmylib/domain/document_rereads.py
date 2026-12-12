@@ -1,15 +1,16 @@
 """The re-read of a book: which of its pages it reads, those whose current reading another engine made, which kept
 pages it leaves out unless they are included, its state, derived from its moments and from its requests that wait or
-are being read, and its progress, from the same requests."""
+are being read, and its progress, from the same requests and from what its own readings took."""
 
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 from .readings import EngineIdentity, EnginePageCount, count_pages_by_engine, names_an_engine
 from .records import PageRecord
+from .reread_estimates import estimate_seconds_left
 from .rereads import is_read_again_by_a_reread
 
 
@@ -79,6 +80,8 @@ class DocumentRereadRecord:
     includes_kept: bool
     page_count: int
     started_at: str
+    #: As the launch estimated it, None while unknown.
+    estimated_seconds_per_page: float | None
     paused_at: str | None
     canceled_at: str | None
 
@@ -108,10 +111,14 @@ class DocumentRereadProgress:
     #: The pages whose re-read is over, landed, failed for good or ended otherwise, such as a page deleted meanwhile.
     done_count: int
     failed_count: int
+    #: None while neither the launch nor the re-read's own readings tell the seconds a page takes.
+    seconds_left: float | None
 
 
 def measure_reread_progress(
-    reread: DocumentRereadRecord, request_counts: RereadRequestCounts
+    reread: DocumentRereadRecord,
+    request_counts: RereadRequestCounts,
+    reread_durations_seconds: Collection[float | None],
 ) -> DocumentRereadProgress:
     """The pages done are the pages launched less the requests still pending, never a counter that each way out of the
     line would have to bump; failed pages count among them, so that the progress reaches its end with failures."""
@@ -120,4 +127,7 @@ def measure_reread_progress(
         state=derive_reread_state(reread, request_counts.pending_count),
         done_count=reread.page_count - request_counts.pending_count,
         failed_count=request_counts.failed_count,
+        seconds_left=estimate_seconds_left(
+            reread.estimated_seconds_per_page, reread_durations_seconds, request_counts.pending_count
+        ),
     )

@@ -458,6 +458,31 @@ def followed_reread(tmp_path_factory: pytest.TempPathFactory) -> FollowedReread:
 
 
 @dataclass(frozen=True)
+class RereadEstimatedAtItsLaunch:
+    reread_once_launched: dict[str, Any] | None
+
+
+@pytest.fixture(scope="module")
+def reread_estimated_at_its_launch(tmp_path_factory: pytest.TempPathFactory) -> RereadEstimatedAtItsLaunch:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, "Example Book", kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(client, document_id, number)
+        switch_to_the_second_engine(fake_ocr)
+        other_document_id = create_document(client, "Another Example Book", kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(client, other_document_id, number)
+        fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
+        try:
+            reread_once_launched = launch(client, document_id, SECOND_ENGINE_JSON).body["reread"]
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        wait_until_processed(client, document_id)
+        return RereadEstimatedAtItsLaunch(reread_once_launched=reread_once_launched)
+
+
+@dataclass(frozen=True)
 class RestartedReread:
     rereads_at_the_stop: dict[str, dict[str, Any] | None]
     heights_read_after_the_restart: list[int]
@@ -723,8 +748,24 @@ class TestABookReRead:
                 "page_count": len(FOLLOWED_PAGE_NUMBERS),
                 "done_count": 0,
                 "failed_count": 0,
+                "seconds_left": None,
                 "started_at": followed_reread.started_at,
             }
+
+        def test_should_give_its_time_left_as_unknown_until_the_launch_or_its_own_readings_tell_the_seconds_of_a_page(
+            self, followed_reread: FollowedReread
+        ) -> None:
+            reread = followed_reread.reread_once_launched
+            assert reread is not None and reread["seconds_left"] is None
+
+        class TestWhenTheCurrentEngineHadReadAFewPagesBeforeItsLaunch:
+            def test_should_give_as_its_time_left_the_seconds_of_a_page_that_the_launch_estimated_times_the_pages_left(
+                self, reread_estimated_at_its_launch: RereadEstimatedAtItsLaunch
+            ) -> None:
+                reread = reread_estimated_at_its_launch.reread_once_launched
+                assert reread is not None and reread["seconds_left"] == pytest.approx(
+                    FAKE_SECONDS_PER_PAGE * len(BOOK_PAGE_NUMBERS)
+                )
 
         class TestWhenAPageFailedAndTheLastOneIsBeingRead:
             def test_should_count_as_done_every_page_but_the_one_being_read_the_failed_one_included(
@@ -736,6 +777,12 @@ class TestABookReRead:
             def test_should_count_the_failed_page(self, followed_reread: FollowedReread) -> None:
                 reread = followed_reread.reread_while_the_last_page_is_read
                 assert reread is not None and reread["failed_count"] == 1
+
+            def test_should_give_as_its_time_left_the_median_of_its_own_three_readings_times_the_pages_left(
+                self, followed_reread: FollowedReread
+            ) -> None:
+                reread = followed_reread.reread_while_the_last_page_is_read
+                assert reread is not None and reread["seconds_left"] == pytest.approx(FAKE_SECONDS_PER_PAGE)
 
             def test_should_leave_the_failed_page_its_reading(self, followed_reread: FollowedReread) -> None:
                 page = followed_reread.failing_page_while_the_last_page_is_read

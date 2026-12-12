@@ -279,6 +279,7 @@ latest one is over.
   "page_count": 212,
   "done_count": 87,
   "failed_count": 2,
+  "seconds_left": 300.0,
   "started_at": "…"
 }
 ```
@@ -295,6 +296,13 @@ latest one is over.
   counts once in each.
 - `failed_count` counts the pages whose re-read failed: each keeps its
   reading, and its `reread` says that it failed ([Pages](#pages)).
+- `seconds_left` is the time the pages left take, those that wait or are
+  being read, at the seconds a page that the launch estimated as
+  `seconds_per_page` gives it in the preview. Once the re-read itself has
+  landed three readings, the median of their durations takes its place: the
+  readings that the re-read's engine made of the book's pages since the
+  launch, a scan uploaded into the book meanwhile included. It is null while
+  neither gives the seconds a page.
 
 ## Pages
 

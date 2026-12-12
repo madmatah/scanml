@@ -99,6 +99,7 @@ STALE_PAGES_NOT_KEPT = [
 ]
 
 
+LAUNCH_SECONDS_PER_PAGE = 2.4
 REREAD = DocumentRereadRecord(
     id=1,
     document_id=DOCUMENT_ID,
@@ -107,6 +108,7 @@ REREAD = DocumentRereadRecord(
     includes_kept=False,
     page_count=212,
     started_at="2026-10-13T14:02:00+02:00",
+    estimated_seconds_per_page=LAUNCH_SECONDS_PER_PAGE,
     paused_at=None,
     canceled_at=None,
 )
@@ -276,6 +278,7 @@ class TestTheDocumentRereads:
                 return measure_reread_progress(
                     REREAD,
                     RereadRequestCounts(pending_count=PENDING_REQUEST_COUNT, failed_count=FAILED_REQUEST_COUNT),
+                    (),
                 )
 
             def test_should_count_as_done_every_page_launched_whose_request_no_longer_waits_nor_is_read_failed_included(
@@ -291,11 +294,14 @@ class TestTheDocumentRereads:
             ) -> None:
                 assert progress.state is DocumentRereadState.RUNNING
 
+            def test_should_give_the_time_left_of_its_pending_pages(self, progress: DocumentRereadProgress) -> None:
+                assert progress.seconds_left == pytest.approx(LAUNCH_SECONDS_PER_PAGE * PENDING_REQUEST_COUNT)
+
         class TestWhenNoRequestIsPendingAnyMore:
             @pytest.fixture
             def progress(self) -> DocumentRereadProgress:
                 return measure_reread_progress(
-                    REREAD, RereadRequestCounts(pending_count=0, failed_count=FAILED_REQUEST_COUNT)
+                    REREAD, RereadRequestCounts(pending_count=0, failed_count=FAILED_REQUEST_COUNT), ()
                 )
 
             def test_should_count_every_page_launched_as_done_so_that_the_progress_ends_full_with_failures(

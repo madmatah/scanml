@@ -11,6 +11,9 @@ page whose request waits or is being read keeps it, its place in the line and it
 re-read: its request made again would put a request being read back to waiting, whose landing would then be dropped
 and the page read twice. Any other selected page gets a new request, which revives a failed one.
 
+The launch keeps the seconds a page that it estimated, so that the time left of a running re-read never needs the
+median of every reading in the library again: once the re-read's own readings are a few, their median takes over.
+
 While the book's latest re-read is under way, its progress follows it on the book; once it is over, nothing does, and
 the book shows its readings again."""
 
@@ -95,6 +98,7 @@ class DocumentRereads:
             raise Conflict(_UNKNOWN_ENGINE)
         if engine != current_engine:
             raise Conflict("the OCR engine is no longer the one the re-read was asked with")
+        seconds_per_page = estimate_page_cost(self._catalog.list_reading_costs(current_engine)).seconds_per_page
         with self._catalog.open_transaction():
             self._require_document(document_id)
             self._refuse_a_reread_under_way(document_id)
@@ -112,6 +116,7 @@ class DocumentRereads:
                     includes_kept=includes_kept,
                     page_count=selection.pages.page_count,
                     started_at=now,
+                    estimated_seconds_per_page=seconds_per_page,
                 )
             )
             requests = {page.id: page.reread for page in pages}
@@ -127,8 +132,12 @@ class DocumentRereads:
         latest_reread = self._catalog.get_latest_document_reread(document_id)
         if latest_reread is None:
             return None
-        progress = measure_reread_progress(latest_reread, self._catalog.count_reread_requests(latest_reread.id))
-        return progress if progress.state.is_under_way else None
+        request_counts = self._catalog.count_reread_requests(latest_reread.id)
+        if not derive_reread_state(latest_reread, request_counts.pending_count).is_under_way:
+            return None
+        return measure_reread_progress(
+            latest_reread, request_counts, self._catalog.list_reread_durations(latest_reread.id)
+        )
 
     def _require_document(self, document_id: str) -> None:
         if self._catalog.get_document(document_id) is None:

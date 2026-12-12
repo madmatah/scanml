@@ -10,6 +10,7 @@ from scanmylib.domain.reread_estimates import (
     RereadCost,
     estimate_page_cost,
     estimate_reread_cost,
+    estimate_seconds_left,
 )
 
 TYPICAL_SECONDS = (2.2, 2.4, 2.6)
@@ -26,6 +27,10 @@ PAGE_COUNT = 212
 CURRENT_READING_SIZES_BYTES = (120_000, 130_000, 125_000)
 KNOWN_PAGE_COST = PageCostEstimate(seconds_per_page=2.4, bytes_per_page=146_500.3)
 UNKNOWN_PAGE_COST = PageCostEstimate(seconds_per_page=None, bytes_per_page=None)
+LAUNCH_SECONDS_PER_PAGE = 2.4
+REREAD_SECONDS = (3.0, 3.4, 3.2)
+REREAD_MEDIAN_SECONDS = 3.2
+PENDING_PAGE_COUNT = 125
 
 
 class TestTheRereadEstimates:
@@ -185,3 +190,72 @@ class TestTheRereadEstimates:
                 self, reread_cost: RereadCost
             ) -> None:
                 assert reread_cost.added_bytes == sum(CURRENT_READING_SIZES_BYTES)
+
+    class TestTheEstimateSecondsLeftFunction:
+        class TestWhenTheReReadHasLandedFewerThanThreeReadings:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(LAUNCH_SECONDS_PER_PAGE, REREAD_SECONDS[:2], PENDING_PAGE_COUNT)
+
+            def test_should_give_the_seconds_a_page_that_the_launch_estimated_times_the_pages_left(
+                self, seconds_left: float | None
+            ) -> None:
+                assert seconds_left == pytest.approx(LAUNCH_SECONDS_PER_PAGE * PENDING_PAGE_COUNT)
+
+        class TestWhenTheReReadHasLandedThreeReadings:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(LAUNCH_SECONDS_PER_PAGE, REREAD_SECONDS, PENDING_PAGE_COUNT)
+
+            def test_should_give_their_median_times_the_pages_left_in_place_of_the_launch_s_figure(
+                self, seconds_left: float | None
+            ) -> None:
+                assert seconds_left == pytest.approx(REREAD_MEDIAN_SECONDS * PENDING_PAGE_COUNT)
+
+        class TestWhenTheLaunchDidNotKnowTheSecondsOfAPageAndTheReReadHasLandedThreeReadings:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(None, REREAD_SECONDS, PENDING_PAGE_COUNT)
+
+            def test_should_give_their_median_times_the_pages_left(self, seconds_left: float | None) -> None:
+                assert seconds_left == pytest.approx(REREAD_MEDIAN_SECONDS * PENDING_PAGE_COUNT)
+
+        class TestWhenOnlyTwoOfTheReReadSReadingsRecordedTheirDuration:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(LAUNCH_SECONDS_PER_PAGE, (*REREAD_SECONDS[:2], None), PENDING_PAGE_COUNT)
+
+            def test_should_keep_the_launch_s_figure(self, seconds_left: float | None) -> None:
+                assert seconds_left == pytest.approx(LAUNCH_SECONDS_PER_PAGE * PENDING_PAGE_COUNT)
+
+        class TestWhenAReadingOfTheReReadReportedADurationOfZeroOrLess:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(
+                    LAUNCH_SECONDS_PER_PAGE, (*REREAD_SECONDS[:2], UNRECORDED_SECONDS[0]), PENDING_PAGE_COUNT
+                )
+
+            def test_should_keep_the_launch_s_figure_as_for_a_duration_never_recorded(
+                self, seconds_left: float | None
+            ) -> None:
+                assert seconds_left == pytest.approx(LAUNCH_SECONDS_PER_PAGE * PENDING_PAGE_COUNT)
+
+        class TestWhenTheReReadSReadingsReportedDurationsAboveAnHour:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(
+                    LAUNCH_SECONDS_PER_PAGE, (*IMPLAUSIBLE_SECONDS, IMPLAUSIBLE_SECONDS[-1]), PENDING_PAGE_COUNT
+                )
+
+            def test_should_keep_the_launch_s_figure_so_that_the_time_left_never_overflows(
+                self, seconds_left: float | None
+            ) -> None:
+                assert seconds_left == pytest.approx(LAUNCH_SECONDS_PER_PAGE * PENDING_PAGE_COUNT)
+
+        class TestWhenNeitherTheLaunchNorTheReReadSReadingsTellTheSecondsOfAPage:
+            @pytest.fixture
+            def seconds_left(self) -> float | None:
+                return estimate_seconds_left(None, REREAD_SECONDS[:2], PENDING_PAGE_COUNT)
+
+            def test_should_give_the_time_left_as_unknown(self, seconds_left: float | None) -> None:
+                assert seconds_left is None

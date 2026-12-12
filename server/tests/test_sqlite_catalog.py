@@ -209,6 +209,7 @@ RESTORED_PAGE = RestorePointPage(
 )
 OTHER_ENGINE_IDENTITY = EngineIdentity(name="example-ocr", model="Example-OCR 2.0", pipeline_version="4.0")
 REREAD_PAGE_COUNT = 3
+LAUNCH_SECONDS_PER_PAGE = 2.4
 #: Ranks that order the pages neither as their ids nor as their book re-reads do.
 RANKS_OF_TIED_REQUESTS = MappingProxyType(
     {NEW_PAGE_ID: 0, SECOND_TIED_REREAD_PAGE_ID: 1, FIRST_TIED_REREAD_PAGE_ID: 2, EARLIER_REREAD_PAGE_ID: 3}
@@ -369,6 +370,7 @@ def launch_a_book_reread(
             includes_kept=False,
             page_count=REREAD_PAGE_COUNT,
             started_at=started_at,
+            estimated_seconds_per_page=LAUNCH_SECONDS_PER_PAGE,
         )
     )
 
@@ -1790,6 +1792,45 @@ class TestTheSqliteCatalog:
                     current_readings.read_alone,
                 )
 
+    class TestTheListRereadDurationsMethod:
+        class TestWhenPagesOfItsBookAndOfAnotherWereReadBeforeAndSinceItsLaunchByItsEngineAndAnother:
+            @pytest.fixture
+            def reread_durations(self, tmp_path: Path) -> list[float | None]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    add_example_page(catalog, KEPT_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    add_example_page(catalog, UNREAD_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+                    document_reread_id = launch_a_book_reread(catalog, started_at=LATER_MOMENT)
+                    catalog.complete_page(
+                        claim_the_next_page(catalog), replace(LATER_READING, id=OTHER_PAGE_READING_ID)
+                    )
+                    catalog.complete_page(
+                        claim_the_next_page(catalog),
+                        replace(NEW_READING, id=UNKNOWN_READING_ID, summary=None, created_at=LATEST_MOMENT),
+                    )
+                    catalog.request_reread(NEW_PAGE_ID, LATER_MOMENT, document_reread_id)
+                    catalog.complete_reread(
+                        reread_the_next_page(catalog),
+                        replace(NEW_READING, id=REREAD_READING_ID, created_at=LATEST_MOMENT),
+                    )
+                    add_example_document(catalog, OTHER_DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(
+                        catalog, OTHER_DOCUMENT_PAGE_ID, document_id=OTHER_DOCUMENT_ID, uploaded_at=LATEST_UPLOAD_MOMENT
+                    )
+                    catalog.complete_page(
+                        claim_the_next_page(catalog),
+                        replace(NEW_READING, id=OTHER_DOCUMENT_READING_ID, created_at=LATEST_MOMENT),
+                    )
+                    return catalog.list_reread_durations(document_reread_id)
+
+            def test_should_give_the_duration_of_each_reading_its_engine_made_of_its_book_since_its_launch(
+                self, reread_durations: list[float | None]
+            ) -> None:
+                assert Counter(reread_durations) == Counter([OCR_SUMMARY["duration_s"], None])
+
     class TestTheListReadingCostsMethod:
         class TestWhenEnginesOfIdentitiesThatDifferInOnePartReadPagesOfTwoDocuments:
             @pytest.fixture
@@ -2152,6 +2193,7 @@ class TestTheSqliteCatalog:
                                 includes_kept=False,
                                 page_count=REREAD_PAGE_COUNT,
                                 started_at=LATER_MOMENT,
+                                estimated_seconds_per_page=None,
                             )
                         )
                         catalog.request_reread(NEW_PAGE_ID, LATER_MOMENT, document_reread_id)
@@ -2184,12 +2226,20 @@ class TestTheSqliteCatalog:
             def test_should_read_the_one_launched_last_as_it_was_recorded(self, latest_reread: LatestReread) -> None:
                 reread = latest_reread.reread
                 assert reread is not None
-                assert (reread.id, reread.engine, reread.includes_kept, reread.page_count, reread.started_at) == (
+                assert (
+                    reread.id,
+                    reread.engine,
+                    reread.includes_kept,
+                    reread.page_count,
+                    reread.started_at,
+                    reread.estimated_seconds_per_page,
+                ) == (
                     latest_reread.later_reread_id,
                     OTHER_ENGINE_IDENTITY,
                     False,
                     REREAD_PAGE_COUNT,
                     LATER_MOMENT_TEXT,
+                    LAUNCH_SECONDS_PER_PAGE,
                 )
 
             def test_should_read_it_neither_paused_nor_canceled(self, latest_reread: LatestReread) -> None:

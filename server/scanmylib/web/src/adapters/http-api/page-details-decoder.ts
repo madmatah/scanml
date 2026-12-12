@@ -1,5 +1,11 @@
-import { type PageDetails, type PageReading, type PageReread, REREAD_STATES } from '../../domain/page-details.ts';
-import { readNullableEngineIdentity } from './engine-identity-decoder.ts';
+import {
+  type PageDetails,
+  type PageKept,
+  type PageReading,
+  type PageReread,
+  REREAD_STATES,
+} from '../../domain/page-details.ts';
+import { readEngineIdentity, readNullableEngineIdentity } from './engine-identity-decoder.ts';
 import { type ResponseFields, readResponseFields } from './response-fields.ts';
 
 const readPageReading = (reading: ResponseFields): PageReading => {
@@ -19,10 +25,19 @@ const readPageReread = (reread: ResponseFields): PageReread => {
   };
 };
 
+const readPageKept = (kept: ResponseFields): PageKept => {
+  return {
+    at: kept.string('at'),
+    readingId: kept.string('reading_id'),
+    engine: readEngineIdentity(kept.object('engine')),
+  };
+};
+
 export const decodePageDetails = (body: unknown): PageDetails => {
   const page = readResponseFields(body);
   const reading = page.nullableObject('ocr');
   const reread = page.nullableObject('reread');
+  const kept = page.nullableObject('kept');
   return {
     id: page.string('id'),
     documentId: page.string('document_id'),
@@ -49,6 +64,7 @@ export const decodePageDetails = (body: unknown): PageDetails => {
     reading: reading === null ? null : readPageReading(reading),
     readingEngine: readNullableEngineIdentity(page, 'reading_engine'),
     reread: reread === null ? null : readPageReread(reread),
+    kept: kept === null ? null : readPageKept(kept),
     imageUrl: page.apiPath('image_url'),
     markdown: page.string('markdown'),
   };

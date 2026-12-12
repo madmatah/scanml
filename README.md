@@ -207,7 +207,8 @@ and served as hashed files that the browser keeps until the next deployment chan
     the start of each page opens that page, and a list of the pages jumps to any of them.
   - **Organize**: reorder the pages by hand (see "Page order").
 - **Page**: the scan next to the recognized text, the page number (a number typed by hand corrects it), rotation,
-  exclusion from the document, reading the text again, deletion, and:
+  exclusion from the document, reading the text again, deletion, the notice of a page kept by you, whose reading you
+  chose, with "Let re-reads update it again", and:
   - **Compare readings**: the timeline of the page's readings, and its scan beside its current reading and the one
     picked in the timeline, each with what read it and with which settings, what changed between the two texts marked,
     a long change shortened, and how much longer or shorter the picked reading is; "Make this reading current" brings

@@ -1,6 +1,6 @@
 """The re-read of a book: which of its pages it reads, those whose current reading another engine made, which kept
-pages it leaves out unless they are included, and its state, derived from its moments and from its requests that wait or
-are being read."""
+pages it leaves out unless they are included, its state, derived from its moments and from its requests that wait or
+are being read, and its progress, from the same requests."""
 
 from __future__ import annotations
 
@@ -92,3 +92,32 @@ def derive_reread_state(reread: DocumentRereadRecord, pending_request_count: int
     if reread.paused_at is not None:
         return DocumentRereadState.PAUSED
     return DocumentRereadState.RUNNING
+
+
+@dataclass(frozen=True)
+class RereadRequestCounts:
+    #: The requests that wait or are being read.
+    pending_count: int
+    failed_count: int
+
+
+@dataclass(frozen=True)
+class DocumentRereadProgress:
+    reread: DocumentRereadRecord
+    state: DocumentRereadState
+    #: The pages whose re-read is over, landed, failed for good or ended otherwise, such as a page deleted meanwhile.
+    done_count: int
+    failed_count: int
+
+
+def measure_reread_progress(
+    reread: DocumentRereadRecord, request_counts: RereadRequestCounts
+) -> DocumentRereadProgress:
+    """The pages done are the pages launched less the requests still pending, never a counter that each way out of the
+    line would have to bump; failed pages count among them, so that the progress reaches its end with failures."""
+    return DocumentRereadProgress(
+        reread=reread,
+        state=derive_reread_state(reread, request_counts.pending_count),
+        done_count=reread.page_count - request_counts.pending_count,
+        failed_count=request_counts.failed_count,
+    )

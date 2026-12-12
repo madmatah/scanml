@@ -37,7 +37,8 @@ differ as two engines' would.
 
 Tests use `FakeOcrServer` in-process and adjust its attributes (`delay`,
 `unavailable`, `evil`, `status_body`, `fail_next`, `fails_every_parse`,
-`parses_released`, `model`, `pipeline_version`, `text_revision`) and read `requests` / `load_requests`.
+`parses_released`, `hold_parses_of_heights`, `health_released`, `model`, `pipeline_version`, `text_revision`) and read
+`requests` / `load_requests` / `health_requests`.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ import sys
 import threading
 import time
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -291,6 +292,12 @@ class FakeOcrServer:
         #: Lets a test change a page while the sandbox reads it, without waiting on time.
         self.parses_released = threading.Event()
         self.parses_released.set()
+        self._held_heights: frozenset[int] = frozenset()
+        self._held_heights_changed = threading.Condition()
+        #: Lets a test hold the answers of /health, so that a page lands while the api waits for one.
+        self.health_released = threading.Event()
+        self.health_released.set()
+        self.health_requests = 0
         self.load_requests = 0
         self._failures: list[int] = []
         self._state = "idle"
@@ -310,6 +317,13 @@ class FakeOcrServer:
         with self._state_lock:
             self._failures += [status] * count
 
+    def hold_parses_of_heights(self, heights: Iterable[int]) -> None:
+        """Lets a test stop the pages it names, by the height of their images, and let the others through, which
+        `parses_released` cannot: a parse goes on once its height is no longer held."""
+        with self._held_heights_changed:
+            self._held_heights = frozenset(heights)
+            self._held_heights_changed.notify_all()
+
     # -- engine --------------------------------------------------------------
 
     def _set_state(self, state: str) -> None:
@@ -325,6 +339,9 @@ class FakeOcrServer:
         self._set_state("ready")
 
     def health(self) -> dict[str, object]:
+        with self._state_lock:
+            self.health_requests += 1
+        self.health_released.wait()
         with self._state_lock:
             return {
                 "status": "ok",
@@ -366,6 +383,7 @@ class FakeOcrServer:
         size = image_size(body)
         if size is None:
             return 400, {"error": "bad_image", "detail": "not a decodable image"}
+        height = size[1]
         with self._state_lock:
             self._queue += 1
         try:
@@ -376,6 +394,8 @@ class FakeOcrServer:
                     failure = self._failures.pop(0) if self._failures else None
                     self.requests.append({"width": size[0], "height": size[1], "params": params})
                 self.parses_released.wait()
+                with self._held_heights_changed:
+                    self._held_heights_changed.wait_for(lambda: height not in self._held_heights)
                 if self.unavailable or failure == 503:
                     return 503, {"error": "engine_unavailable", "detail": "fake engine disabled"}
                 if failure is not None:

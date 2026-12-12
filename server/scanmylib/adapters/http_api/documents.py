@@ -12,7 +12,7 @@ from ...domain.records import DocumentRecord
 from ..zip_archives import iter_zip
 from .dependencies import Services, ServicesDep, require_auth, require_uuid
 from .schemas import DocumentBody, PageOrderBody
-from .serializers import document_json, page_json, readings_json
+from .serializers import document_json, document_reread_json, page_json, readings_json
 
 router = APIRouter(prefix="/api/documents", dependencies=[Depends(require_auth)])
 
@@ -30,12 +30,16 @@ def _document(services: Services, document_id: str) -> DocumentRecord:
 
 
 async def describe_document_with_pages(services: Services, document: DocumentRecord) -> dict[str, object]:
+    # Read together, before the wait for the engine, so that a page landing meanwhile changes neither: the grid and the
+    # progress of the book's re-read always tell the same pages pending.
     pages = services.library.list_pages(document.id)
+    reread_progress = services.document_rereads.read_progress(document.id)
     readings = await summarize_document_readings(services.ocr, pages)
     return {
         **document_json(document, services.settings.library_host_path),
         "pages": [page_json(page) for page in pages],
         "readings": readings_json(readings),
+        "reread": None if reread_progress is None else document_reread_json(reread_progress),
     }
 
 

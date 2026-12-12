@@ -96,13 +96,13 @@ Document object:
 |---|---|---|---|
 | GET | `/api/documents` | – | `{"documents": [Document…]}` sorted by `updated_at` desc |
 | PUT | `/api/documents/{id}` | `{"title", "author"?, "kind"?, "notes"?, "unwarp"?}` | upsert: `201` created / `200` updated → Document. `title` required on create. Slug is derived from the title at creation and never changes. |
-| GET | `/api/documents/{id}` | – | Document + `"pages": [Page…]` in reading order (see below) + `"readings"` (see [Readings](#readings)) |
+| GET | `/api/documents/{id}` | – | Document + `"pages": [Page…]` in reading order (see below) + `"readings"` (see [Readings](#readings)) + `"reread"` (see [Re-reading a book](#re-reading-a-book)) |
 | PATCH | `/api/documents/{id}` | any of `title, author, kind, notes, unwarp` | Document |
 | DELETE | `/api/documents/{id}` | – | `204`; folder moved to `LIBRARY/.trash/<slug>-<timestamp>`, and the folder that the store keeps for the document, with the scan and every reading of its pages, inside it, under `store/<document id>/`, or, where a symbolic link or a file, not a folder, stands at the document's name, or where its folder already holds an entry `store`, in a trash folder of its own, `LIBRARY/.trash/<slug>-<timestamp>-store`, under the same `store/<document id>/` |
-| PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` + `"readings"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
-| DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"` + `"readings"`: every `position` cleared, automatic order |
+| PUT | `/api/documents/{id}/order` | `{"page_ids": [ids of the reading order, in the wanted order]}` | `200` Document + `"pages"` + `"readings"` + `"reread"` (same shape as `GET /api/documents/{id}`); `409 {"detail": "page set changed"}`, `422`, `404`. See "Page order" |
+| DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"` + `"readings"` + `"reread"`: every `position` cleared, automatic order |
 | GET | `/api/documents/{id}/reread-preview` | – | what a re-read of the book would read and cost ([Re-reading a book](#re-reading-a-book)); `409` while the current engine is unknown, `404` unknown document |
-| POST | `/api/documents/{id}/reread` | `{"engine": {"name", "model", "pipeline_version"}, "include_kept"?}` | `202` Document + `"pages"` + `"readings"`, the book's stale pages queued to be read again behind a restore point ([Re-reading a book](#re-reading-a-book)); `409` with its reason, `404` unknown document, `422` |
+| POST | `/api/documents/{id}/reread` | `{"engine": {"name", "model", "pipeline_version"}, "include_kept"?}` | `202` Document + `"pages"` + `"readings"` + `"reread"`, the book's stale pages queued to be read again behind a restore point ([Re-reading a book](#re-reading-a-book)); `409` with its reason, `404` unknown document, `422` |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
 | GET | `/api/documents/{id}/html` | – | `{"html": "<sanitized HTML of the whole document>"}` |
 | GET | `/api/documents/{id}/export.zip?scans=0` | – | zip of the document folder (`scans=1` includes original photos); every entry has the permissions that the api gives the files it writes, whatever those of the file |
@@ -265,6 +265,36 @@ current engine, in one launch:
   reached or names no engine (`current_engine` null in `readings`), it is not
   the one in the body, a re-read of the book is under way, or no page of the
   book is to be re-read.
+
+`reread`, in `GET /api/documents/{id}` and the answers of the routes that give
+the document with its pages, follows the book's re-read while it is under
+way, and is null otherwise: before the book's first re-read, and once its
+latest one is over.
+
+```json
+"reread": {
+  "id": 7,
+  "state": "running",
+  "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
+  "page_count": 212,
+  "done_count": 87,
+  "failed_count": 2,
+  "started_at": "…"
+}
+```
+
+- `state` is `running` while its pages wait or are read.
+- `engine` is the identity it reads with, as the engine declared it at the
+  launch, and `started_at` the moment of the launch.
+- `id` names this re-read of the book: each launch gets a new one, larger
+  than those before it, so that a client tells a re-read from the next.
+- `page_count` counts the pages it was launched on, and `done_count` those
+  whose re-read is over: landed, failed, or ended otherwise, such as a page
+  deleted meanwhile. So `done_count` reaches `page_count` with failures too,
+  and the re-read is over then. A page whose own request joined the re-read
+  counts once in each.
+- `failed_count` counts the pages whose re-read failed: each keeps its
+  reading, and its `reread` says that it failed ([Pages](#pages)).
 
 ## Pages
 

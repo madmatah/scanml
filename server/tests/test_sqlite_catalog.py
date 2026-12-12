@@ -1180,6 +1180,34 @@ class TestTheSqliteCatalog:
                 assert page is not None
                 assert (page.status, page.error, page.attempts, page.generation) == ("done", None, 0, FIRST_GENERATION)
 
+    class TestTheEndKeptStateMethod:
+        class TestWhenThePageIsKeptOnTheReadingItsOwnerChose:
+            @pytest.fixture
+            def page(self, tmp_path: Path) -> PageRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.request_reread(NEW_PAGE_ID, FIRST_MOMENT)
+                    catalog.complete_reread(reread_the_next_page(catalog), LATER_READING)
+                    earlier_reading = catalog.get_reading(READING_ID)
+                    if earlier_reading is None:
+                        raise LookupError(f"no reading {READING_ID}")
+                    catalog.choose_reading(NEW_PAGE_ID, earlier_reading, LATEST_MOMENT)
+                    catalog.end_kept_state(NEW_PAGE_ID)
+                    return catalog.get_page(NEW_PAGE_ID)
+
+            def test_should_read_the_page_as_not_kept(self, page: PageRecord | None) -> None:
+                assert page is not None
+                assert page.kept is None
+
+            def test_should_leave_the_chosen_reading_current_with_its_numbers_and_summary(
+                self, page: PageRecord | None
+            ) -> None:
+                assert page is not None
+                assert (page.reading_id, page.detected_numbers, page.ocr) == (READING_ID, DETECTED_NUMBERS, OCR_SUMMARY)
+
     class TestTheRecordScanMethod:
         class TestWhenAPageOfAnOlderLibraryHasNoRecordOfItsScan:
             @pytest.fixture

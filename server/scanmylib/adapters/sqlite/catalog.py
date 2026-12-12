@@ -377,6 +377,9 @@ class SqliteCatalog:
             )
             self._database.execute("DELETE FROM rereads WHERE page_id = ?", (page_id,))
 
+    def end_kept_state(self, page_id: str) -> None:
+        self._database.execute("UPDATE pages SET kept_at = NULL, kept_reading_id = NULL WHERE id = ?", (page_id,))
+
     def adopt_reading(self, page_id: str, reading: NewReading) -> None:
         with self._database.transaction():
             self._insert_reading(page_id, reading)

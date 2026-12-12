@@ -211,6 +211,7 @@ Page object:
 | PATCH | `/api/pages/{id}` | any of `manual_number` (int or null), `excluded` (bool), `rotation` (0/90/180/270) | Page. Changing `rotation` re-queues OCR. Reassembles the document. |
 | POST | `/api/pages/{id}/reprocess` | – | `202` Page. A `done` page stays `done`, in its document, with a `reread` that waits; a page whose re-read waits or is being read keeps it as it is, its place in the line included, and one whose re-read failed waits again, at the end of the line, with its attempts cleared. Any other page goes back to `queued` for its reading. Either way, the new reading becomes the page's current one, and the earlier ones stay in the store |
 | PUT | `/api/pages/{id}/current-reading` | `{"reading_id": "<uuid>"}` | `200` Page, with that reading of the page as its current one, and the page kept ([Choosing a page's reading](#choosing-a-pages-reading)); `409` a page being read or whose last reading failed, a reading made at another rotation, one whose files the store lacks, or a page that changed meanwhile; `404` unknown page, or a reading that is not the page's; `422` |
+| DELETE | `/api/pages/{id}/kept` | | `200` Page, no longer kept, on its current reading ([Choosing a page's reading](#choosing-a-pages-reading)); `404` unknown page |
 | GET | `/api/pages/{id}/journal` | – | the journal of the page's readings, a line for each change of its current reading ([Journal](#journal)); `404` unknown page |
 | GET | `/api/pages/{id}/readings` | – | `{"page_id", "readings": [Reading…]}`, every reading of the page, oldest first ([Readings of a page](#readings-of-a-page)); `404` unknown page |
 | GET | `/api/pages/{id}/readings/{reading_id}` | – | Reading + `"markdown"`, the text of that reading as the store keeps it; `404` unknown page, a reading that is not the page's, or one whose text the store lacks |
@@ -423,6 +424,15 @@ A page whose reading its owner chose is kept: its `kept` gives the moment of
 the choice (`at`), the reading chosen (`reading_id`) and the identity of that
 reading's engine (`engine`, cleaned as `reading_engine` is). `kept` is `null`
 for any other page.
+
+A page stops being kept when a new reading that its owner asked for becomes
+its current one: its own re-read (`POST /api/pages/{id}/reprocess`) or a
+turn of the page, once that reading lands. While the reading waits or is
+under way, and when it fails, the page stays kept on the reading chosen.
+`DELETE /api/pages/{id}/kept` ends the kept state at once, so that re-reads
+update the page again: it answers the Page, with `kept` `null`, leaves the
+page's current reading as it is and adds no line to its journal; a page that
+is not kept is left as it is.
 
 ## Page order
 

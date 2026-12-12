@@ -1,5 +1,5 @@
-"""Page routes: upload, corrections, reprocessing, the choice of its current reading, the journal of its readings, its
-readings and their comparison, images."""
+"""Page routes: upload, corrections, reprocessing, the choice of its current reading and the end of its kept state, the
+journal of its readings, its readings and their comparison, images."""
 
 from __future__ import annotations
 
@@ -141,6 +141,11 @@ async def patch_page(page_id: str, body: PagePatchBody, services: ServicesDep) -
 @router.put("/api/pages/{page_id}/current-reading")
 async def choose_page_reading(page_id: str, body: ReadingChoiceBody, services: ServicesDep) -> dict[str, object]:
     return page_json(await services.library.choose_reading(page_id, body.reading_id))
+
+
+@router.delete("/api/pages/{page_id}/kept")
+async def end_page_kept_state(page_id: str, services: ServicesDep) -> dict[str, object]:
+    return page_json(services.library.end_kept_state(page_id))
 
 
 @router.get("/api/pages/{page_id}/journal")

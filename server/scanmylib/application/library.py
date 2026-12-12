@@ -15,6 +15,8 @@ Every mutation goes through `LibraryService`:
 * a reading that the owner chooses is published under the document's lock,
   then recorded only if the page is still as the choice saw it, since a
   change of rotation and a page queued again take no document's lock;
+* a kept page stops being kept when a reading that its owner asked for
+  becomes its current one, in the transaction that makes it current;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
   debounced background batch (`schedule`), or immediately via `flush`;
 * each rewrite of a document first puts back the names that its pages lost
@@ -44,7 +46,13 @@ from ..domain.pages import (
     propose_page_keys,
     summarize_ocr,
 )
-from ..domain.reading_journal import ReadingChange, ReadingChangeCause, ReadingChangeRecord, choose_new_reading_cause
+from ..domain.reading_journal import (
+    ReadingChange,
+    ReadingChangeCause,
+    ReadingChangeRecord,
+    choose_new_reading_cause,
+    ends_the_kept_state,
+)
 from ..domain.readings import build_reading_id
 from ..domain.records import (
     Conflict,
@@ -446,6 +454,12 @@ class LibraryService:
         self._assembly.schedule(document.id)
         return self.require_page(page_id)
 
+    def end_kept_state(self, page_id: str) -> PageRecord:
+        page = self.require_page(page_id)
+        if page.kept is not None:
+            self._catalog.end_kept_state(page_id)
+        return self.require_page(page_id)
+
     def _is_reading_stored_as_recorded(self, address: ReadingAddress, reading: ReadingRecord) -> bool:
         try:
             return not find_reading_files_not_as_recorded(self._store, address, reading.files)
@@ -632,12 +646,15 @@ class LibraryService:
         previous_reading_id = None if page is None else page.reading_id
         if not self._make_reading_current(claim, reading):
             return False
+        cause = choose_new_reading_cause(claim, previous_reading_id)
+        if page is not None and page.kept is not None and ends_the_kept_state(cause):
+            self._catalog.end_kept_state(claim.page_id)
         self._catalog.record_reading_change(
             ReadingChange(
                 page_id=claim.page_id,
                 from_reading_id=previous_reading_id,
                 to_reading_id=reading.id,
-                cause=choose_new_reading_cause(claim, previous_reading_id),
+                cause=cause,
                 changed_at=self._clock.now(),
             )
         )

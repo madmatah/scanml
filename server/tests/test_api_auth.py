@@ -479,7 +479,7 @@ class TestTheAuthentication:
 
         def test_should_refuse_every_route_but_the_public_ones(self, answers: RouteAnswers) -> None:
             granted_routes = [route for route, answer in answers.protected.items() if answer.status != 401]
-            assert len(answers.protected) == 29
+            assert len(answers.protected) == 30
             assert granted_routes == []
 
         def test_should_say_that_the_request_is_unauthorized(self, answers: RouteAnswers) -> None:
@@ -488,7 +488,7 @@ class TestTheAuthentication:
                 for route, answer in answers.protected.items()
                 if read_json_or_none(answer.body) != {"detail": "unauthorized"}
             ]
-            assert len(answers.protected) == 29
+            assert len(answers.protected) == 30
             assert unexplained_routes == []
 
         def test_should_find_each_public_route_among_the_routes_of_the_api(self, answers: RouteAnswers) -> None:
@@ -503,7 +503,7 @@ class TestTheAuthentication:
             self, answers: RouteAnswers
         ) -> None:
             assert answers.unchecked_routes == []
-            assert answers.route_count == 35
+            assert answers.route_count == 36
 
     class TestWhenARequestCarriesTheBearerToken:
         @pytest.fixture(scope="class")

@@ -1,5 +1,5 @@
 """The catalog of documents, pages and their kept state, readings, re-read requests and the journal of the readings, the
-re-reads of whole books and the restore points saved before them, in the SQLite database."""
+re-reads of whole books and the restore points saved before them, and what readings cost, in the SQLite database."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
 from ...domain.reading_journal import ReadingChange, ReadingChangeCause, ReadingChangeRecord
+from ...domain.readings import EngineIdentity
 from ...domain.records import (
     UNCHANGED,
     DocumentChanges,
@@ -35,6 +36,7 @@ from ...domain.records import (
     ReadingSettings,
     ScanRecord,
 )
+from ...domain.reread_estimates import ReadingCost
 from ...domain.rereads import RereadOutcome
 from ...domain.restore_points import RestorePointPage
 from .database import Database
@@ -387,6 +389,31 @@ class SqliteCatalog:
             (document_reread_id,),
         )
         return 0 if row is None else int(row["n"])
+
+    def list_reading_costs(self, engine: EngineIdentity) -> list[ReadingCost]:
+        rows = self._database.all(
+            "SELECT json_extract(r.summary, '$.duration_s') AS duration_seconds,"
+            " (SELECT COALESCE(SUM(f.size_bytes), 0) FROM reading_files f WHERE f.reading_id = r.id) AS size_bytes"
+            " FROM readings r"
+            " WHERE r.engine_name IS ? AND r.engine_model IS ? AND r.engine_pipeline_version IS ?",
+            (engine.name, engine.model, engine.pipeline_version),
+        )
+        return [
+            ReadingCost(
+                duration_seconds=None if row["duration_seconds"] is None else float(row["duration_seconds"]),
+                size_bytes=int(row["size_bytes"]),
+            )
+            for row in rows
+        ]
+
+    def sum_current_reading_sizes(self, document_id: str) -> Mapping[str, int]:
+        rows = self._database.all(
+            "SELECT p.id, SUM(f.size_bytes) AS size_bytes"
+            " FROM pages p JOIN reading_files f ON f.reading_id = p.reading_id"
+            " WHERE p.document_id = ? GROUP BY p.id",
+            (document_id,),
+        )
+        return {row["id"]: int(row["size_bytes"]) for row in rows}
 
     def end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool:
         return (

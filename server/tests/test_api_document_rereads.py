@@ -56,7 +56,20 @@ RESTORE_POINT_PAGE_QUERY = (
     "SELECT page_id, reading_id, rotation, manual_number, excluded, position, kept_at, kept_reading_id"
     " FROM restore_point_pages WHERE restore_point_id = ?"
 )
+CURRENT_READING_SIZES_QUERY = (
+    "SELECT p.id, SUM(f.size_bytes) FROM pages p JOIN reading_files f ON f.reading_id = p.reading_id"
+    " WHERE p.document_id = ? GROUP BY p.id"
+)
+READING_SIZES_OF_A_MODEL_QUERY = (
+    "SELECT SUM(f.size_bytes) FROM readings r JOIN reading_files f ON f.reading_id = r.id"
+    " WHERE r.engine_model = ? GROUP BY r.id"
+)
+#: What the fake OCR declares as the time it spent on each page.
+FAKE_SECONDS_PER_PAGE = 0.01
 UNDER_WAY_ANSWER = Answer(409, {"detail": "a re-read of this book is under way"})
+UNKNOWN_ENGINE_ANSWER = Answer(
+    409, {"detail": "the OCR engine cannot be reached, or names no engine to re-read the book with"}
+)
 
 
 def measure_page_height(page_number: int) -> int:
@@ -91,6 +104,10 @@ def launch(client: TestClient, document_id: str, engine: dict[str, Any], *, incl
             headers=AUTH,
         )
     )
+
+
+def preview(client: TestClient, document_id: str) -> Answer:
+    return capture_answer(client.get(f"/api/documents/{document_id}/reread-preview", headers=AUTH))
 
 
 def read_again_and_keep_on_its_first_reading(client: TestClient, document_id: str, page_id: str) -> None:
@@ -142,6 +159,15 @@ def read_restore_points(settings: Settings, document_id: str) -> list[dict[objec
 def read_requests(settings: Settings) -> dict[object, tuple[object, ...]]:
     rows = read_database_rows(settings, "SELECT page_id, state, attempts, document_reread_id FROM rereads", ())
     return {row[0]: row[1:] for row in rows}
+
+
+def read_current_reading_sizes(settings: Settings, document_id: str) -> dict[object, int]:
+    rows = read_database_rows(settings, CURRENT_READING_SIZES_QUERY, (document_id,))
+    return {row[0]: int(str(row[1])) for row in rows}
+
+
+def read_reading_sizes_of_the_model(settings: Settings, model: str) -> list[int]:
+    return [int(str(row[0])) for row in read_database_rows(settings, READING_SIZES_OF_A_MODEL_QUERY, (model,))]
 
 
 def read_document_reread_ids(settings: Settings, document_id: str) -> list[object]:
@@ -384,7 +410,138 @@ def refused_launches(tmp_path_factory: pytest.TempPathFactory) -> RefusedLaunche
         )
 
 
+@dataclass(frozen=True)
+class PreviewedReread:
+    page_ids: dict[str, str]
+    rereadable_pages: int | None
+    current_reading_sizes: dict[object, int]
+    preview_before_the_engine_read_a_few_pages: Answer
+    reading_sizes_of_the_current_engine: list[int]
+    preview_once_the_engine_read_a_few_pages: Answer
+    preview_of_an_unknown_document: Answer
+    preview_while_the_sandbox_names_no_engine: Answer
+    preview_while_the_sandbox_is_stopped: Answer
+
+
+@pytest.fixture(scope="module")
+def previewed_reread(tmp_path_factory: pytest.TempPathFactory) -> PreviewedReread:
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, "Example Book", kind="book")
+        page_ids = {
+            "stale": upload_and_read(client, document_id, STALE_PAGE_NUMBER),
+            "excluded": upload_and_read(client, document_id, EXCLUDED_PAGE_NUMBER),
+            "kept": upload_and_read(client, document_id, KEPT_PAGE_NUMBER),
+        }
+        client.patch(f"/api/pages/{page_ids['excluded']}", json={"excluded": True}, headers=AUTH).raise_for_status()
+        read_again_and_keep_on_its_first_reading(client, document_id, page_ids["kept"])
+        switch_to_the_second_engine(fake_ocr)
+        page_ids["current"] = upload_and_read(client, document_id, CURRENT_PAGE_NUMBER)
+        preview_before_the_engine_read_a_few_pages = preview(client, document_id)
+        rereadable_pages = read_document(client, document_id)["readings"]["rereadable_pages"]
+        other_document_id = create_document(client, "Another Example Book", kind="book")
+        for number in BOOK_PAGE_NUMBERS[:2]:
+            upload_and_read(client, other_document_id, number)
+        preview_once_the_engine_read_a_few_pages = preview(client, document_id)
+        reading_sizes_of_the_current_engine = read_reading_sizes_of_the_model(api.settings, SECOND_MODEL)
+        current_reading_sizes = read_current_reading_sizes(api.settings, document_id)
+        preview_of_an_unknown_document = preview(client, new_id())
+        fake_ocr.status_body = HEALTH_THAT_NAMES_NO_ENGINE
+        preview_while_the_sandbox_names_no_engine = preview(client, document_id)
+        fake_ocr.status_body = None
+        fake_ocr.stop()
+        return PreviewedReread(
+            page_ids=page_ids,
+            rereadable_pages=rereadable_pages,
+            current_reading_sizes=current_reading_sizes,
+            preview_before_the_engine_read_a_few_pages=preview_before_the_engine_read_a_few_pages,
+            reading_sizes_of_the_current_engine=reading_sizes_of_the_current_engine,
+            preview_once_the_engine_read_a_few_pages=preview_once_the_engine_read_a_few_pages,
+            preview_of_an_unknown_document=preview_of_an_unknown_document,
+            preview_while_the_sandbox_names_no_engine=preview_while_the_sandbox_names_no_engine,
+            preview_while_the_sandbox_is_stopped=preview(client, document_id),
+        )
+
+
 class TestABookReRead:
+    class TestWhenItIsPreviewed:
+        def test_should_answer_with_the_engine_it_reads_with(self, previewed_reread: PreviewedReread) -> None:
+            answer = previewed_reread.preview_before_the_engine_read_a_few_pages
+            assert (answer.status, answer.body["engine"]) == (200, SECOND_ENGINE_JSON)
+
+        def test_should_give_the_read_pages_that_another_engine_read_excluded_included_with_the_engine_they_leave(
+            self, previewed_reread: PreviewedReread
+        ) -> None:
+            pages = previewed_reread.preview_before_the_engine_read_a_few_pages.body["pages"]
+            assert (pages["engines"], pages["page_count"]) == ([{"engine": FIRST_ENGINE_JSON, "pages": 2}], 2)
+
+        def test_should_give_apart_the_kept_pages_it_leaves_out_so_that_the_owner_can_include_them(
+            self, previewed_reread: PreviewedReread
+        ) -> None:
+            kept_pages = previewed_reread.preview_before_the_engine_read_a_few_pages.body["kept_pages"]
+            assert (kept_pages["engines"], kept_pages["page_count"]) == ([{"engine": FIRST_ENGINE_JSON, "pages": 1}], 1)
+
+        def test_should_give_as_many_pages_as_the_book_s_readings_offer_to_re_read(
+            self, previewed_reread: PreviewedReread
+        ) -> None:
+            pages = previewed_reread.preview_before_the_engine_read_a_few_pages.body["pages"]
+            assert pages["page_count"] == previewed_reread.rereadable_pages
+
+        class TestWhenTheCurrentEngineHasReadFewerThanThreePages:
+            def test_should_give_the_time_as_unknown(self, previewed_reread: PreviewedReread) -> None:
+                body = previewed_reread.preview_before_the_engine_read_a_few_pages.body
+                assert (
+                    body["seconds_per_page"],
+                    body["pages"]["estimated_seconds"],
+                    body["kept_pages"]["estimated_seconds"],
+                ) == (None, None, None)
+
+            def test_should_give_as_disk_space_the_size_of_the_pages_current_readings(
+                self, previewed_reread: PreviewedReread
+            ) -> None:
+                body = previewed_reread.preview_before_the_engine_read_a_few_pages.body
+                page_ids, sizes = previewed_reread.page_ids, previewed_reread.current_reading_sizes
+                assert (body["pages"]["added_bytes"], body["kept_pages"]["added_bytes"]) == (
+                    sizes[page_ids["stale"]] + sizes[page_ids["excluded"]],
+                    sizes[page_ids["kept"]],
+                )
+
+        class TestWhenTheCurrentEngineHasReadThreePages:
+            def test_should_give_the_seconds_of_a_page_and_of_each_group_from_what_those_pages_took(
+                self, previewed_reread: PreviewedReread
+            ) -> None:
+                body = previewed_reread.preview_once_the_engine_read_a_few_pages.body
+                assert (
+                    body["seconds_per_page"],
+                    body["pages"]["estimated_seconds"],
+                    body["kept_pages"]["estimated_seconds"],
+                ) == pytest.approx((FAKE_SECONDS_PER_PAGE, 2 * FAKE_SECONDS_PER_PAGE, FAKE_SECONDS_PER_PAGE))
+
+            def test_should_give_as_disk_space_the_mean_size_of_its_readings_times_the_pages(
+                self, previewed_reread: PreviewedReread
+            ) -> None:
+                body = previewed_reread.preview_once_the_engine_read_a_few_pages.body
+                sizes = previewed_reread.reading_sizes_of_the_current_engine
+                mean_size_bytes = sum(sizes) / len(sizes)
+                assert (body["pages"]["added_bytes"], body["kept_pages"]["added_bytes"]) == (
+                    round(mean_size_bytes * 2),
+                    round(mean_size_bytes),
+                )
+
+        class TestWhenItCannotBePreviewed:
+            def test_should_refuse_an_unknown_book(self, previewed_reread: PreviewedReread) -> None:
+                assert previewed_reread.preview_of_an_unknown_document == Answer(404, {"detail": "document not found"})
+
+            @pytest.mark.parametrize(
+                "situation",
+                ["preview_while_the_sandbox_names_no_engine", "preview_while_the_sandbox_is_stopped"],
+                ids=["while the sandbox names no engine", "while the sandbox is stopped"],
+            )
+            def test_should_refuse_while_the_current_engine_is_unknown_as_the_launch_does(
+                self, previewed_reread: PreviewedReread, situation: str
+            ) -> None:
+                assert getattr(previewed_reread, situation) == UNKNOWN_ENGINE_ANSWER
+
     class TestWhenItIsOfferedOnTheBookSReadings:
         def test_should_count_as_many_pages_as_its_launch_requests(self, launched_reread: LaunchedReread) -> None:
             requested_pages = [

@@ -1,11 +1,12 @@
 """The catalog of documents, pages and readings in SQLite (adapters/sqlite/catalog.py): its transactions, the order of
 its lists, the changes of its documents and pages, its queue of pages to read and of re-read requests, the readings it
-records, and the journal of the readings."""
+records and what they cost, and the journal of the readings."""
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ from scanmylib.domain.records import (
     RereadState,
     ScanRecord,
 )
+from scanmylib.domain.reread_estimates import ReadingCost
 from scanmylib.domain.rereads import RereadOutcome
 from scanmylib.domain.restore_points import RestorePointPage
 
@@ -152,6 +154,8 @@ LATER_READING = NewReading(
     created_at=datetime.fromisoformat(LATEST_MOMENT_TEXT),
     files=(),
 )
+LATER_READING_WITH_A_FILE = replace(LATER_READING, files=READING_FILES[:1])
+ENGINE_WITH_ONE_PART_UNKNOWN = replace(ENGINE_IDENTITY, pipeline_version=None)
 FIRST_GENERATION = 0
 SECOND_GENERATION = 1
 FIRST_TIED_REREAD_PAGE_ID = "5a000000-0000-4000-8000-000000000001"
@@ -514,6 +518,12 @@ class GottenPageReadings:
     gotten: list[ListedReading | None]
     listed: list[ListedReading]
     of_another_page: ListedReading | None
+
+
+@dataclass(frozen=True)
+class ReadingCosts:
+    of_the_engine: list[ReadingCost]
+    of_the_engine_that_names_nothing: list[ReadingCost]
 
 
 @dataclass(frozen=True)
@@ -1779,6 +1789,83 @@ class TestTheSqliteCatalog:
                     [len(LATER_READING.files), len(NEW_READING.files)],
                     current_readings.read_alone,
                 )
+
+    class TestTheListReadingCostsMethod:
+        class TestWhenEnginesOfIdentitiesThatDifferInOnePartReadPagesOfTwoDocuments:
+            @pytest.fixture
+            def reading_costs(self, tmp_path: Path) -> ReadingCosts:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING_WITH_A_FILE)
+                    add_example_page(catalog, KEPT_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.complete_page(
+                        claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID, summary=None)
+                    )
+                    add_example_document(catalog, OTHER_DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(
+                        catalog, OTHER_DOCUMENT_PAGE_ID, document_id=OTHER_DOCUMENT_ID, uploaded_at=LATER_UPLOAD_MOMENT
+                    )
+                    catalog.complete_page(
+                        claim_the_next_page(catalog),
+                        replace(NEW_READING, id=OTHER_DOCUMENT_READING_ID, engine=ENGINE_WITH_ONE_PART_UNKNOWN),
+                    )
+                    return ReadingCosts(
+                        of_the_engine=catalog.list_reading_costs(ENGINE_IDENTITY),
+                        of_the_engine_that_names_nothing=catalog.list_reading_costs(LATER_READING.engine),
+                    )
+
+            def test_should_give_each_reading_of_the_engine_current_or_not_with_its_duration_and_its_files_total_size(
+                self, reading_costs: ReadingCosts
+            ) -> None:
+                size_bytes = sum(file.size_bytes for file in READING_FILES)
+                assert Counter(reading_costs.of_the_engine) == Counter(
+                    [
+                        ReadingCost(duration_seconds=OCR_SUMMARY["duration_s"], size_bytes=size_bytes),
+                        ReadingCost(duration_seconds=None, size_bytes=size_bytes),
+                    ]
+                )
+
+            def test_should_match_an_unknown_part_of_an_identity_only_with_an_unknown_one(
+                self, reading_costs: ReadingCosts
+            ) -> None:
+                assert reading_costs.of_the_engine_that_names_nothing == [
+                    ReadingCost(duration_seconds=OCR_SUMMARY["duration_s"], size_bytes=READING_FILES[0].size_bytes)
+                ]
+
+    class TestTheSumCurrentReadingSizesMethod:
+        class TestWhenOneOfItsPagesWasReadTwiceAnotherOnceAndAThirdNotYet:
+            @pytest.fixture
+            def current_reading_sizes(self, tmp_path: Path) -> Mapping[str, int]:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    catalog.requeue_page(NEW_PAGE_ID)
+                    catalog.complete_page(claim_the_next_page(catalog), LATER_READING_WITH_A_FILE)
+                    add_example_page(catalog, KEPT_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_PAGE_READING_ID))
+                    add_example_document(catalog, OTHER_DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(
+                        catalog, OTHER_DOCUMENT_PAGE_ID, document_id=OTHER_DOCUMENT_ID, uploaded_at=LATER_UPLOAD_MOMENT
+                    )
+                    catalog.complete_page(
+                        claim_the_next_page(catalog), replace(NEW_READING, id=OTHER_DOCUMENT_READING_ID)
+                    )
+                    add_example_page(catalog, UNREAD_PAGE_ID, uploaded_at=LATEST_UPLOAD_MOMENT)
+                    return dict(catalog.sum_current_reading_sizes(DOCUMENT_ID))
+
+            def test_should_give_the_total_size_of_each_page_s_current_reading_and_none_of_another_document(
+                self, current_reading_sizes: Mapping[str, int]
+            ) -> None:
+                assert current_reading_sizes == {
+                    NEW_PAGE_ID: READING_FILES[0].size_bytes,
+                    KEPT_PAGE_ID: sum(file.size_bytes for file in READING_FILES),
+                }
 
     class TestTheListReadingChangesMethod:
         class TestWhenAPageWasReadThenReadAgainWithAnotherPageReadBetween:

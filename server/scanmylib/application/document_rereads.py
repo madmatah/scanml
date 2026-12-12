@@ -1,5 +1,9 @@
-"""The re-read of a book's stale pages, launched behind a restore point of every page of the book, as one re-read
-request of each page that the selection takes, which the OCR loop reads as it reads a page's own.
+"""The re-read of a book's stale pages, previewed with what it costs, then launched behind a restore point of every page
+of the book, as one re-read request of each page that the selection takes, which the OCR loop reads as it reads a page's
+own.
+
+The preview gives the pages that the launch takes and, apart, the kept pages that it leaves out unless they are
+included, each with its time and its disk space, so that the owner sees both before choosing.
 
 The launch is one transaction, which touches no document, so that the book keeps its place in the library's list:
 either every page has its row in the restore point and every selected page its request, or nothing changed. A selected
@@ -9,17 +13,38 @@ and the page read twice. Any other selected page gets a new request, which reviv
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
-from ..domain.document_rereads import derive_reread_state, select_pages_to_reread
+from ..domain.document_rereads import RereadPages, derive_reread_state, select_pages_to_reread
 from ..domain.readings import EngineIdentity
 from ..domain.records import Conflict, NotFound
+from ..domain.reread_estimates import PageCostEstimate, RereadCost, estimate_page_cost, estimate_reread_cost
 from ..domain.rereads import needs_new_reread_request
 from ..domain.restore_points import capture_restore_point
 from .catalog import DocumentRereadsCatalog, NewDocumentReread
 from .clock import Clock
 from .document_readings import read_current_engine
 from .ocr_engine import OcrEngineMonitor
+
+_UNKNOWN_ENGINE = "the OCR engine cannot be reached, or names no engine to re-read the book with"
+
+
+@dataclass(frozen=True)
+class RereadPreviewGroup:
+    pages: RereadPages
+    cost: RereadCost
+
+
+@dataclass(frozen=True)
+class RereadPreview:
+    #: The engine that the re-read reads with.
+    engine: EngineIdentity
+    #: None until the engine has read a few pages.
+    seconds_per_page: float | None
+    pages: RereadPreviewGroup
+    #: The kept pages that the re-read leaves out unless they are included.
+    kept_pages: RereadPreviewGroup
 
 
 class DocumentRereads:
@@ -36,13 +61,29 @@ class DocumentRereads:
         for listener in self._work_listeners:
             listener()
 
+    async def preview(self, document_id: str) -> RereadPreview:
+        self._require_document(document_id)
+        current_engine = await read_current_engine(self._engine_monitor)
+        self._require_document(document_id)
+        selection = select_pages_to_reread(self._catalog.list_pages(document_id), current_engine, includes_kept=False)
+        if selection is None:
+            raise Conflict(_UNKNOWN_ENGINE)
+        page_cost = estimate_page_cost(self._catalog.list_reading_costs(selection.current_engine))
+        current_reading_sizes_bytes = self._catalog.sum_current_reading_sizes(document_id)
+        return RereadPreview(
+            engine=selection.current_engine,
+            seconds_per_page=page_cost.seconds_per_page,
+            pages=_preview_group(selection.pages, page_cost, current_reading_sizes_bytes),
+            kept_pages=_preview_group(selection.kept_pages_left_out, page_cost, current_reading_sizes_bytes),
+        )
+
     async def launch(self, document_id: str, engine: EngineIdentity, *, includes_kept: bool) -> None:
         """`engine` is the one the owner saw: a sandbox swapped since then never re-reads toward an engine they did not
         choose."""
         self._require_document(document_id)
         current_engine = await read_current_engine(self._engine_monitor)
         if current_engine is None:
-            raise Conflict("the OCR engine cannot be reached, or names no engine to re-read the book with")
+            raise Conflict(_UNKNOWN_ENGINE)
         if engine != current_engine:
             raise Conflict("the OCR engine is no longer the one the re-read was asked with")
         with self._catalog.open_transaction():
@@ -83,3 +124,14 @@ class DocumentRereads:
         pending_request_count = self._catalog.count_pending_reread_requests(latest_reread.id)
         if derive_reread_state(latest_reread, pending_request_count).is_under_way:
             raise Conflict("a re-read of this book is under way")
+
+
+def _preview_group(
+    pages: RereadPages, page_cost: PageCostEstimate, current_reading_sizes_bytes: Mapping[str, int]
+) -> RereadPreviewGroup:
+    return RereadPreviewGroup(
+        pages=pages,
+        cost=estimate_reread_cost(
+            page_cost, pages.page_count, (current_reading_sizes_bytes.get(page_id, 0) for page_id in pages.page_ids)
+        ),
+    )

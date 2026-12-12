@@ -72,7 +72,7 @@ class ReadingsSummary:
 def summarize_readings(
     reading_engines: Iterable[EngineIdentity | None], current_engine: EngineIdentity | None
 ) -> ReadingsSummary:
-    known_current_engine = current_engine if current_engine is not None and _names_an_engine(current_engine) else None
+    known_current_engine = current_engine if current_engine is not None and names_an_engine(current_engine) else None
     page_counts = Counter(engine for engine in reading_engines if engine is not None)
     engines = tuple(
         EngineReadings(
@@ -90,7 +90,7 @@ def summarize_readings(
     return ReadingsSummary(current_engine=known_current_engine, engines=engines, stale_page_count=stale_page_count)
 
 
-def _names_an_engine(identity: EngineIdentity) -> bool:
+def names_an_engine(identity: EngineIdentity) -> bool:
     return any(part is not None for part in (identity.name, identity.model, identity.pipeline_version))
 
 

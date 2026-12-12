@@ -1,11 +1,13 @@
-"""JSON shapes of the Document and Page objects, of a page's journal and of its readings (docs/API.md)."""
+"""JSON shapes of the Document and Page objects, of a page's journal, of its readings and of their comparison
+(docs/API.md)."""
 
 from __future__ import annotations
 
-from ...application.page_readings import PageReading, PageReadingText
+from ...application.page_readings import ComparedReadingTexts, PageReading, PageReadingText
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
 from ...domain.readings import EngineIdentity, ReadingsSummary
 from ...domain.records import DocumentRecord, PageRecord, ReadingSettings, RereadRequest, RereadState
+from .reading_comparison import ComparedSide, ReadingComparison
 
 _OCR_FIELDS = ("engine", "duration_s", "at", "images", "chars")
 
@@ -101,6 +103,18 @@ def page_readings_json(page_id: str, page_readings: list[PageReading]) -> dict[s
 
 def page_reading_text_json(text: PageReadingText) -> dict[str, object]:
     return {**_page_reading_json(text.page_reading), "markdown": text.markdown}
+
+
+def reading_comparison_json(texts: ComparedReadingTexts, comparison: ReadingComparison) -> dict[str, object]:
+    return {
+        "current": _compared_side_json(texts.current.page_reading.reading.id, comparison.current),
+        "picked": _compared_side_json(texts.picked.page_reading.reading.id, comparison.picked),
+        "is_marked": comparison.is_marked,
+    }
+
+
+def _compared_side_json(reading_id: str, side: ComparedSide) -> dict[str, object]:
+    return {"reading_id": reading_id, "html": side.html, "characters": side.character_count}
 
 
 def _page_reading_json(page_reading: PageReading) -> dict[str, object]:

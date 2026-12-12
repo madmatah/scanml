@@ -213,6 +213,7 @@ Page object:
 | GET | `/api/pages/{id}/readings` | – | `{"page_id", "readings": [Reading…]}`, every reading of the page, oldest first ([Readings of a page](#readings-of-a-page)); `404` unknown page |
 | GET | `/api/pages/{id}/readings/{reading_id}` | – | Reading + `"markdown"`, the text of that reading as the store keeps it; `404` unknown page, a reading that is not the page's, or one whose text the store lacks |
 | GET | `/api/pages/{id}/readings/{reading_id}/files/images/{name}` | – | an illustration of that reading (`image/jpeg`, `Cache-Control: private, max-age=86400`), only when the reading records it; `404` otherwise, or when the store lacks it |
+| GET | `/api/pages/{id}/readings/{reading_id}/comparison` | – | `{"current": Side, "picked": Side, "is_marked"}`, that reading compared with the page's current one, word by word ([Comparing a reading with the current one](#comparing-a-reading-with-the-current-one)); `409` a page without a current reading; `404` unknown page, a reading that is not the page's, or one whose text the store lacks |
 | DELETE | `/api/pages/{id}` | – | `204`; scan + outputs moved to `.trash`, and the folder that the store keeps for the page, with its scan and every reading, into the same trash folder, under `store/<document id>/<page id>/`; document reassembled |
 | GET | `/api/pages/{id}/image` | – | original scan |
 | GET | `/api/pages/{id}/thumb` | – | JPEG thumbnail (max 480 px) |
@@ -346,6 +347,44 @@ gives the current one's. Its illustrations are referenced as in the page's
 Markdown, `../images/<key>_<n>.jpg`, and
 `GET /api/pages/{id}/readings/{reading_id}/files/images/<key>_<n>.jpg` serves
 each of them from the store, only under a name that the reading records.
+
+### Comparing a reading with the current one
+
+`GET /api/pages/{id}/readings/{reading_id}/comparison` gives the text of that
+reading, the picked one, and of the page's current one, as HTML, with what
+changed between them marked:
+
+```json
+{
+  "current": { "reading_id": "…", "html": "<p>The <ins>joiner</ins> measures…</p>…", "characters": 729 },
+  "picked": { "reading_id": "…", "html": "<p>The <del>carpenter</del> measures…</p>…", "characters": 335 },
+  "is_marked": true
+}
+```
+
+- `html` is the reading's Markdown rendered and cleaned as
+  `GET /api/pages/{id}/html` does, its illustrations pointing at that
+  reading's files, `/api/pages/{id}/readings/{reading_id}/files/images/…`,
+  then marked, and cleaned again (`docs/SECURITY.md`).
+- The words of the current text that the picked one lacks are wrapped in
+  `<ins>`, and those of the picked text that the current one lacks in `<del>`.
+  A word is a run of non-blank characters, and a formula is one word, marked
+  whole. The reading's own `ins` and `del` are dropped, their words kept, so
+  that every `ins` and `del` is a mark.
+- A run of changed words longer than 160 characters, joined by single spaces,
+  shows its first words, within 40 characters and at least one word, then
+  `<span class="hidden-characters" data-count="N">… and N more characters</span>`,
+  where `N` counts the characters of the words left out, joined by single
+  spaces. What the run left out is dropped, with the elements it leaves empty,
+  but its illustrations stay. The text is English: `data-count` lets the web
+  UI say it in the user's language.
+- `is_marked` is `false` when nothing was marked because the texts are too
+  long or too costly to compare: over 5,000 words on either side, or a diff
+  that would pass 20,000,000 steps, charged as it runs. The two texts are
+  then given whole, unmarked. A reading compared with itself is marked, with
+  nothing to mark.
+- `characters` is the length of the reading's Markdown, in characters, as
+  the page's `ocr.chars` counts them.
 
 ## Page order
 

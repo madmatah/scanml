@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import nh3
@@ -107,7 +107,17 @@ _ATTRIBUTES = {
 }
 #: The only class kept on each tag: the mark of a formula (see _Formula).
 _FORMULA_CLASSES = {"div": "math-display", "span": "math-inline"}
-_IMAGE_REFERENCE = re.compile(r"(?:\.\./)?images/([A-Za-z0-9_-][A-Za-z0-9._-]*\.jpg)")
+_ILLUSTRATION_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.jpg")
+_IMAGE_REFERENCE = re.compile(rf"(?:\.\./)?images/({_ILLUSTRATION_NAME.pattern})")
+#: What the first pass writes, which the second pass of a comparison of readings keeps, with the marks of the
+#: comparison: the class of a page too long to render and the hint of a shortened run, with its count.
+_MARKED_ATTRIBUTES = {**_ATTRIBUTES, "pre": {"class"}, "span": {"class", "data-count"}}
+_MARKED_CLASSES = {
+    *_FORMULA_CLASSES.items(),
+    ("pre", "markdown-source"),
+    ("span", "hidden-characters"),
+}
+_DIGITS = re.compile(r"[0-9]+")
 
 #: Longer page Markdown is shown as plain text: markdown-it is superlinear on
 #: some hostile input (a minute for 2 MiB), while a dense OCR page is ~10 KB.
@@ -168,6 +178,38 @@ def render_markdown(markdown: str, files_url: str) -> str:
         _insert_formulas(_markdown.render(text), formulas),
         tags=_TAGS,
         attributes=_ATTRIBUTES,
+        attribute_filter=keep_attribute,
+        url_schemes=set(),
+        strip_comments=True,
+        link_rel="noopener noreferrer",
+    )
+
+
+def clean_marked_html(marked_html: str, files_url: str) -> str:
+    """Safe HTML for the HTML of a reading that `render_markdown` cleaned and a comparison then marked.
+
+    `files_url` is the URL of the reading's files endpoint (``/api/pages/<id>/readings/<reading_id>/files``), under
+    which `render_markdown` put its illustrations. A `data-count` can only be the comparison's: `render_markdown` keeps
+    none, and the filter sees one attribute at a time, so it cannot hold it to the span of the hint.
+    """
+    illustrations_url = f"{files_url}/images/"
+
+    def keep_attribute(tag: str, attribute: str, value: str) -> str | None:
+        if (tag, attribute) in {("img", "src"), ("a", "href")}:
+            is_illustration = value.startswith(illustrations_url) and _ILLUSTRATION_NAME.fullmatch(
+                value.removeprefix(illustrations_url)
+            )
+            return value if is_illustration else None
+        if attribute == "class":
+            return value if (tag, value) in _MARKED_CLASSES else None
+        if attribute == "data-count":
+            return value if _DIGITS.fullmatch(value) else None
+        return value
+
+    return nh3.clean(
+        marked_html,
+        tags=_TAGS,
+        attributes=_MARKED_ATTRIBUTES,
         attribute_filter=keep_attribute,
         url_schemes=set(),
         strip_comments=True,
@@ -298,13 +340,15 @@ class HtmlPreviews:
         self._render_lock = asyncio.Lock()
 
     async def render_page_preview(self, document_id: str, markdown: str) -> str:
-        async with self._render_lock:
-            return await asyncio.to_thread(render_markdown, markdown, _build_files_url(document_id))
+        return await self.render_exclusively(lambda: render_markdown(markdown, _build_files_url(document_id)))
 
     async def render_document_preview(
         self, document: DocumentRecord, sections: Sequence[Section], markdown_by_page_key: Mapping[str, str]
     ) -> str:
+        return await self.render_exclusively(
+            lambda: render_document(document.title, sections, markdown_by_page_key, _build_files_url(document.id))
+        )
+
+    async def render_exclusively[Rendered](self, render: Callable[[], Rendered]) -> Rendered:
         async with self._render_lock:
-            return await asyncio.to_thread(
-                render_document, document.title, sections, markdown_by_page_key, _build_files_url(document.id)
-            )
+            return await asyncio.to_thread(render)

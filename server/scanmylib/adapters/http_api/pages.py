@@ -1,4 +1,5 @@
-"""Page routes: upload, corrections, reprocessing, the journal of its readings, its readings, images."""
+"""Page routes: upload, corrections, reprocessing, the journal of its readings, its readings and their comparison,
+images."""
 
 from __future__ import annotations
 
@@ -16,8 +17,15 @@ from ...domain.records import PageUpload
 from ...domain.text import is_uuid
 from ..pillow_images import MAX_UPLOAD_BYTES, SCAN_MEDIA_TYPES
 from .dependencies import ServicesDep, require_auth, require_uuid
+from .reading_comparison import ComparedText, build_reading_files_url, compare_readings
 from .schemas import PagePatchBody
-from .serializers import journal_json, page_json, page_reading_text_json, page_readings_json
+from .serializers import (
+    journal_json,
+    page_json,
+    page_reading_text_json,
+    page_readings_json,
+    reading_comparison_json,
+)
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -150,6 +158,18 @@ async def page_reading_illustration(page_id: str, reading_id: str, name: str, se
     illustration = await services.page_readings.read_illustration(page_id, reading_id, name)
     # A reading never changes once written, nor do its files.
     return Response(illustration, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/api/pages/{page_id}/readings/{reading_id}/comparison")
+async def page_reading_comparison(page_id: str, reading_id: str, services: ServicesDep) -> dict[str, object]:
+    texts = await services.page_readings.read_compared_texts(page_id, reading_id)
+    current, picked = texts.current.page_reading.reading, texts.picked.page_reading.reading
+    current_text = ComparedText(texts.current.markdown, build_reading_files_url(current.page_id, current.id))
+    picked_text = ComparedText(texts.picked.markdown, build_reading_files_url(picked.page_id, picked.id))
+    comparison = await services.previews.render_exclusively(
+        lambda: compare_readings(current_text, picked_text, is_same_reading=texts.is_same_reading)
+    )
+    return reading_comparison_json(texts, comparison)
 
 
 @router.post("/api/pages/{page_id}/reprocess", status_code=202)

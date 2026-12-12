@@ -7,6 +7,7 @@ import type { DocumentCatalog } from '../../../application/document-catalog.ts';
 import type { DocumentStore } from '../../../application/document-store.ts';
 import type { EngineStatus } from '../../../application/engine-status.ts';
 import type { LibraryViewPreference } from '../../../application/library-view-preference.ts';
+import type { PageReadingsStore } from '../../../application/page-readings-store.ts';
 import type { PageStore } from '../../../application/page-store.ts';
 import type { PairingSource } from '../../../application/pairing-source.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
@@ -33,6 +34,7 @@ export interface ShellServices {
   readonly libraryView: LibraryViewPreference;
   readonly documents: DocumentStore;
   readonly pages: PageStore;
+  readonly readings: PageReadingsStore;
   readonly scheduler: Scheduler;
   readonly uuids: UuidSource;
   readonly pairing: PairingSource;

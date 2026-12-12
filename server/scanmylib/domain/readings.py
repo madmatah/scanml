@@ -73,14 +73,13 @@ def summarize_readings(
     reading_engines: Iterable[EngineIdentity | None], current_engine: EngineIdentity | None
 ) -> ReadingsSummary:
     known_current_engine = current_engine if current_engine is not None and names_an_engine(current_engine) else None
-    page_counts = Counter(engine for engine in reading_engines if engine is not None)
     engines = tuple(
         EngineReadings(
-            engine=engine,
-            page_count=page_count,
-            is_current=None if known_current_engine is None else engine == known_current_engine,
+            engine=counted.engine,
+            page_count=counted.page_count,
+            is_current=None if known_current_engine is None else counted.engine == known_current_engine,
         )
-        for engine, page_count in sorted(page_counts.items(), key=_order_engine_readings)
+        for counted in count_pages_by_engine(engine for engine in reading_engines if engine is not None)
     )
     stale_page_count = (
         None
@@ -94,7 +93,21 @@ def names_an_engine(identity: EngineIdentity) -> bool:
     return any(part is not None for part in (identity.name, identity.model, identity.pipeline_version))
 
 
-def _order_engine_readings(
+@dataclass(frozen=True)
+class EnginePageCount:
+    engine: EngineIdentity
+    page_count: int
+
+
+def count_pages_by_engine(reading_engines: Iterable[EngineIdentity]) -> tuple[EnginePageCount, ...]:
+    page_counts = Counter(reading_engines)
+    return tuple(
+        EnginePageCount(engine, page_count)
+        for engine, page_count in sorted(page_counts.items(), key=_order_engine_page_counts)
+    )
+
+
+def _order_engine_page_counts(
     counted_engine: tuple[EngineIdentity, int],
 ) -> tuple[int, tuple[bool, str], tuple[bool, str], tuple[bool, str]]:
     engine, page_count = counted_engine

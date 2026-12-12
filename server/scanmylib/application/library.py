@@ -551,7 +551,7 @@ class LibraryService:
             # Not BaseException: at a shutdown, the canceled publication's thread may still be writing, and putting
             # the current reading back would race it.
             except Exception:
-                await self._put_back_current_reading(claim, page)
+                await self._put_back_current_reading(page, claim.slug)
                 raise
         self._assembly.schedule(claim.document_id)
         return True
@@ -581,7 +581,7 @@ class LibraryService:
             self._touch(claim.document_id)
         return is_current
 
-    async def _put_back_current_reading(self, claim: PageClaim, page: PageRecord) -> None:
+    async def _put_back_current_reading(self, page: PageRecord, slug: str) -> None:
         """Publish again the reading that the page's row names, so that a failed publication leaves no name of its
         attempt in the output."""
         if page.reading_id is None:
@@ -590,18 +590,18 @@ class LibraryService:
             current_reading = self._catalog.get_reading(page.reading_id)
             if current_reading is None:
                 raise LookupError(f"the page's current reading, {page.reading_id}, is not recorded")
-            address = ReadingAddress(claim.document_id, claim.page_id, current_reading.id)
+            address = ReadingAddress(page.document_id, page.id, current_reading.id)
             await asyncio.to_thread(
                 self._files.publish_reading,
-                claim.slug,
-                claim.key,
+                slug,
+                page.key,
                 self._store.locate_reading(address),
                 [file.path for file in current_reading.files],
-                stored_page=self._store.locate_page(claim.document_id, claim.page_id),
+                stored_page=self._store.locate_page(page.document_id, page.id),
                 page_has_reading=True,
             )
         except asyncio.CancelledError:
-            self._documents_with_a_canceled_completion.add(claim.document_id)
+            self._documents_with_a_canceled_completion.add(page.document_id)
             raise
         # The failure that follows is the publication's, which the caller raises: this one must not replace it.
         except Exception:
@@ -609,7 +609,7 @@ class LibraryService:
                 "page %s: cannot publish its current reading again after a failed publication,"
                 " so its files in the library may mix two readings until the next change of its document puts its"
                 " names back, the api starts again or the page is read again",
-                claim.key,
+                page.key,
             )
 
     # -- layout and assembly ---------------------------------------------------

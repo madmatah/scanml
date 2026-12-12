@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
+from ...application.document_readings import DocumentReadings
 from ...application.page_readings import ComparedReadingTexts, PageReading, PageReadingText
 from ...domain.reading_journal import JournalReading, ReadingChangeRecord
-from ...domain.readings import EngineIdentity, ReadingsSummary
+from ...domain.readings import EngineIdentity
 from ...domain.records import DocumentRecord, KeptState, PageRecord, ReadingSettings, RereadRequest, RereadState
 from .reading_comparison import ComparedSide, ReadingComparison
 
@@ -148,7 +149,8 @@ def _engine_identity_json(identity: EngineIdentity) -> dict[str, object]:
     return {"name": identity.name, "model": identity.model, "pipeline_version": identity.pipeline_version}
 
 
-def readings_json(summary: ReadingsSummary) -> dict[str, object]:
+def readings_json(readings: DocumentReadings) -> dict[str, object]:
+    summary = readings.summary
     return {
         "current_engine": None if summary.current_engine is None else _engine_identity_json(summary.current_engine),
         "engines": [
@@ -156,4 +158,5 @@ def readings_json(summary: ReadingsSummary) -> dict[str, object]:
             for entry in summary.engines
         ],
         "stale_pages": summary.stale_page_count,
+        "rereadable_pages": readings.rereadable_page_count,
     }

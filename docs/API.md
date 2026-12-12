@@ -140,10 +140,11 @@ waiting three seconds at most, however slowly the health comes in:
 "readings": {
   "current_engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" },
   "engines": [
-    { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" }, "pages": 212, "current": false },
+    { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.6", "pipeline_version": "v1.6" }, "pages": 215, "current": false },
     { "engine": { "name": "paddleocr-vl", "model": "PaddleOCR-VL-1.8", "pipeline_version": "v1.8" }, "pages": 30, "current": true }
   ],
-  "stale_pages": 212
+  "stale_pages": 215,
+  "rereadable_pages": 212
 }
 ```
 
@@ -158,11 +159,15 @@ waiting three seconds at most, however slowly the health comes in:
   whose identity names nothing (each part null) is never the current engine's.
   The reading settings, such as `unwarp`, are no part of an identity: changing
   them makes no page stale.
+- `rereadable_pages` counts the pages that a re-read of the book would read
+  without its kept pages ([Re-reading a book](#re-reading-a-book)): the stale
+  pages that are `done` and not kept, here 212 of the 215 stale pages, 3 of
+  them kept by the owner.
 - `current_engine` is null when the current engine is **unknown**, not only
   when the sandbox is stopped: when it does not answer within those three
-  seconds, or answers without naming its engine. Each `current` and
-  `stale_pages` are then null too, rather than false and 0, while the counts
-  stay.
+  seconds, or answers without naming its engine. Each `current`,
+  `stale_pages` and `rereadable_pages` are then null too, rather than false
+  and 0, while the counts stay.
 
 The identities are the engine's own words, cleaned (see [Pages](#pages)) and
 trusted only as labels: a sandbox that declares another identity changes

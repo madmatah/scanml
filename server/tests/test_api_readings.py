@@ -87,6 +87,7 @@ READINGS_WHILE_THE_CURRENT_ENGINE_IS_UNKNOWN = {
     "current_engine": None,
     "engines": [{"engine": FAKE_ENGINE_JSON, "pages": len(FIRST_ENGINE_PAGE_NUMBERS), "current": None}],
     "stale_pages": None,
+    "rereadable_pages": None,
 }
 
 FileIdentities = dict[str, tuple[int, int]]
@@ -1110,6 +1111,11 @@ class TestABookReadByTwoEngines:
         ) -> None:
             assert book_read_by_two_engines.document["readings"]["stale_pages"] == len(FIRST_ENGINE_PAGE_NUMBERS)
 
+        def test_should_offer_to_re_read_the_pages_that_the_other_engine_read(
+            self, book_read_by_two_engines: BookReadByTwoEngines
+        ) -> None:
+            assert book_read_by_two_engines.document["readings"]["rereadable_pages"] == len(FIRST_ENGINE_PAGE_NUMBERS)
+
         def test_should_give_each_page_the_engine_of_its_current_reading(
             self, book_read_by_two_engines: BookReadByTwoEngines
         ) -> None:
@@ -1179,6 +1185,11 @@ class TestABookReadByTwoEngines:
             ) -> None:
                 readings = book_read_by_two_engines.readings_once_the_sandbox_stopped
                 assert (readings["current_engine"], readings["stale_pages"]) == (None, None)
+
+            def test_should_give_the_count_of_pages_to_re_read_as_unknown_rather_than_zero(
+                self, book_read_by_two_engines: BookReadByTwoEngines
+            ) -> None:
+                assert book_read_by_two_engines.readings_once_the_sandbox_stopped["rereadable_pages"] is None
 
 
 class TestABookWhoseSandboxIsSlowToAnswerItsHealth:

@@ -153,6 +153,7 @@ def read_document_reread_ids(settings: Settings, document_id: str) -> list[objec
 class LaunchedReread:
     page_ids: dict[str, str]
     duplicate_page_ids: tuple[str, str]
+    rereadable_pages_before: int | None
     answer: Answer
     rereads_once_launched: dict[str, dict[str, Any] | None]
     page_states_before: dict[object, tuple[object, ...]]
@@ -190,6 +191,7 @@ def launched_reread(tmp_path_factory: pytest.TempPathFactory) -> LaunchedReread:
         other_document_id = create_document(client, "Another Example Book", kind="book")
         upload_and_read(client, other_document_id, STALE_PAGE_NUMBER)
         page_states_before = read_page_states(api.settings, document_id)
+        rereadable_pages_before = read_document(client, document_id)["readings"]["rereadable_pages"]
         reading_count_before = len(fake_ocr.requests)
         fake_ocr.parses_released.clear()
         try:
@@ -206,6 +208,7 @@ def launched_reread(tmp_path_factory: pytest.TempPathFactory) -> LaunchedReread:
         return LaunchedReread(
             page_ids=page_ids,
             duplicate_page_ids=duplicate_page_ids,
+            rereadable_pages_before=rereadable_pages_before,
             answer=answer,
             rereads_once_launched=rereads_once_launched,
             page_states_before=page_states_before,
@@ -382,6 +385,13 @@ def refused_launches(tmp_path_factory: pytest.TempPathFactory) -> RefusedLaunche
 
 
 class TestABookReRead:
+    class TestWhenItIsOfferedOnTheBookSReadings:
+        def test_should_count_as_many_pages_as_its_launch_requests(self, launched_reread: LaunchedReread) -> None:
+            requested_pages = [
+                reread for reread in launched_reread.rereads_once_launched.values() if reread is not None
+            ]
+            assert launched_reread.rereadable_pages_before == len(requested_pages)
+
     class TestWhenItIsLaunched:
         def test_should_answer_that_it_is_accepted_with_the_book_and_its_pages(
             self, launched_reread: LaunchedReread

@@ -12,6 +12,9 @@ Every mutation goes through `LibraryService`:
   publication that fails puts the page's current reading back in the folder;
 * a reading made current appends its line to the page's journal, in the
   transaction that makes it current;
+* a reading that the owner chooses is published under the document's lock,
+  then recorded only if the page is still as the choice saw it, since a
+  change of rotation and a page queued again take no document's lock;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
   debounced background batch (`schedule`), or immediately via `flush`;
 * each rewrite of a document first puts back the names that its pages lost
@@ -35,11 +38,13 @@ from ..domain.pages import (
     AttemptOutcome,
     conclude_failed_attempt,
     conclude_released_attempt,
+    find_reading_choice_refusal,
     is_claim_current,
+    is_page_as_seen,
     propose_page_keys,
     summarize_ocr,
 )
-from ..domain.reading_journal import ReadingChange, ReadingChangeRecord, choose_new_reading_cause
+from ..domain.reading_journal import ReadingChange, ReadingChangeCause, ReadingChangeRecord, choose_new_reading_cause
 from ..domain.readings import build_reading_id
 from ..domain.records import (
     Conflict,
@@ -50,6 +55,7 @@ from ..domain.records import (
     PageClaim,
     PageRecord,
     PageUpload,
+    ReadingRecord,
     ReadingSettings,
     ScanRecord,
 )
@@ -68,7 +74,7 @@ from .library_files import LibraryFiles
 from .ocr_engine import PageOcrOutput
 from .publisher import DocumentSections, Publisher
 from .scan_images import ImageRejected, ScanImages
-from .store import ReadingAddress, Store, StoreHoldsAnotherScan
+from .store import ReadingAddress, Store, StoreHoldsAnotherScan, StorePathRefused, find_reading_files_not_as_recorded
 from .thumbnails import Thumbnails
 
 log = logging.getLogger(__name__)
@@ -398,6 +404,71 @@ class LibraryService:
             self._touch(page.document_id)
             self._refresh_layout(page.document_id)
         self._assembly.schedule(page.document_id)
+
+    async def choose_reading(self, page_id: str, reading_id: str) -> PageRecord:
+        page = self.require_page(page_id)
+        async with self._lock(page.document_id):
+            page_as_seen = self.require_page(page_id)
+            reading = self._catalog.get_reading(reading_id)
+            if reading is None or reading.page_id != page_id:
+                raise NotFound("the page has no reading of this id")
+            if reading.id == page_as_seen.reading_id:
+                return page_as_seen
+            refusal = find_reading_choice_refusal(page_as_seen, reading.rotation)
+            if refusal is not None:
+                raise Conflict(refusal)
+            document = self.require_document(page_as_seen.document_id)
+            address = ReadingAddress(document.id, page_id, reading.id)
+            if not await asyncio.to_thread(self._is_reading_stored_as_recorded, address, reading):
+                raise Conflict("the store lacks files of the reading, or keeps them under another size")
+            try:
+                await asyncio.to_thread(
+                    self._files.publish_reading,
+                    document.slug,
+                    page_as_seen.key,
+                    self._store.locate_reading(address),
+                    [file.path for file in reading.files],
+                    stored_page=self._store.locate_page(document.id, page_id),
+                    page_has_reading=page_as_seen.reading_id is not None,
+                )
+                with self._catalog.open_transaction():
+                    self._record_choice(page_as_seen, reading)
+            except asyncio.CancelledError:
+                self._documents_with_a_canceled_completion.add(document.id)
+                raise
+            # Not BaseException: at a shutdown, the canceled publication's thread may still be writing, and putting
+            # the current reading back would race it.
+            except Exception:
+                page_now = self.get_page(page_id)
+                if page_now is not None:
+                    await self._put_back_current_reading(page_now, document.slug)
+                raise
+        self._assembly.schedule(document.id)
+        return self.require_page(page_id)
+
+    def _is_reading_stored_as_recorded(self, address: ReadingAddress, reading: ReadingRecord) -> bool:
+        try:
+            return not find_reading_files_not_as_recorded(self._store, address, reading.files)
+        except StorePathRefused:
+            return False
+
+    def _record_choice(self, page_as_seen: PageRecord, reading: ReadingRecord) -> None:
+        page = self.require_page(page_as_seen.id)
+        if not is_page_as_seen(page_as_seen, page):
+            raise Conflict("the page changed while its reading was being chosen")
+        chosen_at = self._clock.now()
+        self._catalog.choose_reading(page.id, reading, chosen_at)
+        self._catalog.record_reading_change(
+            ReadingChange(
+                page_id=page.id,
+                from_reading_id=page.reading_id,
+                to_reading_id=reading.id,
+                cause=ReadingChangeCause.CHOSEN_BY_OWNER,
+                changed_at=chosen_at,
+            )
+        )
+        self._touch(page.document_id)
+        self._refresh_layout(page.document_id)
 
     def reorder_pages(self, document_id: str, page_ids: Sequence[str]) -> DocumentRecord:
         """Put the pages of the reading order in the given order.

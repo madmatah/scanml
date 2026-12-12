@@ -54,6 +54,7 @@ class TestTheRoutesOfTheApi:
             "GET /api/pages/{page_id}/html",
             "PATCH /api/pages/{page_id}",
             "POST /api/pages/{page_id}/reprocess",
+            "PUT /api/pages/{page_id}/current-reading",
             "GET /api/pages/{page_id}/journal",
             "GET /api/pages/{page_id}/readings",
             "GET /api/pages/{page_id}/readings/{reading_id}",

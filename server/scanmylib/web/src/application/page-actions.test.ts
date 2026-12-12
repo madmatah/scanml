@@ -13,6 +13,7 @@ import type { PageChanges } from './page-store.ts';
 type PageRequest =
   | { readonly kind: 'update'; readonly pageId: string; readonly changes: PageChanges }
   | { readonly kind: 'readAgain'; readonly pageId: string }
+  | { readonly kind: 'endKeptState'; readonly pageId: string }
   | { readonly kind: 'delete'; readonly pageId: string };
 
 type Observed =
@@ -64,6 +65,7 @@ const arrange = (): Arrangement => {
     pages: {
       updatePage: (pageId, changes) => send({ kind: 'update', pageId, changes }),
       readPageAgain: (pageId) => send({ kind: 'readAgain', pageId }),
+      endKeptState: (pageId) => send({ kind: 'endKeptState', pageId }),
       deletePage: (pageId) => send({ kind: 'delete', pageId }),
     },
     // The page's load never settles, so that what comes during it can be observed.
@@ -125,6 +127,11 @@ describe('The page actions', () => {
           name: 'the text read again',
           action: { kind: 'readAgain' },
           request: { kind: 'readAgain', pageId: PAGE_ID },
+        },
+        {
+          name: 'the page let re-reads update it again',
+          action: { kind: 'endKeptState' },
+          request: { kind: 'endKeptState', pageId: PAGE_ID },
         },
       ];
       for (const { name, action, request } of rows) {

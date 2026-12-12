@@ -5,7 +5,8 @@ export type PageAction =
   | { readonly kind: 'clearNumber' }
   | { readonly kind: 'rotate'; readonly rotation: number }
   | { readonly kind: 'setExclusion'; readonly isExcluded: boolean }
-  | { readonly kind: 'readAgain' };
+  | { readonly kind: 'readAgain' }
+  | { readonly kind: 'endKeptState' };
 
 export type PageActionOutcome =
   | { readonly kind: 'succeeded'; readonly action: PageAction }
@@ -15,7 +16,7 @@ export type PageDeletion = { readonly kind: 'deleted' } | { readonly kind: 'fail
 
 export interface PageActionsOptions {
   readonly pageId: string;
-  readonly pages: Pick<PageStore, 'updatePage' | 'readPageAgain' | 'deletePage'>;
+  readonly pages: Pick<PageStore, 'updatePage' | 'readPageAgain' | 'endKeptState' | 'deletePage'>;
   readonly reload: () => Promise<void>;
   readonly onBusyChange: (isBusy: boolean) => void;
 }
@@ -25,7 +26,9 @@ export interface PageActions {
   deletePage(onDeletion: (deletion: PageDeletion) => void): Promise<void>;
 }
 
-const changesOf = (action: Exclude<PageAction, { readonly kind: 'readAgain' }>): PageChanges => {
+type PageChange = Exclude<PageAction, { readonly kind: 'readAgain' } | { readonly kind: 'endKeptState' }>;
+
+const changesOf = (action: PageChange): PageChanges => {
   switch (action.kind) {
     case 'saveNumber':
       return { manualNumber: action.number };
@@ -48,7 +51,14 @@ export const createPageActions = ({ pageId, pages, reload, onBusyChange }: PageA
   };
 
   const request = (action: PageAction): Promise<void> => {
-    return action.kind === 'readAgain' ? pages.readPageAgain(pageId) : pages.updatePage(pageId, changesOf(action));
+    switch (action.kind) {
+      case 'readAgain':
+        return pages.readPageAgain(pageId);
+      case 'endKeptState':
+        return pages.endKeptState(pageId);
+      default:
+        return pages.updatePage(pageId, changesOf(action));
+    }
   };
 
   const run = async (action: PageAction, onOutcome: (outcome: PageActionOutcome) => void): Promise<void> => {

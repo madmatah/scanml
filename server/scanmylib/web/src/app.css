@@ -858,6 +858,10 @@ textarea.input {
   color: var(--info);
 }
 
+.notice-kept .icon {
+  color: var(--accent);
+}
+
 .link-button {
   padding: 0;
   border: 0;

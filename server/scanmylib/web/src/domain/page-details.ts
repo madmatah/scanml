@@ -10,6 +10,13 @@ export interface PageReread {
   readonly error: string | null;
 }
 
+// The page's owner chose its reading, which re-reads then leave as it is.
+export interface PageKept {
+  readonly at: string;
+  readonly readingId: string;
+  readonly engine: EngineIdentity;
+}
+
 export interface PageReading {
   readonly engine: string | null;
   readonly durationSeconds: number | null;
@@ -44,6 +51,7 @@ export interface PageDetails {
   readonly reading: PageReading | null;
   readonly readingEngine: EngineIdentity | null;
   readonly reread: PageReread | null;
+  readonly kept: PageKept | null;
   readonly imageUrl: string;
   readonly markdown: string;
 }

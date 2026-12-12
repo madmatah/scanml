@@ -2,8 +2,8 @@ import type { TFunction } from 'i18next';
 
 import type { DateFormatting, NumberFormatting } from '../../../domain/formatting.ts';
 import type { PageDetails, PageReading } from '../../../domain/page-details.ts';
-import { type EngineIdentity, labelReread, type RereadLabels } from '../../../domain/reading-engines.ts';
-import { formatDateTime, formatSeconds, quoted } from '../../i18next/formatted-text.ts';
+import { type EngineIdentity, labelReread, type RereadLabels, shownNameOf } from '../../../domain/reading-engines.ts';
+import { formatDateTime, formatDayInSentence, formatSeconds, quoted } from '../../i18next/formatted-text.ts';
 import { numberSourceLabel, pageStatusLabel, pageTitle } from '../../i18next/page-labels.ts';
 
 export interface DetailRow {
@@ -162,4 +162,28 @@ export const buildRereadNotice = (
         detail: page.reread.error === '' ? null : page.reread.error,
       };
   }
+};
+
+export interface KeptNotice {
+  readonly title: string;
+  readonly body: string;
+  readonly endLabel: string;
+}
+
+// The notice names the reading its owner chose, which stays the page's current one while the page is kept.
+export const buildKeptNotice = (
+  t: TFunction,
+  dates: DateFormatting,
+  page: PageDetails,
+  now: Date,
+): KeptNotice | null => {
+  if (page.kept === null) return null;
+  return {
+    title: t('Kept by you:'),
+    body: t('you chose its {{engine}} reading on {{day}}. Re-reads of the book or the library leave this page out.', {
+      engine: shownNameOf(page.kept.engine) ?? t('[unknown engine]'),
+      day: formatDayInSentence(dates, page.kept.at, now),
+    }),
+    endLabel: t('Let re-reads update it again'),
+  };
 };

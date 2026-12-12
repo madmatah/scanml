@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import type { DateFormatting, NumberFormatting } from '../../../domain/formatting.ts';
+import { calendarDayOf, type DateFormatting, type NumberFormatting } from '../../../domain/formatting.ts';
 import {
   findReading,
   lengthChangeOf,
@@ -8,10 +8,10 @@ import {
   type ReadingComparison,
   type ReadingSettings,
   type RecordedReading,
-  readingDayOf,
   readingNoteOf,
 } from '../../../domain/page-readings.ts';
 import { type EngineIdentity, shownNameOf } from '../../../domain/reading-engines.ts';
+import { formatDayInSentence } from '../../i18next/formatted-text.ts';
 
 export interface ComparisonFormatting {
   readonly numbers: NumberFormatting;
@@ -25,7 +25,7 @@ const engineLabel = (t: TFunction, engine: EngineIdentity): string => {
 };
 
 const dayText = (t: TFunction, dates: DateFormatting, createdAt: string, now: Date): string => {
-  const day = readingDayOf(createdAt, now);
+  const day = calendarDayOf(createdAt, now);
   switch (day.kind) {
     case 'today':
       return t('Today');
@@ -80,19 +80,6 @@ export const settingsText = (t: TFunction, settings: ReadingSettings | null, rot
   ].join(' · ');
 };
 
-// A sentence reads "The 12 Oct reading", never "The Today reading".
-const dayInSentence = (dates: DateFormatting, createdAt: string, now: Date): string => {
-  const day = readingDayOf(createdAt, now);
-  switch (day.kind) {
-    case 'today':
-      return dates.formatDay(now, false);
-    case 'day':
-      return dates.formatDay(day.date, !day.isThisYear);
-    case 'unknown':
-      return NO_VALUE;
-  }
-};
-
 const lengthLineReadingName = (
   dates: DateFormatting,
   picked: RecordedReading,
@@ -101,7 +88,7 @@ const lengthLineReadingName = (
   now: Date,
 ): string => {
   const name = lengthLineNameOf(picked, current, currentEngine);
-  return name.kind === 'engine' ? name.name : dayInSentence(dates, picked.createdAt, now);
+  return name.kind === 'engine' ? name.name : formatDayInSentence(dates, picked.createdAt, now);
 };
 
 // How much longer or shorter the picked reading is than the current one; nothing beside the current reading alone.

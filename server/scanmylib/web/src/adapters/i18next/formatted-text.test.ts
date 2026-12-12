@@ -7,6 +7,7 @@ import { CATALOGS } from './catalogs.ts';
 import {
   formatBytes,
   formatDateTime,
+  formatDayInSentence,
   formatPercent,
   formatRelativeTime,
   formatSeconds,
@@ -254,6 +255,27 @@ describe('The formatted text', () => {
 
       it('should show no value rather than an invalid date', () => {
         assert.equal(text, '\u2014');
+      });
+    });
+  });
+
+  describe('The formatDayInSentence() function', () => {
+    const now = new Date('2026-12-12T15:00:00+00:00');
+    let localization: Localization;
+    beforeEach(async () => {
+      localization = await createLocalizationFor(ENGLISH_LANGUAGES, CATALOGS);
+    });
+
+    describe('When the days are today, earlier this year, in another year, and unknown', () => {
+      let days: string[];
+      beforeEach(() => {
+        days = ['2026-12-12T09:00:00+00:00', '2026-12-06T10:00:00+00:00', '2025-12-06T10:00:00+00:00', ''].map(
+          (isoDate) => formatDayInSentence(localization.dates, isoDate, now),
+        );
+      });
+
+      it('should name each by its date, never "Today", with its year only in another year', () => {
+        assert.deepEqual(days, ['Dec 12', 'Dec 6', 'Dec 6, 2025', '\u2014']);
       });
     });
   });

@@ -17,15 +17,12 @@ import {
   type LengthLineName,
   lengthChangeOf,
   lengthLineNameOf,
-  type ReadingDay,
   type ReadingNote,
   type RecordedReading,
-  readingDayOf,
   readingNoteOf,
 } from './page-readings.ts';
 import { sampleEngine } from './reading-engines.test-support.ts';
 
-const NOW = new Date('2026-12-12T15:00:00+00:00');
 const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
 const CURRENT_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
 const OTHER_FAMILY_ENGINE = sampleEngine({ name: 'example-engine', model: 'ExampleOCR-2', pipelineVersion: '1' });
@@ -188,48 +185,6 @@ describe('The readings of a page', () => {
 
         it(rule, () => {
           assert.deepEqual(note, expected);
-        });
-      });
-    }
-  });
-
-  describe('The readingDayOf() function', () => {
-    const rows: { situation: string; createdAt: string; rule: string; expected: ReadingDay }[] = [
-      {
-        situation: 'When the reading was made today',
-        createdAt: '2026-12-12T12:00:00+00:00',
-        rule: 'should be today',
-        expected: { kind: 'today' },
-      },
-      {
-        situation: 'When the reading was made earlier this year',
-        createdAt: '2026-10-12T12:00:00+00:00',
-        rule: 'should be its day, without the year',
-        expected: { kind: 'day', date: new Date('2026-10-12T12:00:00+00:00'), isThisYear: true },
-      },
-      {
-        situation: 'When the reading was made on the same day of another year',
-        createdAt: '2025-12-12T12:00:00+00:00',
-        rule: 'should be its day, with its year',
-        expected: { kind: 'day', date: new Date('2025-12-12T12:00:00+00:00'), isThisYear: false },
-      },
-      {
-        situation: 'When the moment of the reading cannot be read',
-        createdAt: 'yesterday',
-        rule: 'should be unknown',
-        expected: { kind: 'unknown' },
-      },
-    ];
-
-    for (const { situation, createdAt, rule, expected } of rows) {
-      describe(situation, () => {
-        let day: ReadingDay;
-        beforeEach(() => {
-          day = readingDayOf(createdAt, NOW);
-        });
-
-        it(rule, () => {
-          assert.deepEqual(day, expected);
         });
       });
     }

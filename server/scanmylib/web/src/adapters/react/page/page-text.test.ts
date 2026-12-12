@@ -9,9 +9,11 @@ import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
 import type { Localization } from '../../i18next/localization.ts';
 import {
+  buildKeptNotice,
   buildRereadNotice,
   type DetailRow,
   detailRows,
+  type KeptNotice,
   numberHelp,
   type RereadNotice,
   scanDescription,
@@ -374,6 +376,75 @@ describe('The page text', () => {
           body: frenchCatalog['The page keeps its {{reading}} reading.'].replace('{{reading}}', '1.6'),
           tryAgainLabel: frenchCatalog['Try again'],
           detail: error,
+        });
+      });
+    });
+  });
+
+  describe('The buildKeptNotice() function', () => {
+    const now = new Date('2026-12-12T15:00:00+00:00');
+    const keptEngine = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
+    const kept = {
+      at: '2026-12-06T10:00:00+00:00',
+      readingId: '8b2c4d6e-1f3a-4c5b-8d7e-9f0a1b2c3d4e',
+      engine: keptEngine,
+    };
+
+    describe('When the owner chose the page’s reading', () => {
+      let notice: KeptNotice | null;
+      beforeEach(() => {
+        notice = buildKeptNotice(english.i18next.t, english.dates, samplePageDetails({ kept }), now);
+      });
+
+      it('should name the engine of the reading chosen and its day', () => {
+        assert.deepEqual(notice, {
+          title: 'Kept by you:',
+          body: 'you chose its PaddleOCR-VL 1.6 reading on Dec 6. Re-reads of the book or the library leave this page out.',
+          endLabel: 'Let re-reads update it again',
+        });
+      });
+    });
+
+    describe('When the engine of the reading chosen declared no name', () => {
+      let notice: KeptNotice | null;
+      beforeEach(() => {
+        const unnamedEngine = sampleEngine({ name: null, model: null, pipelineVersion: null });
+        const page = samplePageDetails({ kept: { ...kept, engine: unnamedEngine } });
+        notice = buildKeptNotice(english.i18next.t, english.dates, page, now);
+      });
+
+      it('should say that the engine is unknown', () => {
+        assert.match(notice?.body ?? '', /^you chose its \[unknown engine\] reading on Dec 6\./);
+      });
+    });
+
+    describe('When the page is not kept', () => {
+      let notice: KeptNotice | null;
+      beforeEach(() => {
+        notice = buildKeptNotice(english.i18next.t, english.dates, samplePageDetails({ kept: null }), now);
+      });
+
+      it('should show no notice', () => {
+        assert.equal(notice, null);
+      });
+    });
+
+    describe('When the UI is in French', () => {
+      let notice: KeptNotice | null;
+      beforeEach(() => {
+        notice = buildKeptNotice(french.i18next.t, french.dates, samplePageDetails({ kept }), now);
+      });
+
+      it('should write the notice with the French catalog, the engine and the day in place', () => {
+        const body = frenchCatalog[
+          'you chose its {{engine}} reading on {{day}}. Re-reads of the book or the library leave this page out.'
+        ]
+          .replace('{{engine}}', 'PaddleOCR-VL 1.6')
+          .replace('{{day}}', french.dates.formatDay(new Date(kept.at), false));
+        assert.deepEqual(notice, {
+          title: frenchCatalog['Kept by you:'],
+          body,
+          endLabel: frenchCatalog['Let re-reads update it again'],
         });
       });
     });

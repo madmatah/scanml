@@ -134,6 +134,7 @@ const pageBody = (): Record<string, unknown> => {
     ocr: null,
     reading_engine: null,
     reread: null,
+    kept: null,
     image_url: `/api/pages/${PAGE_ID}/image`,
     markdown: '',
   };
@@ -790,6 +791,26 @@ describe('The api client', () => {
             guard: headersOf({ path, init })['x-scanmylib'],
           })),
           [{ request: `DELETE /api/pages/${PAGE_ID}`, guard: '1' }],
+        );
+      });
+    });
+  });
+
+  describe('The endKeptState() call', () => {
+    describe('When the api lets re-reads update the page again', () => {
+      let sent: Exchange;
+      beforeEach(async () => {
+        sent = exchange(() => jsonResponse(OK, pageBody()));
+        await createApiClient(sent.fetchFromApi, ignoreUnauthorized).endKeptState(PAGE_ID);
+      });
+
+      it('should delete the page’s kept state, with the header that guards the changes of state', () => {
+        assert.deepEqual(
+          sent.requests.map(({ path, init }) => ({
+            request: `${init.method} ${path}`,
+            guard: headersOf({ path, init })['x-scanmylib'],
+          })),
+          [{ request: `DELETE /api/pages/${PAGE_ID}/kept`, guard: '1' }],
         );
       });
     });

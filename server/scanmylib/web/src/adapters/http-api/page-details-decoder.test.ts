@@ -38,6 +38,7 @@ const pageBody = (): Record<string, unknown> => {
     ocr: readingBody(),
     reading_engine: { name: 'example-engine', model: 'ExampleOCR-1.8', pipeline_version: 'v1.8' },
     reread: null,
+    kept: null,
     thumb_url: `/api/pages/${SAMPLE_PAGE_ID}/thumb`,
     image_url: `/api/pages/${SAMPLE_PAGE_ID}/image`,
     markdown: 'Example text.',
@@ -76,6 +77,7 @@ const DECODED_PAGE: PageDetails = {
   },
   readingEngine: { name: 'example-engine', model: 'ExampleOCR-1.8', pipelineVersion: 'v1.8' },
   reread: null,
+  kept: null,
   imageUrl: `/api/pages/${SAMPLE_PAGE_ID}/image`,
   markdown: 'Example text.',
 };
@@ -153,6 +155,38 @@ describe('The page details decoder', () => {
 
       it('should give its re-read as failed, with the reason the api gives', () => {
         assert.deepEqual(page.reread, { state: 'failed', error });
+      });
+    });
+
+    describe('When the page is kept by its owner', () => {
+      const keptBody = {
+        at: '2026-12-06T10:00:00+00:00',
+        reading_id: '8b2c4d6e-1f3a-4c5b-8d7e-9f0a1b2c3d4e',
+        engine: { name: 'example-engine', model: 'ExampleOCR-1.6', pipeline_version: 'v1.6' },
+      };
+      let page: PageDetails;
+      beforeEach(() => {
+        page = decodePageDetails({ ...pageBody(), kept: keptBody });
+      });
+
+      it('should give when, and the reading its owner chose with its engine', () => {
+        assert.deepEqual(page.kept, {
+          at: '2026-12-06T10:00:00+00:00',
+          readingId: '8b2c4d6e-1f3a-4c5b-8d7e-9f0a1b2c3d4e',
+          engine: { name: 'example-engine', model: 'ExampleOCR-1.6', pipelineVersion: 'v1.6' },
+        });
+      });
+    });
+
+    describe('When the kept state names no reading', () => {
+      let act: () => PageDetails;
+      beforeEach(() => {
+        const keptBody = { at: '2026-12-06T10:00:00+00:00', reading_id: null, engine: { name: null, model: null } };
+        act = () => decodePageDetails({ ...pageBody(), kept: keptBody });
+      });
+
+      it('should refuse it, naming the field, so that no notice names a choice the api did not record', () => {
+        assert.throws(act, { name: 'ResponseShapeError', message: "The api's answer holds no valid kept.reading_id" });
       });
     });
 

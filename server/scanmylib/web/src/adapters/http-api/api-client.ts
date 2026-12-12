@@ -143,6 +143,9 @@ export const createApiClient = (fetchFromApi: Fetch, onUnauthorized: () => void)
     async deletePage(pageId) {
       await request('DELETE', pagePath(pageId));
     },
+    async endKeptState(pageId) {
+      await request('DELETE', `${pagePath(pageId)}/kept`);
+    },
     async listReadings(pageId, signal) {
       const path = `${pagePath(pageId)}/readings`;
       return decodePageReadings(await readJson(await request('GET', path, undefined, signal)));

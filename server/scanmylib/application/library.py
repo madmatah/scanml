@@ -402,9 +402,11 @@ class LibraryService:
         return self.require_page(page_id)
 
     def _request_reread(self, page: PageRecord) -> None:
-        if needs_new_reread_request(page.reread):
-            with self._catalog.open_transaction():
+        with self._catalog.open_transaction():
+            if needs_new_reread_request(page.reread):
                 self._catalog.request_reread(page.id, self._clock.now())
+            else:
+                self._catalog.unlink_reread_request(page.id)
 
     def _queue_for_reading_again(self, page: PageRecord) -> None:
         with self._catalog.open_transaction():

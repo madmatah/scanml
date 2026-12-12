@@ -537,7 +537,11 @@ class TestAReadingChosenByTheOwner:
                 earlier_reading_chosen.reread_before_the_choice,
                 earlier_reading_chosen.choice.body["reread"],
                 list_causes(earlier_reading_chosen.journal),
-            ) == ({"state": "waiting", "error": None}, None, ["first_reading", "reread", "chosen_by_owner"])
+            ) == (
+                {"state": "waiting", "error": None, "document_reread_id": None},
+                None,
+                ["first_reading", "reread", "chosen_by_owner"],
+            )
 
         def test_should_touch_the_document_as_every_change_by_its_owner_does(
             self, earlier_reading_chosen: EarlierReadingChosen

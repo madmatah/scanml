@@ -15,7 +15,10 @@ The launch keeps the seconds a page that it estimated, so that the time left of 
 median of every reading in the library again: once the re-read's own readings are a few, their median takes over.
 
 While the book's latest re-read is under way, its progress follows it on the book; once it is over, nothing does, and
-the book shows its readings again."""
+the book shows its readings again.
+
+A pause holds the requests that wait, and lets the one being read land: the OCR loop skips the requests of a paused
+re-read, and sleeps once none other is left, so that the resume wakes it, as the launch does."""
 
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from dataclasses import dataclass
 
 from ..domain.document_rereads import (
     DocumentRereadProgress,
+    DocumentRereadRecord,
     RereadPages,
     derive_reread_state,
     measure_reread_progress,
@@ -127,6 +131,18 @@ class DocumentRereads:
                     self._catalog.link_reread_request(page_id, document_reread_id)
         self._work_queued()
 
+    def pause(self, document_id: str) -> None:
+        with self._catalog.open_transaction():
+            reread = self._require_reread_under_way(document_id)
+            if reread.paused_at is None:
+                self._catalog.pause_document_reread(reread.id, self._clock.now())
+
+    def resume(self, document_id: str) -> None:
+        with self._catalog.open_transaction():
+            reread = self._require_reread_under_way(document_id)
+            self._catalog.resume_document_reread(reread.id)
+        self._work_queued()
+
     def read_progress(self, document_id: str) -> DocumentRereadProgress | None:
         """None when the book's latest re-read is over, or when it has none."""
         latest_reread = self._catalog.get_latest_document_reread(document_id)
@@ -144,12 +160,24 @@ class DocumentRereads:
             raise NotFound("document not found")
 
     def _refuse_a_reread_under_way(self, document_id: str) -> None:
+        if self._find_reread_under_way(document_id) is not None:
+            raise Conflict("a re-read of this book is under way")
+
+    def _require_reread_under_way(self, document_id: str) -> DocumentRereadRecord:
+        self._require_document(document_id)
+        reread = self._find_reread_under_way(document_id)
+        if reread is None:
+            raise Conflict("no re-read of this book is under way")
+        return reread
+
+    def _find_reread_under_way(self, document_id: str) -> DocumentRereadRecord | None:
         latest_reread = self._catalog.get_latest_document_reread(document_id)
         if latest_reread is None:
-            return
+            return None
         request_counts = self._catalog.count_reread_requests(latest_reread.id)
-        if derive_reread_state(latest_reread, request_counts.pending_count).is_under_way:
-            raise Conflict("a re-read of this book is under way")
+        if not derive_reread_state(latest_reread, request_counts.pending_count).is_under_way:
+            return None
+        return latest_reread
 
 
 def _preview_group(

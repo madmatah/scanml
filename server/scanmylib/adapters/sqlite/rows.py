@@ -130,7 +130,11 @@ def _build_reread_request(row: sqlite3.Row) -> RereadRequest | None:
     their names."""
     if row["reread_state"] is None:
         return None
-    return RereadRequest(state=RereadState(row["reread_state"]), error=row["reread_error"])
+    return RereadRequest(
+        state=RereadState(row["reread_state"]),
+        error=row["reread_error"],
+        document_reread_id=row["reread_document_reread_id"],
+    )
 
 
 def _build_kept_state(row: sqlite3.Row) -> KeptState | None:

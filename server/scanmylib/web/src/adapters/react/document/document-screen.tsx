@@ -80,6 +80,7 @@ const DocumentView: FC<DocumentViewProps> = ({
     heading,
     organizeButton,
     pageFilter,
+    keptPageCount,
     onEdit,
     onDelete,
     onSaveDetails,
@@ -176,6 +177,7 @@ const DocumentView: FC<DocumentViewProps> = ({
         document={shown}
         organizeButton={organizeButton}
         pageFilter={pageFilter}
+        keptPageCount={keptPageCount}
         onPageFilterChange={onPageFilterChange}
         onOrganize={isOrganizing ? null : onOrganize}
         organizer={
@@ -320,6 +322,7 @@ interface PagesSectionProps {
   readonly document: DocumentWithPages;
   readonly organizeButton: RefObject<HTMLButtonElement | null>;
   readonly pageFilter: PageFilter;
+  readonly keptPageCount: number;
   readonly onPageFilterChange: (pageFilter: PageFilter) => void;
   readonly onOrganize: (() => void) | null;
   readonly organizer: ReactNode;
@@ -329,6 +332,7 @@ const PagesSection: FC<PagesSectionProps> = ({
   document,
   organizeButton,
   pageFilter,
+  keptPageCount,
   onPageFilterChange,
   onOrganize,
   organizer,
@@ -343,7 +347,12 @@ const PagesSection: FC<PagesSectionProps> = ({
         </h2>
         <div className="section-actions">
           {onOrganize !== null && (
-            <PageFilterButtons readings={readings} pageFilter={pageFilter} onPageFilterChange={onPageFilterChange} />
+            <PageFilterButtons
+              readings={readings}
+              keptPageCount={keptPageCount}
+              pageFilter={pageFilter}
+              onPageFilterChange={onPageFilterChange}
+            />
           )}
           <button
             ref={organizeButton}

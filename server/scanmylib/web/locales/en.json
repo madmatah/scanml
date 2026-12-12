@@ -190,6 +190,8 @@
   "Its pages are still waiting to be read: their text will appear here once ready.": "Its pages are still waiting to be read: their text will appear here once ready.",
   "JPEG, PNG or WebP, 40 MiB maximum per photo. Photos are uploaded in the order of their file names.": "JPEG, PNG or WebP, 40 MiB maximum per photo. Photos are uploaded in the order of their file names.",
   "just now": "just now",
+  "Kept by you · {{count, number}}_one": "Kept by you · {{count, number}}",
+  "Kept by you · {{count, number}}_other": "Kept by you · {{count, number}}",
   "Kept by you:": "Kept by you:",
   "Kind": "Kind",
   "Kind of document": "Kind of document",

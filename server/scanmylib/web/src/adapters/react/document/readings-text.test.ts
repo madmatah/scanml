@@ -326,21 +326,36 @@ describe('The readings text', () => {
     describe('When the document has stale pages', () => {
       let buttons: PageFilterButton[];
       beforeEach(() => {
-        buttons = pageFilterButtons(englishT, readingsWithCurrent());
+        buttons = pageFilterButtons(englishT, readingsWithCurrent(), 0);
       });
 
-      it('should offer all the pages, and the pages an older engine read with their count', () => {
+      it('should offer all the pages, those an older engine read and those kept, with their counts', () => {
         assert.deepEqual(buttons, [
-          { filter: 'all', label: 'All' },
-          { filter: 'stale', label: 'Read by an older engine · 212' },
+          { filter: 'all', label: 'All', isAvailable: true },
+          { filter: 'stale', label: 'Read by an older engine · 212', isAvailable: true },
+          { filter: 'kept', label: 'Kept by you · 0', isAvailable: false },
         ]);
       });
     });
 
-    describe('When the document has no stale page', () => {
+    describe('When the document has kept pages and no stale one', () => {
       let buttons: PageFilterButton[];
       beforeEach(() => {
-        buttons = pageFilterButtons(englishT, sampleDocumentReadings({ stalePageCount: 0 }));
+        buttons = pageFilterButtons(englishT, sampleDocumentReadings({ stalePageCount: 0 }), 1_240);
+      });
+
+      it('should offer all the pages and those kept, with their count', () => {
+        assert.deepEqual(buttons, [
+          { filter: 'all', label: 'All', isAvailable: true },
+          { filter: 'kept', label: 'Kept by you · 1,240', isAvailable: true },
+        ]);
+      });
+    });
+
+    describe('When the document has neither stale nor kept pages', () => {
+      let buttons: PageFilterButton[];
+      beforeEach(() => {
+        buttons = pageFilterButtons(englishT, sampleDocumentReadings({ stalePageCount: 0 }), 0);
       });
 
       it('should offer no filter, rather than one of no page', () => {
@@ -348,10 +363,10 @@ describe('The readings text', () => {
       });
     });
 
-    describe('When the current engine is unknown', () => {
+    describe('When the current engine is unknown and no page is kept', () => {
       let buttons: PageFilterButton[];
       beforeEach(() => {
-        buttons = pageFilterButtons(englishT, readingsWithoutCurrent());
+        buttons = pageFilterButtons(englishT, readingsWithoutCurrent(), 0);
       });
 
       it('should offer no filter, since which pages are stale is unknown', () => {

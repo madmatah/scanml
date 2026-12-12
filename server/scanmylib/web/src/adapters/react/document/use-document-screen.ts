@@ -13,7 +13,7 @@ import { watchQueueMoves } from '../../../application/queue-moves.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
 import { type UploadQueue, watchSentUploads } from '../../../application/upload-queue.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../../domain/document-details.ts';
-import { type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
+import { countKeptPages, type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
 import type { ReadingOrder } from '../../../domain/reading-order.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { errorMessage } from '../shell/error-message.ts';
@@ -41,6 +41,7 @@ export interface DocumentScreenState {
   readonly heading: RefObject<HTMLHeadingElement | null>;
   readonly organizeButton: RefObject<HTMLButtonElement | null>;
   readonly pageFilter: PageFilter;
+  readonly keptPageCount: number;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
   readonly onSaveDetails: (fields: DocumentFields) => Promise<DocumentDetails>;
@@ -71,6 +72,7 @@ export const useDocumentScreen = (
   const heading = useRef<HTMLHeadingElement>(null);
   const organizeButton = useRef<HTMLButtonElement>(null);
   const title = load.phase === 'loaded' ? load.document.title : null;
+  const keptPageCount = load.phase === 'loaded' ? countKeptPages(load.document.pages) : 0;
 
   // The title of the previous screen stays until the document's own is known.
   useEffect(() => {
@@ -170,7 +172,9 @@ export const useDocumentScreen = (
     archiveUrl: store.archiveUrl(documentId, includesScans),
     heading,
     organizeButton,
-    pageFilter: load.phase === 'loaded' ? pageFilterInEffect(chosenPageFilter, load.document.readings) : 'all',
+    pageFilter:
+      load.phase === 'loaded' ? pageFilterInEffect(chosenPageFilter, load.document.readings, keptPageCount) : 'all',
+    keptPageCount,
     onEdit: () => setOpenDialog('edit'),
     onDelete: () => setOpenDialog('delete'),
     onSaveDetails: (fields) => store.updateDocument(documentId, fields),

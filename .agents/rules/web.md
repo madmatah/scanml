@@ -66,8 +66,8 @@ From the TypeScript handbook and React's "Rules of React" (react.dev).
   the shared hooks `dialogs/use-modal.ts`, which a dialog's root hook calls for the dialog's modality and focus, as a
   dialog's leaf does, and `shell/use-document-title.ts`, which a screen's hook calls for the title of the browser's
   tab. The roots:
-  - the six screens, library, pairing, login, document, page and reader, whose hook is `use-<name>-screen.ts`
-    (`useLibraryScreen`);
+  - the seven screens, library, pairing, login, document, page, comparison of a page's readings and reader, whose hook
+    is `use-<name>-screen.ts` (`useLibraryScreen`, `useComparisonScreen`);
   - the shell (`use-shell.ts`), the frame around every screen;
   - the Organize mode (`use-page-organizer.ts`), mounted inside the document screen with a store and a lifetime of its
     own;
@@ -84,13 +84,14 @@ From the TypeScript handbook and React's "Rules of React" (react.dev).
   effects then run with it, where a root's hook binding it through a callback ref would unbind and bind it again each
   time the ref's inputs change. The element hooks are `use-modal.ts` (a dialog's modality and focus),
   `use-sanitized-html.ts` (the sanitized HTML placed in an element), `use-scan-layout.ts` (the scan's layout),
-  `use-page-text.ts` (a page's text), `use-page-number-field.ts` (the page number's field), `use-reader-text.ts` (the
-  reader's text and the page under its reading line) and `use-panel-dismissal.ts` (the engine panel closed by a click
-  outside or Escape); a new one passes the same test.
-- **A route component reads its id and keys its screen:** `DocumentScreen`, `PageScreen` and `ReaderScreen` read the
-  id that the address names with `useRouteId` (`shell/use-route-id.ts`), and render their screen keyed by it, whose
-  component calls the screen's hook. Each id then starts afresh, its dialogs, its Organize mode and its loaders
-  included, where a reset inside the hook would rebuild by hand what a key does.
+  `use-page-text.ts` (a page's text), `use-compared-text.ts` (a reading's text in the comparison of a page's readings),
+  `use-page-number-field.ts` (the page number's field), `use-reader-text.ts` (the reader's text and the page under its
+  reading line) and `use-panel-dismissal.ts` (the engine panel closed by a click outside or Escape); a new one passes
+  the same test.
+- **A route component reads its id and keys its screen:** `DocumentScreen`, `PageScreen`, `ComparisonScreen` and
+  `ReaderScreen` read the id that the address names with `useRouteId` (`shell/use-route-id.ts`), and render their
+  screen keyed by it, whose component calls the screen's hook. Each id then starts afresh, its dialogs, its Organize
+  mode and its loaders included, where a reset inside the hook would rebuild by hand what a key does.
 - **What can be pure goes down** to the application or the domain, where `node --test` tests it. What binds React, the
   DOM or the router stays in a hook: refs, focus, pointer and keyboard events, the listeners of `window` and
   `document`, `ResizeObserver`, `requestAnimationFrame`, `flushSync`, `document.title`, `history.replaceState`, the
@@ -101,9 +102,9 @@ From the TypeScript handbook and React's "Rules of React" (react.dev).
 - **A `key` comes from the identity of the data,** such as a page's id, never from its index in the array, which changes
   when the pages are reordered.
 - **State is immutable:** it is replaced by a new value, never changed in place.
-- **`dangerouslySetInnerHTML` only takes the HTML that the server's allowlist sanitizer produced,** in the page preview
-  and the reader, under the Content Security Policy. Every other text is rendered as text by JSX, and a URL from outside
-  is checked before it reaches an `href` or a `src`.
+- **`dangerouslySetInnerHTML` only takes the HTML that the server's allowlist sanitizer produced,** in the page preview,
+  the comparison of a page's readings and the reader, under the Content Security Policy. Every other text is rendered
+  as text by JSX, and a URL from outside is checked before it reaches an `href` or a `src`.
 - **No `as` cast on outside data:** the api client checks the shape of each response before it becomes a typed value.
 - **Layout:** 2-space indentation, semicolons, single quotes, template literals for interpolation, 120 columns.
 - **Casing:** `camelCase` for functions and variables, `PascalCase` for types and components, `UPPER_SNAKE_CASE` for

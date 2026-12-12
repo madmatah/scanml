@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next';
 
 import type { DateFormatting, NumberFormatting } from '../../../domain/formatting.ts';
 import {
+  choiceRefusalOf,
   findReading,
   lengthChangeOf,
   lengthLineNameOf,
@@ -62,6 +63,12 @@ export const readingNoteText = (t: TFunction, reading: RecordedReading): string 
     case 'none':
       return null;
   }
+};
+
+export const choiceRefusalText = (t: TFunction, reading: RecordedReading): string | null => {
+  const refusal = choiceRefusalOf(reading);
+  if (refusal === null) return null;
+  return t('{{rotation}}: cannot be restored', { rotation: rotationText(t, refusal.rotation) });
 };
 
 export const settingsText = (t: TFunction, settings: ReadingSettings | null, rotation: number | null): string => {

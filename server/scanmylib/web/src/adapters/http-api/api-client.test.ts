@@ -866,6 +866,53 @@ describe('The api client', () => {
     });
   });
 
+  describe('The makeReadingCurrent() call', () => {
+    describe('When the api makes the reading current', () => {
+      let sent: Exchange;
+      beforeEach(async () => {
+        sent = exchange(() => jsonResponse(OK, pageBody()));
+        await createApiClient(sent.fetchFromApi, ignoreUnauthorized).makeReadingCurrent(PAGE_ID, EARLIER_READING_ID);
+      });
+
+      it('should put the reading as the page’s current one, with the header that guards the changes of state', () => {
+        assert.deepEqual(
+          sent.requests.map(({ path, init }) => ({
+            request: `${init.method} ${path}`,
+            body: init.body,
+            guard: headersOf({ path, init })['x-scanmylib'],
+          })),
+          [
+            {
+              request: `PUT /api/pages/${PAGE_ID}/current-reading`,
+              body: JSON.stringify({ reading_id: EARLIER_READING_ID }),
+              guard: '1',
+            },
+          ],
+        );
+      });
+    });
+
+    describe('When the reading was made at another rotation of the page', () => {
+      let act: () => Promise<void>;
+      beforeEach(() => {
+        const client = createApiClient(
+          exchange(() => jsonResponse(CONFLICT, { detail: 'the reading was made at another rotation of the page' }))
+            .fetchFromApi,
+          ignoreUnauthorized,
+        );
+        act = () => client.makeReadingCurrent(PAGE_ID, EARLIER_READING_ID);
+      });
+
+      it('should fail with the status and the detail of the api', async () => {
+        await assert.rejects(act(), {
+          name: 'ApiError',
+          status: CONFLICT,
+          detail: 'the reading was made at another rotation of the page',
+        });
+      });
+    });
+  });
+
   describe('The addresses of the exports of a document', () => {
     let addresses: string[];
     beforeEach(() => {

@@ -13,9 +13,10 @@ import { watchQueueMoves } from '../../../application/queue-moves.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
 import { type UploadQueue, watchSentUploads } from '../../../application/upload-queue.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../../domain/document-details.ts';
-import type { RereadLaunch, RereadPreview } from '../../../domain/document-rereads.ts';
+import type { RereadChange, RereadLaunch, RereadPreview } from '../../../domain/document-rereads.ts';
 import { countKeptPages, type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
 import type { ReadingOrder } from '../../../domain/reading-order.ts';
+import { queueKeyOf } from '../../../domain/server-status.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { errorMessage } from '../shell/error-message.ts';
 import { documentTitle, PATHS } from '../shell/navigation.ts';
@@ -37,6 +38,7 @@ export interface DocumentScreenState {
   readonly load: DocumentLoad;
   readonly openDialog: OpenDialog;
   readonly isOrganizing: boolean;
+  readonly isChangingReread: boolean;
   readonly includesScans: boolean;
   readonly markdownUrl: string;
   readonly archiveUrl: string;
@@ -53,6 +55,7 @@ export interface DocumentScreenState {
   readonly onReadRereadPreview: (signal: AbortSignal) => Promise<RereadPreview>;
   readonly onLaunchReread: (launch: RereadLaunch) => Promise<DocumentWithPages>;
   readonly onRereadClosed: (outcome: RereadOutcome) => void;
+  readonly onChangeReread: (rereadId: number, change: RereadChange) => void;
   readonly onOrganize: () => void;
   readonly onSaveOrder: (order: ReadingOrder) => Promise<DocumentWithPages>;
   readonly onResetOrder: () => Promise<DocumentWithPages>;
@@ -72,6 +75,7 @@ export const useDocumentScreen = (
   const [load, setLoad] = useState<DocumentLoad>({ phase: 'loading' });
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
   const [isOrganizing, setOrganizing] = useState(false);
+  const [isChangingReread, setChangingReread] = useState(false);
   const [includesScans, setIncludesScans] = useState(false);
   const [chosenPageFilter, setChosenPageFilter] = useState<PageFilter>('all');
   const loader = useRef<DocumentLoader | null>(null);
@@ -107,6 +111,7 @@ export const useDocumentScreen = (
     // last known status, so that a page read before the first poll after opening is not missed.
     const stopWatchingQueue = watchQueueMoves(engineStatus, reloadForStatus, {
       from: engineStatus.getSnapshot().status,
+      keyOf: queueKeyOf,
     });
     // Which engine is current, and so which pages an older engine read, is known only while the engine can be reached,
     // and a stopped engine moves no queue.
@@ -130,7 +135,8 @@ export const useDocumentScreen = (
     setOpenDialog(null);
     if (saved === null || load.phase !== 'loaded') return;
     // The api answers the saved details without the pages and their readings, which they leave as they were.
-    loader.current?.replace({ ...saved, pages: load.document.pages, readings: load.document.readings });
+    const { pages, readings, reread } = load.document;
+    loader.current?.replace({ ...saved, pages, readings, reread });
     toasts.show(t('Details saved.'), 'success');
   };
 
@@ -188,6 +194,30 @@ export const useDocumentScreen = (
     }
   };
 
+  const rereadChangeFailure = (change: RereadChange): string => {
+    switch (change) {
+      case 'pause':
+        return t('Could not pause the re-read.');
+      case 'resume':
+        return t('Could not resume the re-read.');
+      case 'cancel':
+        return t('Could not cancel the re-read.');
+    }
+  };
+
+  const changeReread = async (rereadId: number, change: RereadChange): Promise<void> => {
+    setChangingReread(true);
+    try {
+      loader.current?.replace(await store.changeReread(documentId, rereadId, change));
+    } catch (failure) {
+      toasts.show(errorMessage(t, failure, rereadChangeFailure(change)), 'error');
+      // The api refuses when the re-read ended since the screen last read the book, or another one was launched.
+      loader.current?.load();
+    } finally {
+      setChangingReread(false);
+    }
+  };
+
   const copyFolder = async (folder: string): Promise<void> => {
     if (await clipboard.copyText(folder)) toasts.show(t('Folder path copied.'), 'success');
     else toasts.show(t('Could not copy: select the path by hand.'), 'error');
@@ -197,6 +227,7 @@ export const useDocumentScreen = (
     load,
     openDialog,
     isOrganizing,
+    isChangingReread,
     includesScans,
     markdownUrl: store.markdownUrl(documentId),
     archiveUrl: store.archiveUrl(documentId, includesScans),
@@ -214,6 +245,10 @@ export const useDocumentScreen = (
     onReadRereadPreview: readRereadPreview,
     onLaunchReread: (launch) => store.launchReread(documentId, launch),
     onRereadClosed: rereadClosed,
+    onChangeReread: (rereadId, change) => {
+      // changeReread tells its failure in a toast, so its promise never rejects.
+      void changeReread(rereadId, change);
+    },
     onOrganize: () => setOrganizing(true),
     onSaveOrder: (order) => writeOrder(() => store.reorderPages(documentId, order)),
     onResetOrder: () => writeOrder(() => store.resetPageOrder(documentId)),

@@ -145,6 +145,10 @@ export const createApiClient = (fetchFromApi: Fetch, onUnauthorized: () => void)
       const path = `${documentPath(documentId)}/reread`;
       return decodeDocumentWithPages(await readJson(await request('POST', path, rereadLaunchBody(launch))));
     },
+    async changeReread(documentId, rereadId, change) {
+      const path = `${documentPath(documentId)}/reread/${change}`;
+      return decodeDocumentWithPages(await readJson(await request('POST', path, { reread_id: rereadId })));
+    },
     async readPage(pageId, signal) {
       return decodePageDetails(await readJson(await request('GET', pagePath(pageId), undefined, signal)));
     },

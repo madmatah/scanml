@@ -10,6 +10,7 @@ import type { Scheduler } from '../../../application/scheduler.ts';
 import type { UploadQueue } from '../../../application/upload-queue.ts';
 import type { UuidSource } from '../../../application/uuid-source.ts';
 import { canOrganize, type DocumentWithPages } from '../../../domain/document-details.ts';
+import { countKeptStalePages, type RereadChange } from '../../../domain/document-rereads.ts';
 import type { NumberFormatting } from '../../../domain/formatting.ts';
 import { hasReadings, type PageFilter } from '../../../domain/reading-engines.ts';
 import { documentKindLabel } from '../../i18next/document-labels.ts';
@@ -75,6 +76,7 @@ const DocumentView: FC<DocumentViewProps> = ({
     load,
     openDialog,
     isOrganizing,
+    isChangingReread,
     includesScans,
     markdownUrl,
     archiveUrl,
@@ -91,6 +93,7 @@ const DocumentView: FC<DocumentViewProps> = ({
     onReadRereadPreview,
     onLaunchReread,
     onRereadClosed,
+    onChangeReread,
     onOrganize,
     onSaveOrder,
     onResetOrder,
@@ -177,7 +180,9 @@ const DocumentView: FC<DocumentViewProps> = ({
         uuids={uuids}
         onIncludesScansChange={onIncludesScansChange}
         onCopyFolder={onCopyFolder}
+        isChangingReread={isChangingReread}
         onReread={onReread}
+        onChangeReread={onChangeReread}
       />
       <PagesSection
         document={shown}
@@ -243,7 +248,9 @@ interface DocumentOverviewProps {
   readonly uuids: UuidSource;
   readonly onIncludesScansChange: (includesScans: boolean) => void;
   readonly onCopyFolder: (folder: string) => void;
+  readonly isChangingReread: boolean;
   readonly onReread: () => void;
+  readonly onChangeReread: (rereadId: number, change: RereadChange) => void;
 }
 
 const DocumentOverview: FC<DocumentOverviewProps> = ({
@@ -256,7 +263,9 @@ const DocumentOverview: FC<DocumentOverviewProps> = ({
   uuids,
   onIncludesScansChange,
   onCopyFolder,
+  isChangingReread,
   onReread,
+  onChangeReread,
 }) => {
   const { t } = useTranslation();
   const withScansId = useId();
@@ -280,7 +289,16 @@ const DocumentOverview: FC<DocumentOverviewProps> = ({
         </dl>
       </section>
       <div className="doc-side">
-        {hasReadings(document.readings) && <ReadingsCard readings={document.readings} onReread={onReread} />}
+        {hasReadings(document.readings) && (
+          <ReadingsCard
+            readings={document.readings}
+            keptStalePageCount={countKeptStalePages(document.pages, document.readings.currentEngine)}
+            reread={document.reread}
+            isChangingReread={isChangingReread}
+            onReread={onReread}
+            onChangeReread={onChangeReread}
+          />
+        )}
         <section className="card" aria-labelledby="upload-title">
           <h2 id="upload-title" className="card-title">
             {t('Add pages')}

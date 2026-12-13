@@ -2,18 +2,21 @@ import assert from 'node:assert/strict';
 import { before, beforeEach, describe, it } from 'node:test';
 
 import type { TFunction } from 'i18next';
-import type { RereadGroup, RereadOffer, RereadPreview } from '../../../domain/document-rereads.ts';
+import type { DocumentReread, RereadGroup, RereadOffer, RereadPreview } from '../../../domain/document-rereads.ts';
 import { createNumberFormatting, type NumberFormatting } from '../../../domain/formatting.ts';
-import { sampleEngine } from '../../../domain/reading-engines.test-support.ts';
+import { sampleDocumentReadings, sampleEngine } from '../../../domain/reading-engines.test-support.ts';
+import type { DocumentReadings } from '../../../domain/reading-engines.ts';
 import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
 import {
   durationText,
   type RereadButton,
   type RereadDialogText,
+  type RereadProgressText,
   rereadButton,
   rereadDialogText,
   rereadDialogTitle,
+  rereadProgressText,
 } from './reread-text.ts';
 
 const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
@@ -243,6 +246,123 @@ describe('The re-read text', () => {
 
       it('should show no cost and no count until the kept pages are taken', () => {
         assert.deepEqual({ rows: text.rows, launchLabel: text.launchLabel }, { rows: [], launchLabel: 'Re-read…' });
+      });
+    });
+  });
+
+  describe('The rereadProgressText() function', () => {
+    // A re-read of 212 pages, 87 of them done with, 2 of those failed, and about 5 minutes left.
+    const sampleReread = (changes: Partial<DocumentReread> = {}): DocumentReread => {
+      return {
+        id: 7,
+        state: 'running',
+        engine: CURRENT_ENGINE,
+        pageCount: 212,
+        doneCount: 87,
+        failedCount: 2,
+        secondsLeft: 300,
+        startedAt: '2026-12-06T14:02:00+00:00',
+        ...changes,
+      };
+    };
+    const sampleReadings = (changes: Partial<DocumentReadings> = {}): DocumentReadings => {
+      return sampleDocumentReadings({
+        currentEngine: CURRENT_ENGINE,
+        engines: [
+          { engine: OLDER_ENGINE, pageCount: 125, isCurrent: false },
+          { engine: CURRENT_ENGINE, pageCount: 117, isCurrent: true },
+        ],
+        stalePageCount: 125,
+        rereadablePageCount: 123,
+        ...changes,
+      });
+    };
+
+    describe('When the re-read runs', () => {
+      let text: RereadProgressText;
+      beforeEach(() => {
+        text = rereadProgressText(englishT, sampleReread(), sampleReadings());
+      });
+
+      it('should name the engine it re-reads with, the pages done with and the time left', () => {
+        assert.equal(
+          `${text.heading} · ${text.details}`,
+          'Re-reading with PaddleOCR-VL 1.8 · 87 of 212 · about 5 minutes left',
+        );
+      });
+
+      it('should count the failed re-reads, naming the text their pages keep', () => {
+        assert.equal(text.failedNotice, '2 re-reads failed: those pages keep their 1.6 text.');
+      });
+
+      it('should not say that it is paused', () => {
+        assert.equal(text.pausedNotice, null);
+      });
+    });
+
+    describe('When the re-read is paused', () => {
+      let text: RereadProgressText;
+      beforeEach(() => {
+        text = rereadProgressText(englishT, sampleReread({ state: 'paused' }), sampleReadings());
+      });
+
+      it('should say that it is paused, with the pages done with and no time left', () => {
+        assert.equal(`${text.heading} · ${text.details}`, 'Re-read paused · 87 of 212');
+      });
+
+      it('should say that it stays paused until it is resumed', () => {
+        assert.equal(text.pausedNotice, 'It stays paused, even after a restart, until you resume it.');
+      });
+    });
+
+    describe('When the time left is unknown', () => {
+      let text: RereadProgressText;
+      beforeEach(() => {
+        text = rereadProgressText(englishT, sampleReread({ secondsLeft: null }), sampleReadings());
+      });
+
+      it('should give the pages done with alone', () => {
+        assert.equal(text.details, '87 of 212');
+      });
+    });
+
+    describe('When no re-read failed', () => {
+      let text: RereadProgressText;
+      beforeEach(() => {
+        text = rereadProgressText(englishT, sampleReread({ failedCount: 0 }), sampleReadings());
+      });
+
+      it('should say nothing of failures', () => {
+        assert.equal(text.failedNotice, null);
+      });
+    });
+
+    describe('When one re-read failed', () => {
+      let text: RereadProgressText;
+      beforeEach(() => {
+        text = rereadProgressText(englishT, sampleReread({ failedCount: 1 }), sampleReadings());
+      });
+
+      it('should speak of that page alone', () => {
+        assert.equal(text.failedNotice, '1 re-read failed: that page keeps its 1.6 text.');
+      });
+    });
+
+    describe('When the pages left were read by several engines', () => {
+      let text: RereadProgressText;
+      beforeEach(() => {
+        const readings = sampleReadings({
+          engines: [
+            { engine: OLDER_ENGINE, pageCount: 120, isCurrent: false },
+            { engine: OTHER_FAMILY_ENGINE, pageCount: 5, isCurrent: false },
+            { engine: CURRENT_ENGINE, pageCount: 117, isCurrent: true },
+          ],
+        });
+        text = rereadProgressText(englishT, sampleReread(), readings);
+      });
+
+      it('should say that the failed pages keep their text, without naming one engine', () => {
+        assert.equal(text.failedNotice, '2 re-reads failed: those pages keep their text.');
       });
     });
   });

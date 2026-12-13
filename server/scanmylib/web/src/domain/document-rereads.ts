@@ -34,6 +34,25 @@ export interface RereadLaunch {
   readonly includesKept: boolean;
 }
 
+export const DOCUMENT_REREAD_STATES = ['running', 'paused'] as const;
+
+export type DocumentRereadState = (typeof DOCUMENT_REREAD_STATES)[number];
+
+// The re-read of a book while it is under way: the api gives none before it, nor once it is over.
+export interface DocumentReread {
+  // Each launch of the book gets a new one, which a change names, so that it never reaches a re-read launched since.
+  readonly id: number;
+  readonly state: DocumentRereadState;
+  readonly engine: EngineIdentity;
+  readonly pageCount: number;
+  readonly doneCount: number;
+  readonly failedCount: number;
+  readonly secondsLeft: number | null;
+  readonly startedAt: string;
+}
+
+export type RereadChange = 'pause' | 'resume' | 'cancel';
+
 export interface LabeledRereadSource extends RereadSource {
   readonly label: EngineLabel;
   readonly version: string | null;
@@ -110,11 +129,44 @@ export const labelRereadEngines = (engine: EngineIdentity, sources: readonly Rer
   };
 };
 
-export const rereadOffer = (readings: DocumentReadings): RereadOffer => {
+export interface StaleCandidatePage {
+  readonly status: string;
+  readonly isKept: boolean;
+  readonly readingEngine: EngineIdentity | null;
+}
+
+// The document counts only the pages that a re-read takes without the kept pages: the kept ones that it would take
+// are told from the pages, as the api tells them.
+export const countKeptStalePages = (
+  pages: readonly StaleCandidatePage[],
+  currentEngine: EngineIdentity | null,
+): number => {
+  if (currentEngine === null) return 0;
+  const currentKey = engineIdentityKey(currentEngine);
+  return pages.filter(
+    ({ status, isKept, readingEngine }) =>
+      isKept && status === 'done' && readingEngine !== null && engineIdentityKey(readingEngine) !== currentKey,
+  ).length;
+};
+
+export const rereadOffer = (readings: DocumentReadings, keptStalePageCount: number): RereadOffer => {
   const { currentEngine, stalePageCount, rereadablePageCount } = readings;
   if (currentEngine === null || stalePageCount === null || rereadablePageCount === null) return { kind: 'unavailable' };
   if (stalePageCount === 0) return { kind: 'none' };
-  if (rereadablePageCount === 0) return { kind: 'uncounted' };
+  if (rereadablePageCount === 0) return keptStalePageCount > 0 ? { kind: 'uncounted' } : { kind: 'none' };
   const sources = readings.engines.filter(({ isCurrent }) => isCurrent === false).map(({ engine }) => engine);
   return { kind: 'counted', pageCount: rereadablePageCount, engineName: shortEngineName(currentEngine, sources) };
+};
+
+// The pages whose re-read failed count as done with, so that the bar reaches its end.
+export const rereadProgressRatio = (reread: DocumentReread): number => {
+  if (reread.pageCount <= 0) return 1;
+  return Math.min(Math.max(reread.doneCount / reread.pageCount, 0), 1);
+};
+
+export const rereadSourcesOf = (reread: DocumentReread, readings: DocumentReadings): RereadSource[] => {
+  const rereadKey = engineIdentityKey(reread.engine);
+  return readings.engines
+    .filter(({ engine }) => engineIdentityKey(engine) !== rereadKey)
+    .map(({ engine, pageCount }) => ({ engine, pageCount }));
 };

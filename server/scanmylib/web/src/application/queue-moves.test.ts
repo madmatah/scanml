@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { sampleServerStatus } from '../domain/server-status.test-support.ts';
-import type { ServerStatus } from '../domain/server-status.ts';
+import { pageQueueKeyOf, queueKeyOf, type ServerStatus } from '../domain/server-status.ts';
 import {
   createFakePageVisibility,
   createFakeStatusSource,
@@ -15,6 +15,9 @@ import { createFakeScheduler, type FakeScheduler } from './scheduler.test-suppor
 const QUEUE_BEFORE = sampleServerStatus({ queue: { processingCount: 1, doneCount: 7 } });
 const QUEUE_AFTER = sampleServerStatus({ queue: { processingCount: 0, doneCount: 8 } });
 const ENGINE_IDLE = sampleServerStatus({ queue: { processingCount: 1, doneCount: 7 }, engine: { state: 'idle' } });
+const REREAD_LANDED = sampleServerStatus({ queue: { processingCount: 1, doneCount: 7, rereadWaitingCount: 2 } });
+const REREAD_RUNNING = sampleServerStatus({ queue: { rereadReadingCount: 1, documentRereadRunningCount: 1 } });
+const REREAD_PAUSED = sampleServerStatus({ queue: { rereadReadingCount: 1, documentRereadPausedCount: 1 } });
 
 interface Arrangement {
   readonly source: FakeStatusSource;
@@ -54,7 +57,7 @@ describe('The queue moves', () => {
       let arrangement: Arrangement;
       beforeEach(async () => {
         arrangement = arrange();
-        watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), { from: null });
+        watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), { from: null, keyOf: queueKeyOf });
         await answerFirstPoll(arrangement);
       });
 
@@ -87,7 +90,7 @@ describe('The queue moves', () => {
       let arrangement: Arrangement;
       beforeEach(async () => {
         arrangement = arrange();
-        watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), { from: QUEUE_BEFORE });
+        watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), { from: QUEUE_BEFORE, keyOf: queueKeyOf });
         await answerFirstPoll(arrangement, QUEUE_AFTER);
       });
 
@@ -103,6 +106,7 @@ describe('The queue moves', () => {
         await answerFirstPoll(arrangement);
         watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), {
           from: arrangement.engineStatus.getSnapshot().status,
+          keyOf: queueKeyOf,
         });
         arrangement.engineStatus.stop();
         await answerFirstPoll(arrangement, QUEUE_AFTER);
@@ -113,12 +117,46 @@ describe('The queue moves', () => {
       });
     });
 
+    describe('When a book’s re-read is paused, then resumed, from another tab, while the other counts stay', () => {
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), {
+          from: REREAD_RUNNING,
+          keyOf: queueKeyOf,
+        });
+        await answerFirstPoll(arrangement, REREAD_PAUSED);
+        await answerNextPoll(arrangement, REREAD_RUNNING);
+      });
+
+      it('should count each as a move, so that the screen shows the pause and the resume', () => {
+        assert.deepEqual(arrangement.moves, [REREAD_PAUSED, REREAD_RUNNING]);
+      });
+    });
+
+    describe('When the watch keys on the status of the pages alone', () => {
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), {
+          from: QUEUE_BEFORE,
+          keyOf: pageQueueKeyOf,
+        });
+        await answerFirstPoll(arrangement, REREAD_LANDED);
+      });
+
+      it('should count no move when only the re-read requests change, since no page changed its status', () => {
+        assert.deepEqual(arrangement.moves, []);
+      });
+    });
+
     describe('When the watch has stopped', () => {
       let arrangement: Arrangement;
       beforeEach(async () => {
         arrangement = arrange();
         const stopWatching = watchQueueMoves(arrangement.engineStatus, recordMoves(arrangement), {
           from: QUEUE_BEFORE,
+          keyOf: queueKeyOf,
         });
         stopWatching();
         await answerFirstPoll(arrangement, QUEUE_AFTER);

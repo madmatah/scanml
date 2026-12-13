@@ -76,6 +76,7 @@ const documentWith = (title: string, stats: Partial<DocumentStats> = {}): Docume
     folder: '/data/USER/scanmylib/library/example-book',
     pages: [],
     readings: sampleDocumentReadings(),
+    reread: null,
   };
 };
 

@@ -11,6 +11,7 @@ import type { UuidSource } from '../../../application/uuid-source.ts';
 import { type KindFilter, kindFilterInEffect, showsKindFilter, showsSearch } from '../../../domain/document-search.ts';
 import type { DocumentSummary } from '../../../domain/document-summary.ts';
 import { DEFAULT_LIBRARY_VIEW, type LibraryView, libraryViewInEffect } from '../../../domain/library-view.ts';
+import { pageQueueKeyOf } from '../../../domain/server-status.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { errorMessage } from '../shell/error-message.ts';
 import { documentPath } from '../shell/navigation.ts';
@@ -76,8 +77,9 @@ export const useLibraryScreen = (
     });
     const loadAgain = (): void => loader.load();
 
-    // New pages from the phone, or pages whose text is now read, change the documents' counts.
-    const stopWatchingQueue = watchQueueMoves(engineStatus, loadAgain, { from: null });
+    // New pages from the phone, or pages whose text is now read, change the documents' counts, which a re-read leaves
+    // as they are.
+    const stopWatchingQueue = watchQueueMoves(engineStatus, loadAgain, { from: null, keyOf: pageQueueKeyOf });
     const loadWhenShown = (): void => {
       if (!document.hidden) loadAgain();
     };

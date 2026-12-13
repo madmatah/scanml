@@ -1,4 +1,5 @@
 import type { DocumentDetails, DocumentWithPages, PageSummary } from '../../domain/document-details.ts';
+import { DOCUMENT_REREAD_STATES, type DocumentReread } from '../../domain/document-rereads.ts';
 import type { DocumentReadings, EngineReadings } from '../../domain/reading-engines.ts';
 import { readDocumentSummary } from './document-summary-decoder.ts';
 import { readEngineIdentity, readNullableEngineIdentity } from './engine-identity-decoder.ts';
@@ -29,6 +30,24 @@ const readDocumentReadings = (readings: ResponseFields): DocumentReadings => {
     stalePageCount: readings.nullableNumber('stale_pages'),
     rereadablePageCount: readings.nullableNumber('rereadable_pages'),
   };
+};
+
+const readDocumentReread = (reread: ResponseFields): DocumentReread => {
+  return {
+    id: reread.number('id'),
+    state: reread.oneOf('state', DOCUMENT_REREAD_STATES),
+    engine: readEngineIdentity(reread.object('engine')),
+    pageCount: reread.number('page_count'),
+    doneCount: reread.number('done_count'),
+    failedCount: reread.number('failed_count'),
+    secondsLeft: reread.nullableNumber('seconds_left'),
+    startedAt: reread.string('started_at'),
+  };
+};
+
+const readNullableDocumentReread = (document: ResponseFields): DocumentReread | null => {
+  const reread = document.nullableObject('reread');
+  return reread === null ? null : readDocumentReread(reread);
 };
 
 const readPageSummary = (page: ResponseFields): PageSummary => {
@@ -62,6 +81,7 @@ export const decodeDocumentWithPages = (body: unknown): DocumentWithPages => {
     ...readDocumentDetails(document),
     pages: document.objectList('pages').map(readPageSummary),
     readings: readDocumentReadings(document.object('readings')),
+    reread: readNullableDocumentReread(document),
   };
 };
 

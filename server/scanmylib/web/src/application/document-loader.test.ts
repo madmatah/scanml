@@ -439,5 +439,26 @@ describe('The document loader', () => {
         assert.deepEqual(titlesOf(arrangement.loads), ['Example Book', 'Example Book, second edition']);
       });
     });
+
+    describe('When a refresh sent before the replacement answers after it', () => {
+      let arrangement: Arrangement;
+      beforeEach(async () => {
+        arrangement = arrange();
+        arrangement.loader.load();
+        await arrangement.reader.reads[0]?.answer(documentWith('Example Book'));
+        arrangement.loader.load();
+        arrangement.loader.replace(documentWith('Example Book, being re-read'));
+        await arrangement.reader.reads[1]?.answer(documentWith('Example Book, before its re-read'));
+        await arrangement.reader.reads[2]?.answer(documentWith('Example Book, read again'));
+      });
+
+      it('should drop the older answer and read the document again, so that it never shows the replaced one', () => {
+        assert.deepEqual(titlesOf(arrangement.loads), [
+          'Example Book',
+          'Example Book, being re-read',
+          'Example Book, read again',
+        ]);
+      });
+    });
   });
 });

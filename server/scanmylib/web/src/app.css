@@ -1756,6 +1756,54 @@ textarea.input {
   margin-top: var(--space-3);
 }
 
+.readings-actions {
+  margin-top: var(--space-4);
+}
+
+.reread-dialog {
+  width: min(36rem, calc(100vw - 2 * var(--space-4)));
+}
+
+.reread-engines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.reread-costs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.4rem var(--space-4);
+}
+
+.reread-cost {
+  display: contents;
+}
+
+.reread-cost dt {
+  color: var(--text-muted);
+}
+
+.reread-cost dd {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.reread-kept-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.reread-kept-choice input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .uploader {
   display: grid;
   gap: var(--space-3);

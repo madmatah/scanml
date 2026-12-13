@@ -71,8 +71,8 @@ From the TypeScript handbook and React's "Rules of React" (react.dev).
   - the shell (`use-shell.ts`), the frame around every screen;
   - the Organize mode (`use-page-organizer.ts`), mounted inside the document screen with a store and a lifetime of its
     own;
-  - each dialog with a form (`use-document-dialog.ts`, `use-move-dialog.ts`), whose form lives and dies with the
-    dialog;
+  - each dialog with a form (`use-document-dialog.ts`, `use-move-dialog.ts`, `use-reread-dialog.ts`), whose form, and
+    what it reads to fill it, live and die with the dialog;
   - the uploader (`use-uploader.ts`), whose progress changes many times a second: read in the document screen's hook,
     each change would render the whole document screen, its page grid included.
 - **An element hook binds an element that a leaf renders to the browser:** its effects and listeners, its layout, its

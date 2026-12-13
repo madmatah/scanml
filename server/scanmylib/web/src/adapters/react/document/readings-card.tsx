@@ -1,17 +1,21 @@
 import type { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { rereadOffer } from '../../../domain/document-rereads.ts';
 import type { DocumentReadings } from '../../../domain/reading-engines.ts';
 import { Icon } from '../shell/icon.tsx';
 import { readingLines, readingsNotice } from './readings-text.ts';
+import { rereadButton } from './reread-text.ts';
 
 export interface ReadingsCardProps {
   readonly readings: DocumentReadings;
+  readonly onReread: () => void;
 }
 
-export const ReadingsCard: FC<ReadingsCardProps> = ({ readings }) => {
+export const ReadingsCard: FC<ReadingsCardProps> = ({ readings, onReread }) => {
   const { t } = useTranslation();
   const notice = readingsNotice(t, readings);
+  const reread = rereadButton(t, rereadOffer(readings));
   return (
     <section className="card" aria-labelledby="readings-title">
       <h2 id="readings-title" className="card-title">
@@ -38,6 +42,14 @@ export const ReadingsCard: FC<ReadingsCardProps> = ({ readings }) => {
         <div className="notice readings-notice">
           <Icon name="alert" />
           <p>{notice}</p>
+        </div>
+      )}
+      {reread !== null && (
+        <div className="button-row readings-actions">
+          <button type="button" className="btn btn-primary" disabled={!reread.isAvailable} onClick={onReread}>
+            {reread.isAvailable && <Icon name="refresh" />}
+            {reread.label}
+          </button>
         </div>
       )}
     </section>

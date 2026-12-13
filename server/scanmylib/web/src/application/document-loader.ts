@@ -46,10 +46,10 @@ export const createDocumentLoader = ({
   let isReloadQueued = false;
   let cancelRefresh: CancelTask | null = null;
   let cancelUploadReload: CancelTask | null = null;
-  // A change of the order and a refresh can cross: a refresh sent before the change, or answered while it is sent,
-  // would bring the old order back.
+  // A change of the order, or a document that a change answers, and a refresh can cross: a refresh sent before the
+  // change, or answered while it is sent, would bring the old document back.
   let orderWriteCount = 0;
-  let orderVersion = 0;
+  let documentVersion = 0;
   let isReloadAfterWritesQueued = false;
 
   const stopRefresh = (): void => {
@@ -85,11 +85,11 @@ export const createDocumentLoader = ({
 
   const fetchDocument = async (): Promise<void> => {
     stopRefresh();
-    const version = orderVersion;
+    const version = documentVersion;
     try {
       const fresh = await read(leaving);
       if (orderWriteCount > 0) isReloadAfterWritesQueued = true;
-      else if (version !== orderVersion) isReloadQueued = true;
+      else if (version !== documentVersion) isReloadQueued = true;
       else show(fresh);
     } catch (failure) {
       if (leaving.aborted) return;
@@ -120,9 +120,14 @@ export const createDocumentLoader = ({
     });
   };
 
+  const replace = (next: DocumentWithPages): void => {
+    documentVersion += 1;
+    show(next);
+  };
+
   const writeOrder = async (request: () => Promise<DocumentWithPages>): Promise<DocumentWithPages> => {
     orderWriteCount += 1;
-    orderVersion += 1;
+    documentVersion += 1;
     try {
       const written = await request();
       show(written);
@@ -145,5 +150,5 @@ export const createDocumentLoader = ({
     { once: true },
   );
 
-  return { load, loadAfterUpload, replace: show, writeOrder };
+  return { load, loadAfterUpload, replace, writeOrder };
 };

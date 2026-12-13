@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
@@ -13,14 +13,16 @@ import { watchQueueMoves } from '../../../application/queue-moves.ts';
 import type { Scheduler } from '../../../application/scheduler.ts';
 import { type UploadQueue, watchSentUploads } from '../../../application/upload-queue.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../../domain/document-details.ts';
+import type { RereadLaunch, RereadPreview } from '../../../domain/document-rereads.ts';
 import { countKeptPages, type PageFilter, pageFilterInEffect } from '../../../domain/reading-engines.ts';
 import type { ReadingOrder } from '../../../domain/reading-order.ts';
 import { quoted } from '../../i18next/formatted-text.ts';
 import { errorMessage } from '../shell/error-message.ts';
 import { documentTitle, PATHS } from '../shell/navigation.ts';
 import type { Toasts } from '../shell/toasts.ts';
+import type { RereadOutcome } from './use-reread-dialog.ts';
 
-export type OpenDialog = 'edit' | 'delete' | null;
+export type OpenDialog = 'edit' | 'delete' | 'reread' | null;
 
 export interface DocumentScreenServices {
   readonly store: DocumentStore;
@@ -47,6 +49,10 @@ export interface DocumentScreenState {
   readonly onSaveDetails: (fields: DocumentFields) => Promise<DocumentDetails>;
   readonly onEditClosed: (saved: DocumentDetails | null) => void;
   readonly onDeleteClosed: (isConfirmed: boolean, deletedTitle: string) => void;
+  readonly onReread: () => void;
+  readonly onReadRereadPreview: (signal: AbortSignal) => Promise<RereadPreview>;
+  readonly onLaunchReread: (launch: RereadLaunch) => Promise<DocumentWithPages>;
+  readonly onRereadClosed: (outcome: RereadOutcome) => void;
   readonly onOrganize: () => void;
   readonly onSaveOrder: (order: ReadingOrder) => Promise<DocumentWithPages>;
   readonly onResetOrder: () => Promise<DocumentWithPages>;
@@ -158,6 +164,30 @@ export const useDocumentScreen = (
     if (isConfirmed) void deleteDocument(deletedTitle);
   };
 
+  // The dialog reads its preview once it opens, and again only if the document it previews changes.
+  const readRereadPreview = useCallback(
+    (signal: AbortSignal) => store.readRereadPreview(documentId, signal),
+    [store, documentId],
+  );
+
+  const rereadClosed = (outcome: RereadOutcome): void => {
+    setOpenDialog(null);
+    switch (outcome.kind) {
+      case 'canceled':
+        return;
+      case 'launched':
+        loader.current?.replace(outcome.document);
+        return;
+      case 'failed':
+        toasts.show(errorMessage(t, outcome.failure, t('Could not re-read the book.')), 'error');
+        // The api refuses when the book or the engine changed since the screen last read them.
+        loader.current?.load();
+        return;
+      default:
+        throw new Error(`Unknown outcome of a re-read's launch: ${JSON.stringify(outcome satisfies never)}`);
+    }
+  };
+
   const copyFolder = async (folder: string): Promise<void> => {
     if (await clipboard.copyText(folder)) toasts.show(t('Folder path copied.'), 'success');
     else toasts.show(t('Could not copy: select the path by hand.'), 'error');
@@ -180,6 +210,10 @@ export const useDocumentScreen = (
     onSaveDetails: (fields) => store.updateDocument(documentId, fields),
     onEditClosed: edited,
     onDeleteClosed: deleteClosed,
+    onReread: () => setOpenDialog('reread'),
+    onReadRereadPreview: readRereadPreview,
+    onLaunchReread: (launch) => store.launchReread(documentId, launch),
+    onRereadClosed: rereadClosed,
     onOrganize: () => setOrganizing(true),
     onSaveOrder: (order) => writeOrder(() => store.reorderPages(documentId, order)),
     onResetOrder: () => writeOrder(() => store.resetPageOrder(documentId)),

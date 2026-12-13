@@ -1,14 +1,6 @@
 import type { PageSummary } from './document-details.ts';
+import type { PageReread } from './document-rereads.ts';
 import type { EngineIdentity } from './reading-engines.ts';
-
-export const REREAD_STATES = ['waiting', 'reading', 'failed'] as const;
-
-export type RereadState = (typeof REREAD_STATES)[number];
-
-export interface PageReread {
-  readonly state: RereadState;
-  readonly error: string | null;
-}
 
 // The page's owner chose its reading, which re-reads then leave as it is.
 export interface PageKept {
@@ -77,6 +69,13 @@ export const isBeingRead = (status: string): boolean => {
 export const hasPendingReading = (page: PageDetails): boolean => {
   const isRereadPending = page.reread !== null && page.reread.state !== 'failed';
   return isBeingRead(page.status) || isRereadPending;
+};
+
+// A page that waits as one page of its book's re-read, running or paused, may be asked again on its own, which takes it
+// out of that re-read and reads it in its place in the line.
+export const canReadAgain = (page: PageDetails): boolean => {
+  const isWaitingInABookReread = page.reread?.state === 'waiting' && page.reread.documentRereadId !== null;
+  return !hasPendingReading(page) || isWaitingInABookReread;
 };
 
 // The pages around this one in the document's order, which the api lists as its reading order.

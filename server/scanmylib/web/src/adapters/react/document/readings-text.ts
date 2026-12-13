@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 
+import type { PageMark } from '../../../domain/document-rereads.ts';
 import {
   type DocumentReadings,
   type EngineLabel,
@@ -21,6 +22,12 @@ export interface ReadingTag {
 export interface StalePageMarkText {
   readonly text: string;
   readonly title: string;
+}
+
+export type PageMarkTone = 'stale' | 'pending' | 'failed' | 'reread';
+
+export interface PageMarkText extends StalePageMarkText {
+  readonly tone: PageMarkTone;
 }
 
 export interface PageFilterButton {
@@ -78,6 +85,47 @@ export const readingsNotice = (t: TFunction, readings: DocumentReadings): string
 export const stalePageMarkText = (t: TFunction, mark: StalePageMark): StalePageMarkText => {
   const engine = engineLabelText(t, mark.label);
   return { text: mark.version ?? engine, title: t('Read by {{engine}}, an older engine', { engine }) };
+};
+
+export const pageMarkText = (t: TFunction, mark: PageMark): PageMarkText => {
+  switch (mark.kind) {
+    case 'stale':
+      return { ...stalePageMarkText(t, mark.reading), tone: 'stale' };
+    case 'rereading':
+      return { text: t('re-reading'), title: t('Being re-read'), tone: 'pending' };
+    case 'waiting': {
+      if (mark.reading === null) return { text: t('waiting'), title: t('Waiting for its re-read'), tone: 'pending' };
+      const { text: engine } = stalePageMarkText(t, mark.reading);
+      return {
+        text: t('waiting · {{engine}}', { engine }),
+        title: t('Waiting for its re-read, with the text of {{engine}} meanwhile', {
+          engine: engineLabelText(t, mark.reading.label),
+        }),
+        tone: 'pending',
+      };
+    }
+    case 'failed': {
+      if (mark.reading === null) {
+        return { text: t('re-read failed'), title: t('Its re-read failed: it keeps its text'), tone: 'failed' };
+      }
+      const { text: engine } = stalePageMarkText(t, mark.reading);
+      return {
+        text: t('re-read failed · {{engine}}', { engine }),
+        title: t('Its re-read failed: it keeps the text of {{engine}}', {
+          engine: engineLabelText(t, mark.reading.label),
+        }),
+        tone: 'failed',
+      };
+    }
+    case 'reread': {
+      const engine = engineLabelText(t, mark.label);
+      return {
+        text: mark.engineName ?? engine,
+        title: t('Read by {{engine}}, which re-reads the book', { engine }),
+        tone: 'reread',
+      };
+    }
+  }
 };
 
 const pageFilterLabel = (t: TFunction, offered: OfferedPageFilter): string => {

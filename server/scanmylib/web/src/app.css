@@ -2008,10 +2008,26 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 
-.page-card-stale-mark {
+.mark-stale {
+  --mark-color: var(--warn);
+}
+
+.mark-pending {
+  --mark-color: var(--info);
+}
+
+.mark-failed {
+  --mark-color: var(--danger);
+}
+
+.mark-reread {
+  --mark-color: var(--accent);
+}
+
+.page-card-mark {
   min-width: 0;
   overflow: hidden;
-  color: var(--warn);
+  color: var(--mark-color);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
@@ -2019,8 +2035,12 @@ textarea.input {
   white-space: nowrap;
 }
 
+.page-card-mark.mark-reread {
+  font-weight: 400;
+}
+
 /* Shown over the top of the thumbnail, so that the cards of a row keep their height. */
-.page-card-link:focus-visible .page-card-stale-description {
+.page-card-link:focus-visible .page-card-mark-description {
   top: 0.4rem;
   right: 0.4rem;
   left: 0.4rem;
@@ -2034,7 +2054,7 @@ textarea.input {
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-md);
-  color: var(--warn);
+  color: var(--mark-color);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;

@@ -1,8 +1,9 @@
 import type { DocumentDetails, DocumentWithPages, PageSummary } from '../../domain/document-details.ts';
-import { DOCUMENT_REREAD_STATES, type DocumentReread } from '../../domain/document-rereads.ts';
+import { DOCUMENT_REREAD_STATES, type DocumentReread, type PageReread } from '../../domain/document-rereads.ts';
 import type { DocumentReadings, EngineReadings } from '../../domain/reading-engines.ts';
 import { readDocumentSummary } from './document-summary-decoder.ts';
 import { readEngineIdentity, readNullableEngineIdentity } from './engine-identity-decoder.ts';
+import { readPageReread } from './page-details-decoder.ts';
 import { type ResponseFields, readResponseFields } from './response-fields.ts';
 
 const readDocumentDetails = (document: ResponseFields): DocumentDetails => {
@@ -50,6 +51,11 @@ const readNullableDocumentReread = (document: ResponseFields): DocumentReread | 
   return reread === null ? null : readDocumentReread(reread);
 };
 
+const readNullablePageReread = (page: ResponseFields): PageReread | null => {
+  const reread = page.nullableObject('reread');
+  return reread === null ? null : readPageReread(reread);
+};
+
 const readPageSummary = (page: ResponseFields): PageSummary => {
   return {
     id: page.string('id'),
@@ -68,6 +74,7 @@ const readPageSummary = (page: ResponseFields): PageSummary => {
     readAt: page.nullableObject('ocr')?.nullableString('at') ?? null,
     readingEngine: readNullableEngineIdentity(page, 'reading_engine'),
     isKept: page.nullableObject('kept') !== null,
+    reread: readNullablePageReread(page),
   };
 };
 

@@ -414,7 +414,9 @@ interface PageGroupsProps {
 const PageGroups: FC<PageGroupsProps> = ({ document, pageFilter }) => {
   const { t } = useTranslation();
   const { pages, readings } = document;
-  if (pages.length > 0) return <PageGrid pages={pages} readings={readings} pageFilter={pageFilter} />;
+  if (pages.length > 0) {
+    return <PageGrid pages={pages} readings={readings} reread={document.reread} pageFilter={pageFilter} />;
+  }
   return (
     <div className="page-groups">
       <EmptyState

@@ -73,6 +73,7 @@ const pageBody = (): Record<string, unknown> => {
     height: 1011,
     ocr: null,
     reading_engine: OLDER_ENGINE_BODY,
+    reread: null,
     kept: null,
     thumb_url: `/api/pages/${PAGE_ID}/thumb`,
     image_url: `/api/pages/${PAGE_ID}/image`,
@@ -114,6 +115,7 @@ const DECODED_PAGE: PageSummary = {
   readAt: null,
   readingEngine: OLDER_ENGINE,
   isKept: false,
+  reread: null,
 };
 
 describe('The document details decoder', () => {
@@ -276,6 +278,18 @@ describe('The document details decoder', () => {
 
       it('should give it no engine', () => {
         assert.equal(page?.readingEngine, null);
+      });
+    });
+
+    describe('When a page waits for its re-read', () => {
+      let page: PageSummary | undefined;
+      beforeEach(() => {
+        const reread = { state: 'waiting', error: null, document_reread_id: 7 };
+        page = decodeDocumentWithPages(documentWithPagesBody([{ ...pageBody(), reread }])).pages[0];
+      });
+
+      it('should give its request and the book re-read it is one page of, so that the grid can mark it', () => {
+        assert.deepEqual(page?.reread, { state: 'waiting', error: null, documentRereadId: 7 });
       });
     });
 

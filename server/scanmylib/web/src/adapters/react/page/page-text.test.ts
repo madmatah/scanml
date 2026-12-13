@@ -218,8 +218,8 @@ describe('The page text', () => {
     const currentEngine = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: 'v1.8' });
     const readingEngine = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
     const error = 'The engine stopped before the end of this page.';
-    const waitingReread = { state: 'waiting', error: null } as const;
-    const failedReread = { state: 'failed', error } as const;
+    const waitingReread = { state: 'waiting', error: null, documentRereadId: null } as const;
+    const failedReread = { state: 'failed', error, documentRereadId: null } as const;
 
     describe('When the read page waits for its re-read', () => {
       let notice: RereadNotice | null;
@@ -243,7 +243,7 @@ describe('The page text', () => {
     describe('When the read page is being re-read', () => {
       let notice: RereadNotice | null;
       beforeEach(() => {
-        const reread = { state: 'reading', error: null } as const;
+        const reread = { state: 'reading', error: null, documentRereadId: null } as const;
         notice = buildRereadNotice(english.i18next.t, samplePageDetails({ readingEngine, reread }), currentEngine);
       });
 
@@ -333,7 +333,10 @@ describe('The page text', () => {
     describe('When the api gives no reason for the failure', () => {
       let notice: RereadNotice | null;
       beforeEach(() => {
-        const page = samplePageDetails({ readingEngine, reread: { state: 'failed', error: '' } });
+        const page = samplePageDetails({
+          readingEngine,
+          reread: { state: 'failed', error: '', documentRereadId: null },
+        });
         notice = buildRereadNotice(english.i18next.t, page, currentEngine);
       });
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import type { PageChanges } from '../../application/page-store.ts';
 import type { SessionServer } from '../../application/session.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../domain/document-details.ts';
+import type { RereadPreview } from '../../domain/document-rereads.ts';
 import type { DocumentSummary } from '../../domain/document-summary.ts';
 import type { PageDetails } from '../../domain/page-details.ts';
 import type { ReadingComparison, RecordedReading } from '../../domain/page-readings.ts';
@@ -69,7 +70,7 @@ const documentWithoutPagesBody = (): Record<string, unknown> => {
   return {
     ...documentDetailsBody(),
     pages: [],
-    readings: { current_engine: null, engines: [], stale_pages: null },
+    readings: { current_engine: null, engines: [], stale_pages: null, rereadable_pages: null },
   };
 };
 
@@ -83,6 +84,28 @@ const documentBody = (): Record<string, unknown> => {
     stats: { pages: 1, done: 1, queued: 0, processing: 0, error: 0, excluded: 0, duplicates: 0 },
     coverage: { ranges: [[11, 11]], label: '11', gaps: [], min: 11, max: 11, unnumbered: 0 },
     cover_thumb_url: null,
+  };
+};
+
+const CURRENT_ENGINE_BODY = { name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipeline_version: 'v1.8' };
+
+const rereadGroupBody = (pageCount: number): Record<string, unknown> => {
+  return {
+    engines: [
+      { engine: { name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipeline_version: 'v1.6' }, pages: pageCount },
+    ],
+    page_count: pageCount,
+    added_bytes: pageCount * 146000,
+    estimated_seconds: null,
+  };
+};
+
+const rereadPreviewBody = (): Record<string, unknown> => {
+  return {
+    engine: CURRENT_ENGINE_BODY,
+    seconds_per_page: null,
+    pages: rereadGroupBody(212),
+    kept_pages: rereadGroupBody(3),
   };
 };
 
@@ -647,6 +670,111 @@ describe('The api client', () => {
 
       it('should give the decoded document', () => {
         assert.equal(document.slug, 'example-book');
+      });
+    });
+  });
+
+  describe('The readRereadPreview() call', () => {
+    describe('When the api answers what a re-read of the book would read', () => {
+      let sent: Exchange;
+      let preview: RereadPreview;
+      const leaving = new AbortController();
+      beforeEach(async () => {
+        sent = exchange(() => jsonResponse(OK, rereadPreviewBody()));
+        const client = createApiClient(sent.fetchFromApi, ignoreUnauthorized);
+        preview = await client.readRereadPreview(DOCUMENT_ID, leaving.signal);
+      });
+
+      it('should read the preview of the document, with the signal of its dialog', () => {
+        assert.deepEqual(
+          sent.requests.map(({ path, init }) => ({ request: `${init.method} ${path}`, signal: init.signal })),
+          [{ request: `GET /api/documents/${DOCUMENT_ID}/reread-preview`, signal: leaving.signal }],
+        );
+      });
+
+      it('should give the decoded preview', () => {
+        assert.deepEqual(
+          { pageCount: preview.pages.pageCount, keptPageCount: preview.keptPages.pageCount },
+          { pageCount: 212, keptPageCount: 3 },
+        );
+      });
+    });
+
+    describe('When the engine cannot be reached', () => {
+      let act: () => Promise<RereadPreview>;
+      beforeEach(() => {
+        const detail = 'the OCR engine cannot be reached, or names no engine to re-read the book with';
+        const client = createApiClient(
+          exchange(() => jsonResponse(CONFLICT, { detail })).fetchFromApi,
+          ignoreUnauthorized,
+        );
+        act = () => client.readRereadPreview(DOCUMENT_ID, new AbortController().signal);
+      });
+
+      it('should fail with its status and its reason, which the dialog tells', async () => {
+        await assert.rejects(act(), {
+          name: 'ApiError',
+          status: CONFLICT,
+          detail: 'the OCR engine cannot be reached, or names no engine to re-read the book with',
+        });
+      });
+    });
+  });
+
+  describe('The launchReread() call', () => {
+    const engine = { name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipelineVersion: null };
+
+    describe('When the api queues the book’s stale pages', () => {
+      let sent: Exchange;
+      let document: DocumentWithPages;
+      beforeEach(async () => {
+        sent = exchange(() => jsonResponse(ACCEPTED, documentWithoutPagesBody()));
+        const client = createApiClient(sent.fetchFromApi, ignoreUnauthorized);
+        document = await client.launchReread(DOCUMENT_ID, { engine, includesKept: true });
+      });
+
+      it('should post the engine it saw, each part named, null included, with the header that guards the changes', () => {
+        assert.deepEqual(
+          sent.requests.map(({ path, init }) => ({
+            request: `${init.method} ${path}`,
+            body: init.body,
+            guard: headersOf({ path, init })['x-scanmylib'],
+          })),
+          [
+            {
+              request: `POST /api/documents/${DOCUMENT_ID}/reread`,
+              body: JSON.stringify({
+                engine: { name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.8', pipeline_version: null },
+                include_kept: true,
+              }),
+              guard: '1',
+            },
+          ],
+        );
+      });
+
+      it('should give the decoded document', () => {
+        assert.equal(document.slug, 'example-book');
+      });
+    });
+
+    describe('When a re-read of the book is under way', () => {
+      let act: () => Promise<DocumentWithPages>;
+      beforeEach(() => {
+        const detail = 'a re-read of this book is under way';
+        const client = createApiClient(
+          exchange(() => jsonResponse(CONFLICT, { detail })).fetchFromApi,
+          ignoreUnauthorized,
+        );
+        act = () => client.launchReread(DOCUMENT_ID, { engine, includesKept: false });
+      });
+
+      it('should fail with its status and its reason, which the screen tells', async () => {
+        await assert.rejects(act(), {
+          name: 'ApiError',
+          status: CONFLICT,
+          detail: 'a re-read of this book is under way',
+        });
       });
     });
   });

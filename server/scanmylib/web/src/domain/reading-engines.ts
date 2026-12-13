@@ -10,12 +10,13 @@ export interface EngineReadings {
   readonly isCurrent: boolean | null;
 }
 
-// The api gives the current engine, whether each identity is it, and the stale pages as null while the current engine
-// is unknown, rather than as no page: the sandbox does not answer, or names no engine.
+// The api gives the current engine, whether each identity is it, and the stale pages and those a re-read would read as
+// null while the current engine is unknown, rather than as no page: the sandbox does not answer, or names no engine.
 export interface DocumentReadings {
   readonly currentEngine: EngineIdentity | null;
   readonly engines: readonly EngineReadings[];
   readonly stalePageCount: number | null;
+  readonly rereadablePageCount: number | null;
 }
 
 export interface EngineName {
@@ -140,7 +141,7 @@ export type StalePageMarks = ReadonlyMap<string, StalePageMark>;
 
 export type FilterableReadings = DocumentReadings & { readonly stalePageCount: number };
 
-const versionBesideCurrent = (engine: EngineIdentity, currentEngine: EngineIdentity | null): string | null => {
+export const versionBesideCurrent = (engine: EngineIdentity, currentEngine: EngineIdentity | null): string | null => {
   if (currentEngine === null) return null;
   const name = engineNameOf(engine);
   const currentName = engineNameOf(currentEngine);

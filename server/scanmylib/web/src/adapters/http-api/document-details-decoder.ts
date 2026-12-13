@@ -27,6 +27,7 @@ const readDocumentReadings = (readings: ResponseFields): DocumentReadings => {
     currentEngine: readNullableEngineIdentity(readings, 'current_engine'),
     engines: readings.objectList('engines').map(readEngineReadings),
     stalePageCount: readings.nullableNumber('stale_pages'),
+    rereadablePageCount: readings.nullableNumber('rereadable_pages'),
   };
 };
 

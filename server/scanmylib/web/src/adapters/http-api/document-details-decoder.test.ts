@@ -39,6 +39,7 @@ const readingsBody = (): Record<string, unknown> => {
       { engine: CURRENT_ENGINE_BODY, pages: 30, current: true },
     ],
     stale_pages: 212,
+    rereadable_pages: 209,
   };
 };
 
@@ -163,7 +164,7 @@ describe('The document details decoder', () => {
         assert.deepEqual(document.pages, [DECODED_PAGE]);
       });
 
-      it('should count the pages of each engine, and say which one is the current engine', () => {
+      it('should count the pages of each engine, say which one is the current engine, and count what a re-read takes', () => {
         assert.deepEqual(document.readings, {
           currentEngine: CURRENT_ENGINE,
           engines: [
@@ -171,6 +172,7 @@ describe('The document details decoder', () => {
             { engine: CURRENT_ENGINE, pageCount: 30, isCurrent: true },
           ],
           stalePageCount: 212,
+          rereadablePageCount: 209,
         });
       });
     });
@@ -182,15 +184,17 @@ describe('The document details decoder', () => {
           current_engine: null,
           engines: [{ engine: OLDER_ENGINE_BODY, pages: 212, current: null }],
           stale_pages: null,
+          rereadable_pages: null,
         };
         readings = decodeDocumentWithPages({ ...documentWithPagesBody([]), readings: unknown }).readings;
       });
 
-      it('should keep the counts, and leave which pages are stale unknown rather than none', () => {
+      it('should keep the counts, and leave the stale pages and those a re-read takes unknown rather than none', () => {
         assert.deepEqual(readings, {
           currentEngine: null,
           engines: [{ engine: OLDER_ENGINE, pageCount: 212, isCurrent: null }],
           stalePageCount: null,
+          rereadablePageCount: null,
         });
       });
     });

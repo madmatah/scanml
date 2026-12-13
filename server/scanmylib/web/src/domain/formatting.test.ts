@@ -11,6 +11,8 @@ import {
   type LocalDate,
   localIsoString,
   partialWholePercent,
+  type RoundedDuration,
+  roundedDuration,
 } from './formatting.ts';
 
 const ENGLISH_LOCALE = 'en-US';
@@ -101,6 +103,54 @@ describe('The formatting', () => {
 
         it(rule, () => {
           assert.equal(percent, expected);
+        });
+      });
+    }
+  });
+
+  describe('The roundedDuration() function', () => {
+    const situations: { situation: string; seconds: number; rule: string; expected: RoundedDuration }[] = [
+      {
+        situation: 'When the duration is shorter than a minute',
+        seconds: 59.9,
+        rule: 'should say that it takes under a minute',
+        expected: { unit: 'under-a-minute' },
+      },
+      {
+        situation: 'When the duration falls between two whole minutes',
+        seconds: 508.8,
+        rule: 'should round its minutes up, so that it never promises less than it takes',
+        expected: { unit: 'minute', amount: 9 },
+      },
+      {
+        situation: 'When the duration is a whole number of minutes',
+        seconds: 120,
+        rule: 'should give those minutes',
+        expected: { unit: 'minute', amount: 2 },
+      },
+      {
+        situation: 'When its minutes, rounded up, make an hour',
+        seconds: 3599,
+        rule: 'should give it in hours',
+        expected: { unit: 'hour', amount: 1 },
+      },
+      {
+        situation: 'When the duration is longer than an hour',
+        seconds: 5700,
+        rule: 'should give its hours to the nearest tenth',
+        expected: { unit: 'hour', amount: 1.6 },
+      },
+    ];
+
+    for (const { situation, seconds, rule, expected } of situations) {
+      describe(situation, () => {
+        let duration: RoundedDuration;
+        beforeEach(() => {
+          duration = roundedDuration(seconds);
+        });
+
+        it(rule, () => {
+          assert.deepEqual(duration, expected);
         });
       });
     }

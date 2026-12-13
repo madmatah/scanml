@@ -51,6 +51,23 @@ export const partialWholePercent = (ratio: number): number => {
   return Math.min(99, Math.max(1, wholePercent(ratio)));
 };
 
+export type RoundedDuration =
+  | { readonly unit: 'under-a-minute' }
+  | { readonly unit: 'minute' | 'hour'; readonly amount: number };
+
+const SECONDS_PER_MINUTE = 60;
+const MINUTES_PER_HOUR = 60;
+const TENTHS_PER_UNIT = 10;
+
+// An estimate rounds its minutes up, so that it never promises less than it takes, and gives its hours to a tenth.
+export const roundedDuration = (seconds: number): RoundedDuration => {
+  if (seconds < SECONDS_PER_MINUTE) return { unit: 'under-a-minute' };
+  const minutes = Math.ceil(seconds / SECONDS_PER_MINUTE);
+  if (minutes < MINUTES_PER_HOUR) return { unit: 'minute', amount: minutes };
+  const hours = seconds / (SECONDS_PER_MINUTE * MINUTES_PER_HOUR);
+  return { unit: 'hour', amount: Math.round(hours * TENTHS_PER_UNIT) / TENTHS_PER_UNIT };
+};
+
 export type RelativeTimeUnit = 'second' | 'minute' | 'hour' | 'day';
 
 export type ElapsedTime =
@@ -117,8 +134,6 @@ export interface LocalDate {
   getSeconds(): number;
   getTimezoneOffset(): number;
 }
-
-const MINUTES_PER_HOUR = 60;
 
 const twoDigits = (number: number): string => {
   return String(number).padStart(2, '0');

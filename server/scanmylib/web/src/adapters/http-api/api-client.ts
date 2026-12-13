@@ -6,12 +6,14 @@ import type { PageReadingsStore } from '../../application/page-readings-store.ts
 import type { PageChanges, PageStore } from '../../application/page-store.ts';
 import type { PairingSource } from '../../application/pairing-source.ts';
 import type { SessionServer } from '../../application/session.ts';
+import type { RereadLaunch } from '../../domain/document-rereads.ts';
 import { decodeDocumentDetails, decodeDocumentHtml, decodeDocumentWithPages } from './document-details-decoder.ts';
 import { decodeDocumentList, decodeDocumentSummary } from './document-summary-decoder.ts';
 import { decodeErrorDetail } from './error-detail.ts';
 import { decodePageDetails, decodePageHtml } from './page-details-decoder.ts';
 import { decodePageReadings, decodeReadingComparison } from './page-readings-decoder.ts';
 import { decodePairingDetails } from './pairing-decoder.ts';
+import { decodeRereadPreview } from './reread-preview-decoder.ts';
 import { decodeServerStatus } from './server-status-decoder.ts';
 
 export type Fetch = (path: string, init: RequestInit) => Promise<Response>;
@@ -47,6 +49,13 @@ const pageChangesBody = ({ manualNumber, isExcluded, rotation }: PageChanges): R
     ...(manualNumber === undefined ? {} : { manual_number: manualNumber }),
     ...(isExcluded === undefined ? {} : { excluded: isExcluded }),
     ...(rotation === undefined ? {} : { rotation }),
+  };
+};
+
+const rereadLaunchBody = ({ engine, includesKept }: RereadLaunch): Record<string, unknown> => {
+  return {
+    engine: { name: engine.name, model: engine.model, pipeline_version: engine.pipelineVersion },
+    include_kept: includesKept,
   };
 };
 
@@ -127,6 +136,14 @@ export const createApiClient = (fetchFromApi: Fetch, onUnauthorized: () => void)
     },
     async resetPageOrder(documentId) {
       return decodeDocumentWithPages(await readJson(await request('DELETE', `${documentPath(documentId)}/order`)));
+    },
+    async readRereadPreview(documentId, signal) {
+      const path = `${documentPath(documentId)}/reread-preview`;
+      return decodeRereadPreview(await readJson(await request('GET', path, undefined, signal)));
+    },
+    async launchReread(documentId, launch) {
+      const path = `${documentPath(documentId)}/reread`;
+      return decodeDocumentWithPages(await readJson(await request('POST', path, rereadLaunchBody(launch))));
     },
     async readPage(pageId, signal) {
       return decodePageDetails(await readJson(await request('GET', pagePath(pageId), undefined, signal)));

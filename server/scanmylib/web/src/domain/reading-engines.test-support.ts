@@ -5,5 +5,5 @@ export const sampleEngine = (changes: Partial<EngineIdentity> = {}): EngineIdent
 };
 
 export const sampleDocumentReadings = (changes: Partial<DocumentReadings> = {}): DocumentReadings => {
-  return { currentEngine: sampleEngine(), engines: [], stalePageCount: 0, ...changes };
+  return { currentEngine: sampleEngine(), engines: [], stalePageCount: 0, rereadablePageCount: 0, ...changes };
 };

@@ -65,6 +65,7 @@ const documentWith = (title: string): DocumentWithPages => {
     folder: '/data/USER/scanmylib/library/math-notes',
     pages: [],
     readings: sampleDocumentReadings(),
+    reread: null,
   };
 };
 

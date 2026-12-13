@@ -28,6 +28,11 @@ export const decodeServerStatus = (body: unknown): ServerStatus => {
       processingCount: queue.number('processing'),
       errorCount: queue.number('error'),
       doneCount: queue.number('done'),
+      rereadWaitingCount: queue.number('reread_waiting'),
+      rereadReadingCount: queue.number('reread_reading'),
+      rereadFailedCount: queue.number('reread_failed'),
+      documentRereadRunningCount: queue.number('document_rereads_running'),
+      documentRereadPausedCount: queue.number('document_rereads_paused'),
     },
     libraryDirectory: status.string('library_dir'),
   };

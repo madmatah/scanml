@@ -49,6 +49,7 @@ const documentWithOrder = (order: readonly string[], outside: readonly PageSumma
     folder: '/data/USER/scanmylib/library/example-book',
     pages: [...order.map((pageId) => samplePage(pageId)), ...outside],
     readings: sampleDocumentReadings(),
+    reread: null,
   };
 };
 

@@ -3,6 +3,18 @@ import { beforeEach, describe, it } from 'node:test';
 import type { ServerStatus } from '../../domain/server-status.ts';
 import { decodeServerStatus } from './server-status-decoder.ts';
 
+const QUEUE_BODY = {
+  queued: 3,
+  processing: 1,
+  error: 0,
+  done: 120,
+  reread_waiting: 40,
+  reread_reading: 1,
+  reread_failed: 2,
+  document_rereads_running: 1,
+  document_rereads_paused: 0,
+};
+
 // The answer of GET /api/status, as docs/API.md gives it.
 const statusBody = (): Record<string, unknown> => {
   return {
@@ -14,7 +26,7 @@ const statusBody = (): Record<string, unknown> => {
       last_error: null,
       gpu: { name: 'Example GPU', memory_used_mb: 4608, memory_total_mb: 8192 },
     },
-    queue: { queued: 3, processing: 1, error: 0, done: 120 },
+    queue: QUEUE_BODY,
     library_dir: '/home/user/Documents/ScanMyLib',
   };
 };
@@ -28,7 +40,17 @@ const DECODED_STATUS: ServerStatus = {
     lastError: null,
     graphicsCard: { name: 'Example GPU', memoryUsedMebibytes: 4608, memoryTotalMebibytes: 8192 },
   },
-  queue: { queuedCount: 3, processingCount: 1, errorCount: 0, doneCount: 120 },
+  queue: {
+    queuedCount: 3,
+    processingCount: 1,
+    errorCount: 0,
+    doneCount: 120,
+    rereadWaitingCount: 40,
+    rereadReadingCount: 1,
+    rereadFailedCount: 2,
+    documentRereadRunningCount: 1,
+    documentRereadPausedCount: 0,
+  },
   libraryDirectory: '/home/user/Documents/ScanMyLib',
 };
 
@@ -91,7 +113,7 @@ describe('The server status decoder', () => {
       let act: () => ServerStatus;
       beforeEach(() => {
         const body = statusBody();
-        body.queue = { queued: '3', processing: 1, error: 0, done: 120 };
+        body.queue = { ...QUEUE_BODY, queued: '3' };
         act = () => decodeServerStatus(body);
       });
 
@@ -104,7 +126,7 @@ describe('The server status decoder', () => {
       let act: () => ServerStatus;
       beforeEach(() => {
         const body = statusBody();
-        body.queue = { queued: 3, processing: Number.NaN, error: 0, done: 120 };
+        body.queue = { ...QUEUE_BODY, processing: Number.NaN };
         act = () => decodeServerStatus(body);
       });
 

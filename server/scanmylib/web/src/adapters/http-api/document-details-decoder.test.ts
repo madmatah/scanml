@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import type { DocumentDetails, DocumentWithPages, PageSummary } from '../../domain/document-details.ts';
+import type { DocumentReread } from '../../domain/document-rereads.ts';
 import type { DocumentReadings, EngineIdentity } from '../../domain/reading-engines.ts';
 import { decodeDocumentDetails, decodeDocumentHtml, decodeDocumentWithPages } from './document-details-decoder.ts';
 
@@ -79,7 +80,21 @@ const pageBody = (): Record<string, unknown> => {
 };
 
 const documentWithPagesBody = (pages: unknown): Record<string, unknown> => {
-  return { ...documentBody(), pages, readings: readingsBody() };
+  return { ...documentBody(), pages, readings: readingsBody(), reread: null };
+};
+
+// The re-read of GET /api/documents/{id}, as docs/API.md gives it.
+const rereadBody = (): Record<string, unknown> => {
+  return {
+    id: 7,
+    state: 'running',
+    engine: CURRENT_ENGINE_BODY,
+    page_count: 212,
+    done_count: 87,
+    failed_count: 2,
+    seconds_left: 300.0,
+    started_at: '2026-12-06T14:02:00+00:00',
+  };
 };
 
 const DECODED_PAGE: PageSummary = {
@@ -174,6 +189,60 @@ describe('The document details decoder', () => {
           stalePageCount: 212,
           rereadablePageCount: 209,
         });
+      });
+    });
+
+    describe('When the book is being re-read', () => {
+      let reread: DocumentReread | null;
+      beforeEach(() => {
+        reread = decodeDocumentWithPages({ ...documentWithPagesBody([]), reread: rereadBody() }).reread;
+      });
+
+      it('should give its id, its state, its engine and its progress', () => {
+        assert.deepEqual(reread, {
+          id: 7,
+          state: 'running',
+          engine: CURRENT_ENGINE,
+          pageCount: 212,
+          doneCount: 87,
+          failedCount: 2,
+          secondsLeft: 300,
+          startedAt: '2026-12-06T14:02:00+00:00',
+        });
+      });
+    });
+
+    describe('When the book is not being re-read', () => {
+      let reread: DocumentReread | null;
+      beforeEach(() => {
+        reread = decodeDocumentWithPages(documentWithPagesBody([])).reread;
+      });
+
+      it('should give no re-read', () => {
+        assert.equal(reread, null);
+      });
+    });
+
+    describe('When the re-read of the book is in a state the screen does not know', () => {
+      let act: () => DocumentWithPages;
+      beforeEach(() => {
+        act = () =>
+          decodeDocumentWithPages({ ...documentWithPagesBody([]), reread: { ...rereadBody(), state: 'over' } });
+      });
+
+      it('should refuse it, naming the field', () => {
+        assert.throws(act, { name: 'ResponseShapeError', message: "The api's answer holds no valid reread.state" });
+      });
+    });
+
+    describe('When the re-read of the book has no id, which its changes name', () => {
+      let act: () => DocumentWithPages;
+      beforeEach(() => {
+        act = () => decodeDocumentWithPages({ ...documentWithPagesBody([]), reread: { ...rereadBody(), id: null } });
+      });
+
+      it('should refuse it, naming the field', () => {
+        assert.throws(act, { name: 'ResponseShapeError', message: "The api's answer holds no valid reread.id" });
       });
     });
 

@@ -1,3 +1,4 @@
+import type { DocumentReread } from './document-rereads.ts';
 import type { DocumentStats, DocumentSummary } from './document-summary.ts';
 import type { DocumentReadings, EngineIdentity } from './reading-engines.ts';
 
@@ -35,6 +36,7 @@ export interface PageSummary {
 export interface DocumentWithPages extends DocumentDetails {
   readonly pages: readonly PageSummary[];
   readonly readings: DocumentReadings;
+  readonly reread: DocumentReread | null;
 }
 
 export type PageGroupKind = 'placed' | 'unplaced' | 'pending' | 'excluded' | 'duplicate';

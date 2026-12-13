@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import type { PageChanges } from '../../application/page-store.ts';
 import type { SessionServer } from '../../application/session.ts';
 import type { DocumentDetails, DocumentWithPages } from '../../domain/document-details.ts';
-import type { RereadPreview } from '../../domain/document-rereads.ts';
+import type { RereadChange, RereadPreview } from '../../domain/document-rereads.ts';
 import type { DocumentSummary } from '../../domain/document-summary.ts';
 import type { PageDetails } from '../../domain/page-details.ts';
 import type { ReadingComparison, RecordedReading } from '../../domain/page-readings.ts';
@@ -71,6 +71,7 @@ const documentWithoutPagesBody = (): Record<string, unknown> => {
     ...documentDetailsBody(),
     pages: [],
     readings: { current_engine: null, engines: [], stale_pages: null, rereadable_pages: null },
+    reread: null,
   };
 };
 
@@ -361,7 +362,17 @@ describe('The api client', () => {
           jsonResponse(OK, {
             version: '0.2.3',
             ocr: { reachable: true, state: 'ready', backend: 'vllm', last_error: null, gpu: null },
-            queue: { queued: 0, processing: 0, error: 0, done: 7 },
+            queue: {
+              queued: 0,
+              processing: 0,
+              error: 0,
+              done: 7,
+              reread_waiting: 0,
+              reread_reading: 0,
+              reread_failed: 0,
+              document_rereads_running: 0,
+              document_rereads_paused: 0,
+            },
             library_dir: '/library',
           }),
         );
@@ -376,7 +387,17 @@ describe('The api client', () => {
       });
 
       it('should give the decoded status', () => {
-        assert.deepEqual(status.queue, { queuedCount: 0, processingCount: 0, errorCount: 0, doneCount: 7 });
+        assert.deepEqual(status.queue, {
+          queuedCount: 0,
+          processingCount: 0,
+          errorCount: 0,
+          doneCount: 7,
+          rereadWaitingCount: 0,
+          rereadReadingCount: 0,
+          rereadFailedCount: 0,
+          documentRereadRunningCount: 0,
+          documentRereadPausedCount: 0,
+        });
       });
     });
 
@@ -774,6 +795,62 @@ describe('The api client', () => {
           name: 'ApiError',
           status: CONFLICT,
           detail: 'a re-read of this book is under way',
+        });
+      });
+    });
+  });
+
+  describe('The changeReread() call', () => {
+    const rereadId = 7;
+    const changes: { change: RereadChange; path: string }[] = [
+      { change: 'pause', path: `/api/documents/${DOCUMENT_ID}/reread/pause` },
+      { change: 'resume', path: `/api/documents/${DOCUMENT_ID}/reread/resume` },
+      { change: 'cancel', path: `/api/documents/${DOCUMENT_ID}/reread/cancel` },
+    ];
+
+    for (const { change, path } of changes) {
+      describe(`When the owner asks to ${change} the book’s re-read`, () => {
+        let sent: Exchange;
+        let document: DocumentWithPages;
+        beforeEach(async () => {
+          sent = exchange(() => jsonResponse(OK, documentWithoutPagesBody()));
+          const client = createApiClient(sent.fetchFromApi, ignoreUnauthorized);
+          document = await client.changeReread(DOCUMENT_ID, rereadId, change);
+        });
+
+        it('should post the re-read it saw to the route of the change, with the header that guards the changes', () => {
+          assert.deepEqual(
+            sent.requests.map(({ path: requestPath, init }) => ({
+              request: `${init.method} ${requestPath}`,
+              body: init.body,
+              guard: headersOf({ path: requestPath, init })['x-scanmylib'],
+            })),
+            [{ request: `POST ${path}`, body: JSON.stringify({ reread_id: rereadId }), guard: '1' }],
+          );
+        });
+
+        it('should give the decoded document', () => {
+          assert.equal(document.slug, 'example-book');
+        });
+      });
+    }
+
+    describe('When no re-read of the book is under way', () => {
+      let act: () => Promise<DocumentWithPages>;
+      beforeEach(() => {
+        const detail = 'no re-read of this book is under way';
+        const client = createApiClient(
+          exchange(() => jsonResponse(CONFLICT, { detail })).fetchFromApi,
+          ignoreUnauthorized,
+        );
+        act = () => client.changeReread(DOCUMENT_ID, rereadId, 'pause');
+      });
+
+      it('should fail with its status and its reason, which the screen tells', async () => {
+        await assert.rejects(act(), {
+          name: 'ApiError',
+          status: CONFLICT,
+          detail: 'no re-read of this book is under way',
         });
       });
     });

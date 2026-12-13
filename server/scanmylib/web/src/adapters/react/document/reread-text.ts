@@ -2,14 +2,17 @@ import type { TFunction } from 'i18next';
 
 import {
   canLaunchReread,
+  type DocumentReread,
   labelRereadEngines,
   type RereadOffer,
   type RereadPreview,
+  rereadSourcesOf,
   selectRereadPages,
   shortEngineName,
   shownRereadSources,
 } from '../../../domain/document-rereads.ts';
 import { type NumberFormatting, roundedDuration } from '../../../domain/formatting.ts';
+import type { DocumentReadings } from '../../../domain/reading-engines.ts';
 import { formatBytes, quoted } from '../../i18next/formatted-text.ts';
 import { engineLabelText } from './readings-text.ts';
 
@@ -36,7 +39,15 @@ export interface RereadDialogText {
   readonly launchLabel: string;
 }
 
+export interface RereadProgressText {
+  readonly heading: string;
+  readonly details: string;
+  readonly failedNotice: string | null;
+  readonly pausedNotice: string | null;
+}
+
 const SOURCE_SEPARATOR = ', ';
+const DETAIL_SEPARATOR = ' · ';
 
 export const rereadButton = (t: TFunction, offer: RereadOffer): RereadButton | null => {
   switch (offer.kind) {
@@ -154,5 +165,49 @@ export const rereadDialogText = (
           defaultValue_other: 'Re-read {{count, number}} pages',
         })
       : t('Re-read…'),
+  };
+};
+
+const failedRereadsNotice = (t: TFunction, failedCount: number, sourceName: string | null): string | null => {
+  if (failedCount === 0) return null;
+  if (sourceName === null) {
+    return t('{{count, number}} re-read failed: that page keeps its text.', {
+      count: failedCount,
+      defaultValue_one: '{{count, number}} re-read failed: that page keeps its text.',
+      defaultValue_other: '{{count, number}} re-reads failed: those pages keep their text.',
+    });
+  }
+  return t('{{count, number}} re-read failed: that page keeps its {{engine}} text.', {
+    count: failedCount,
+    engine: sourceName,
+    defaultValue_one: '{{count, number}} re-read failed: that page keeps its {{engine}} text.',
+    defaultValue_other: '{{count, number}} re-reads failed: those pages keep their {{engine}} text.',
+  });
+};
+
+export const rereadProgressText = (
+  t: TFunction,
+  reread: DocumentReread,
+  readings: DocumentReadings,
+): RereadProgressText => {
+  const labels = labelRereadEngines(reread.engine, rereadSourcesOf(reread, readings));
+  const [onlySource, ...otherSources] = labels.sources;
+  const sourceName =
+    onlySource === undefined || otherSources.length > 0
+      ? null
+      : (onlySource.version ?? engineLabelText(t, onlySource.label));
+  const isRunning = reread.state === 'running';
+  const pages = t('{{done, number}} of {{total, number}}', { done: reread.doneCount, total: reread.pageCount });
+  const timeLeft =
+    isRunning && reread.secondsLeft !== null
+      ? t('{{duration}} left', { duration: durationText(t, reread.secondsLeft) })
+      : null;
+  return {
+    heading: isRunning
+      ? t('Re-reading with {{engine}}', { engine: engineLabelText(t, labels.engine) })
+      : t('Re-read paused'),
+    details: [pages, timeLeft].filter((detail) => detail !== null).join(DETAIL_SEPARATOR),
+    failedNotice: failedRereadsNotice(t, reread.failedCount, sourceName),
+    pausedNotice: isRunning ? null : t('It stays paused, even after a restart, until you resume it.'),
   };
 };

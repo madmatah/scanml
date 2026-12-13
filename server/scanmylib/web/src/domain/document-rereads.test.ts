@@ -3,6 +3,8 @@ import { beforeEach, describe, it } from 'node:test';
 
 import {
   canLaunchReread,
+  countKeptStalePages,
+  type DocumentReread,
   labelRereadEngines,
   type RereadEngineLabels,
   type RereadGroup,
@@ -10,6 +12,9 @@ import {
   type RereadPreview,
   type RereadSource,
   rereadOffer,
+  rereadProgressRatio,
+  rereadSourcesOf,
+  type StaleCandidatePage,
   selectRereadPages,
   shortEngineName,
   shownRereadSources,
@@ -51,6 +56,21 @@ const samplePreview = (changes: Partial<RereadPreview> = {}): RereadPreview => {
       addedBytes: 438679,
       estimatedSeconds: 7.5,
     }),
+    ...changes,
+  };
+};
+
+// A re-read of 212 pages, 87 of them done with, 2 of those failed.
+const sampleReread = (changes: Partial<DocumentReread> = {}): DocumentReread => {
+  return {
+    id: 7,
+    state: 'running',
+    engine: CURRENT_ENGINE,
+    pageCount: 212,
+    doneCount: 87,
+    failedCount: 2,
+    secondsLeft: 300,
+    startedAt: '2026-12-06T14:02:00+00:00',
     ...changes,
   };
 };
@@ -261,39 +281,111 @@ describe('The re-reads of a document', () => {
     });
   });
 
+  describe('The countKeptStalePages() function', () => {
+    const page = (changes: Partial<StaleCandidatePage> = {}): StaleCandidatePage => {
+      return { status: 'done', isKept: true, readingEngine: OLDER_ENGINE, ...changes };
+    };
+    const situations: {
+      situation: string;
+      pages: StaleCandidatePage[];
+      currentEngine: EngineIdentity | null;
+      rule: string;
+      expected: number;
+    }[] = [
+      {
+        situation: 'When kept pages that an older engine read are done',
+        pages: [page(), page({ readingEngine: OLDEST_ENGINE }), page({ isKept: false })],
+        currentEngine: CURRENT_ENGINE,
+        rule: 'should count them, and only the kept ones',
+        expected: 2,
+      },
+      {
+        situation: 'When the kept pages that an older engine read wait to be read or failed',
+        pages: [page({ status: 'queued' }), page({ status: 'error' })],
+        currentEngine: CURRENT_ENGINE,
+        rule: 'should count none, since the re-read leaves them out',
+        expected: 0,
+      },
+      {
+        situation: 'When the current engine read the kept pages',
+        pages: [page({ readingEngine: CURRENT_ENGINE }), page({ readingEngine: null })],
+        currentEngine: CURRENT_ENGINE,
+        rule: 'should count none, since none is stale',
+        expected: 0,
+      },
+      {
+        situation: 'When the engine cannot be reached',
+        pages: [page()],
+        currentEngine: null,
+        rule: 'should count none, since no page can be told stale',
+        expected: 0,
+      },
+    ];
+
+    for (const { situation, pages, currentEngine, rule, expected } of situations) {
+      describe(situation, () => {
+        let keptStalePageCount: number;
+        beforeEach(() => {
+          keptStalePageCount = countKeptStalePages(pages, currentEngine);
+        });
+
+        it(rule, () => {
+          assert.equal(keptStalePageCount, expected);
+        });
+      });
+    }
+  });
+
   describe('The rereadOffer() function', () => {
-    const situations: { situation: string; readings: DocumentReadings; rule: string; expected: RereadOffer }[] = [
+    const situations: {
+      situation: string;
+      readings: DocumentReadings;
+      keptStalePageCount: number;
+      rule: string;
+      expected: RereadOffer;
+    }[] = [
       {
         situation: 'When pages read by an older version of the engine are to be re-read',
         readings: staleReadings(),
+        keptStalePageCount: 3,
         rule: 'should offer to re-read them, counted, with the engine by its version',
         expected: { kind: 'counted', pageCount: 212, engineName: '1.8' },
       },
       {
         situation: 'When the engine cannot be reached',
         readings: staleReadings({ currentEngine: null, stalePageCount: null, rereadablePageCount: null }),
+        keptStalePageCount: 0,
         rule: 'should show the re-read unavailable, since nothing can be re-read without the engine',
         expected: { kind: 'unavailable' },
       },
       {
-        situation: 'When every stale page is kept or waits to be read',
+        situation: 'When the only stale pages that a re-read takes are kept',
         readings: staleReadings({ rereadablePageCount: 0 }),
+        keptStalePageCount: 3,
         rule: 'should offer the re-read without a count, so that the kept pages can be taken',
         expected: { kind: 'uncounted' },
       },
       {
+        situation: 'When every stale page waits to be read or failed, none of them kept',
+        readings: staleReadings({ rereadablePageCount: 0 }),
+        keptStalePageCount: 0,
+        rule: 'should offer nothing, since a re-read would have no page to take',
+        expected: { kind: 'none' },
+      },
+      {
         situation: 'When the current engine read every page',
         readings: staleReadings({ stalePageCount: 0, rereadablePageCount: 0 }),
+        keptStalePageCount: 0,
         rule: 'should offer nothing',
         expected: { kind: 'none' },
       },
     ];
 
-    for (const { situation, readings, rule, expected } of situations) {
+    for (const { situation, readings, keptStalePageCount, rule, expected } of situations) {
       describe(situation, () => {
         let offer: RereadOffer;
         beforeEach(() => {
-          offer = rereadOffer(readings);
+          offer = rereadOffer(readings, keptStalePageCount);
         });
 
         it(rule, () => {
@@ -301,5 +393,64 @@ describe('The re-reads of a document', () => {
         });
       });
     }
+  });
+
+  describe('The rereadProgressRatio() function', () => {
+    const situations: { situation: string; reread: DocumentReread; rule: string; expected: number }[] = [
+      {
+        situation: 'When pages are left to re-read',
+        reread: sampleReread({ pageCount: 200, doneCount: 50 }),
+        rule: 'should give the share of the pages done with',
+        expected: 0.25,
+      },
+      {
+        situation: 'When every page is done with, some of them failed',
+        reread: sampleReread({ pageCount: 212, doneCount: 212, failedCount: 2 }),
+        rule: 'should give the whole bar, since a failed page is done with too',
+        expected: 1,
+      },
+      {
+        situation: 'When the counts go past the pages of the launch',
+        reread: sampleReread({ pageCount: 212, doneCount: 213 }),
+        rule: 'should keep the bar whole',
+        expected: 1,
+      },
+    ];
+
+    for (const { situation, reread, rule, expected } of situations) {
+      describe(situation, () => {
+        let ratio: number;
+        beforeEach(() => {
+          ratio = rereadProgressRatio(reread);
+        });
+
+        it(rule, () => {
+          assert.equal(ratio, expected);
+        });
+      });
+    }
+  });
+
+  describe('The rereadSourcesOf() function', () => {
+    describe('When the book holds pages of the re-read’s engine and of older ones', () => {
+      let sources: RereadSource[];
+      beforeEach(() => {
+        const readings = staleReadings({
+          engines: [
+            { engine: OLDER_ENGINE, pageCount: 125, isCurrent: false },
+            { engine: CURRENT_ENGINE, pageCount: 87, isCurrent: true },
+            { engine: OLDEST_ENGINE, pageCount: 3, isCurrent: false },
+          ],
+        });
+        sources = rereadSourcesOf(sampleReread({ engine: CURRENT_ENGINE }), readings);
+      });
+
+      it('should give the older ones, with their pages, in the order of the readings', () => {
+        assert.deepEqual(sources, [
+          { engine: OLDER_ENGINE, pageCount: 125 },
+          { engine: OLDEST_ENGINE, pageCount: 3 },
+        ]);
+      });
+    });
   });
 });

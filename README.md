@@ -208,6 +208,9 @@ and served as hashed files that the browser keeps until the next deployment chan
     engine read again with the current one, once you have seen which engines the pages leave, how many pages, the time
     and the disk space it takes, and the pages kept by you that it leaves out unless you tick "Re-read them too". A
     restore point of the book is saved before it starts, and the book keeps its text until each page is re-read.
+    While it runs, the readings show its progress, the time left and the pages whose re-read failed, with **Pause**,
+    then **Resume**, and **Cancel**: a paused re-read stays paused, even after a restart, and a cancel keeps the pages
+    already re-read.
   - **Read document**: the whole document in reading order, as in `document.md`, with its formulas typeset. A marker at
     the start of each page opens that page, and a list of the pages jumps to any of them.
   - **Organize**: reorder the pages by hand (see "Page order").

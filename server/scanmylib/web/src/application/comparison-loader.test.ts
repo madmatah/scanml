@@ -101,6 +101,7 @@ const sampleDocumentWithPages = (): DocumentWithPages => {
     folder: '/data/USER/scanmylib/library/example-book',
     pages: [],
     readings: sampleDocumentReadings(),
+    reread: null,
   };
 };
 

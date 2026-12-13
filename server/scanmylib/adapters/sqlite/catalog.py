@@ -83,7 +83,8 @@ _SELECT_NEXT_WAITING_REREAD = (
     "SELECT p.id, p.document_id, p.generation, r.attempts, p.key, p.scan_ext, p.rotation, d.slug, d.unwarp"
     " FROM rereads r JOIN pages p ON p.id = r.page_id JOIN documents d ON d.id = p.document_id"
     " WHERE r.state = 'waiting' AND p.status = 'done'"
-    " AND NOT EXISTS (SELECT 1 FROM document_rereads b WHERE b.id = r.document_reread_id AND b.paused_at IS NOT NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM document_rereads b WHERE b.id = r.document_reread_id"
+    " AND (b.paused_at IS NOT NULL OR b.canceled_at IS NOT NULL))"
     " ORDER BY r.requested_ts, r.document_reread_id, p.rank, r.page_id LIMIT 1"
 )
 _SELECT_READING_CHANGES = (
@@ -377,6 +378,12 @@ class SqliteCatalog:
             ),
         )
 
+    def _insert(self, sql: str, params: Sequence[object]) -> int:
+        row_id = self._database.execute(sql, params).lastrowid
+        if row_id is None:
+            raise RuntimeError("SQLite gave no id to the inserted row")
+        return row_id
+
     def pause_document_reread(self, document_reread_id: int, paused_at: datetime) -> None:
         self._database.execute(
             "UPDATE document_rereads SET paused_at = ? WHERE id = ?", (timestamps.iso(paused_at), document_reread_id)
@@ -385,11 +392,19 @@ class SqliteCatalog:
     def resume_document_reread(self, document_reread_id: int) -> None:
         self._database.execute("UPDATE document_rereads SET paused_at = NULL WHERE id = ?", (document_reread_id,))
 
-    def _insert(self, sql: str, params: Sequence[object]) -> int:
-        row_id = self._database.execute(sql, params).lastrowid
-        if row_id is None:
-            raise RuntimeError("SQLite gave no id to the inserted row")
-        return row_id
+    def cancel_document_reread(self, document_reread_id: int, canceled_at: datetime) -> None:
+        self._database.execute(
+            "UPDATE document_rereads SET canceled_at = ? WHERE id = ?",
+            (timestamps.iso(canceled_at), document_reread_id),
+        )
+
+    def delete_canceled_reread_requests(self) -> frozenset[str]:
+        rows = self._database.all(
+            "DELETE FROM rereads WHERE state = 'waiting'"
+            " AND document_reread_id IN (SELECT id FROM document_rereads WHERE canceled_at IS NOT NULL)"
+            " RETURNING page_id"
+        )
+        return frozenset(row["page_id"] for row in rows)
 
     def get_latest_document_reread(self, document_id: str) -> DocumentRereadRecord | None:
         row = self._database.one(

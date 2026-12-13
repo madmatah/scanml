@@ -18,7 +18,12 @@ While the book's latest re-read is under way, its progress follows it on the boo
 the book shows its readings again.
 
 A pause holds the requests that wait, and lets the one being read land: the OCR loop skips the requests of a paused
-re-read, and sleeps once none other is left, so that the resume wakes it, as the launch does."""
+re-read, and sleeps once none other is left, so that the resume wakes it, as the launch does.
+
+A canceled re-read never reads a page again after the one being read. That request is left in place, so that its
+landing, if it lands, makes the new reading current and never races a deleted row; its requests that wait are deleted,
+here and wherever one of them waits again (`LibraryService`), and the claim skips them meanwhile. Deleting them loses
+nothing: they are requests, not readings, and the pages they leave keep their reading."""
 
 from __future__ import annotations
 
@@ -131,17 +136,23 @@ class DocumentRereads:
                     self._catalog.link_reread_request(page_id, document_reread_id)
         self._work_queued()
 
-    def pause(self, document_id: str) -> None:
+    def pause(self, document_id: str, reread_id: int) -> None:
         with self._catalog.open_transaction():
-            reread = self._require_reread_under_way(document_id)
+            reread = self._require_reread_under_way(document_id, reread_id)
             if reread.paused_at is None:
                 self._catalog.pause_document_reread(reread.id, self._clock.now())
 
-    def resume(self, document_id: str) -> None:
+    def resume(self, document_id: str, reread_id: int) -> None:
         with self._catalog.open_transaction():
-            reread = self._require_reread_under_way(document_id)
+            reread = self._require_reread_under_way(document_id, reread_id)
             self._catalog.resume_document_reread(reread.id)
         self._work_queued()
+
+    def cancel(self, document_id: str, reread_id: int) -> None:
+        with self._catalog.open_transaction():
+            reread = self._require_reread_under_way(document_id, reread_id)
+            self._catalog.cancel_document_reread(reread.id, self._clock.now())
+            self._catalog.delete_canceled_reread_requests()
 
     def read_progress(self, document_id: str) -> DocumentRereadProgress | None:
         """None when the book's latest re-read is over, or when it has none."""
@@ -163,11 +174,15 @@ class DocumentRereads:
         if self._find_reread_under_way(document_id) is not None:
             raise Conflict("a re-read of this book is under way")
 
-    def _require_reread_under_way(self, document_id: str) -> DocumentRereadRecord:
+    def _require_reread_under_way(self, document_id: str, reread_id: int) -> DocumentRereadRecord:
+        """`reread_id` is the re-read the owner saw: an action sent from a screen that still shows an earlier re-read
+        never acts on a later one."""
         self._require_document(document_id)
         reread = self._find_reread_under_way(document_id)
         if reread is None:
             raise Conflict("no re-read of this book is under way")
+        if reread.id != reread_id:
+            raise Conflict("another re-read of this book is under way")
         return reread
 
     def _find_reread_under_way(self, document_id: str) -> DocumentRereadRecord | None:

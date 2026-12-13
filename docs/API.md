@@ -103,8 +103,9 @@ Document object:
 | DELETE | `/api/documents/{id}/order` | – | `200` Document + `"pages"` + `"readings"` + `"reread"`: every `position` cleared, automatic order |
 | GET | `/api/documents/{id}/reread-preview` | – | what a re-read of the book would read and cost ([Re-reading a book](#re-reading-a-book)); `409` while the current engine is unknown, `404` unknown document |
 | POST | `/api/documents/{id}/reread` | `{"engine": {"name", "model", "pipeline_version"}, "include_kept"?}` | `202` Document + `"pages"` + `"readings"` + `"reread"`, the book's stale pages queued to be read again behind a restore point ([Re-reading a book](#re-reading-a-book)); `409` with its reason, `404` unknown document, `422` |
-| POST | `/api/documents/{id}/reread/pause` | – | `200` Document + `"pages"` + `"readings"` + `"reread"`, the book's re-read paused once the page being read is done, or still paused ([Re-reading a book](#re-reading-a-book)); `409` while no re-read of the book is under way, `404` unknown document |
-| POST | `/api/documents/{id}/reread/resume` | – | `200` Document + `"pages"` + `"readings"` + `"reread"`, the book's re-read going on, or still running; `409` while no re-read of the book is under way, `404` unknown document |
+| POST | `/api/documents/{id}/reread/pause` | `{"reread_id"}` | `200` Document + `"pages"` + `"readings"` + `"reread"`, the book's re-read paused once the page being read is done, or still paused ([Re-reading a book](#re-reading-a-book)); `409` while no re-read of the book is under way, or another one than `reread_id`, `404` unknown document, `422` |
+| POST | `/api/documents/{id}/reread/resume` | `{"reread_id"}` | `200` Document + `"pages"` + `"readings"` + `"reread"`, the book's re-read going on, or still running; `409` while no re-read of the book is under way, or another one than `reread_id`, `404` unknown document, `422` |
+| POST | `/api/documents/{id}/reread/cancel` | `{"reread_id"}` | `200` Document + `"pages"` + `"readings"` + `"reread"`, the book's re-read canceled: the pages re-read keep their new reading, the others their old one ([Re-reading a book](#re-reading-a-book)); `409` while no re-read of the book is under way, or another one than `reread_id`, `404` unknown document, `422` |
 | GET | `/api/documents/{id}/markdown` | – | `document.md` (`text/markdown; charset=utf-8`) |
 | GET | `/api/documents/{id}/html` | – | `{"html": "<sanitized HTML of the whole document>"}` |
 | GET | `/api/documents/{id}/export.zip?scans=0` | – | zip of the document folder (`scans=1` includes original photos); every entry has the permissions that the api gives the files it writes, whatever those of the file |
@@ -258,7 +259,8 @@ current engine, in one launch:
   their new readings land, and the launch changes no document, so the book
   keeps its place in `GET /api/documents`.
 - A book has one re-read at a time: a re-read is under way from its launch
-  until none of its requests waits or is being read.
+  until none of its requests waits or is being read, or until it is
+  canceled.
 - Each page is read with the engine that is current when the OCR loop takes
   it, as a page's own re-read is: when the engine changes during the re-read,
   the new one reads the pages that remain, each reading records its own
@@ -275,6 +277,27 @@ pages left, in their place in the line. A paused re-read stays paused after a
 restart of the api, and a scan uploaded meanwhile, or a page's own re-read, is
 read as usual. Pausing a paused re-read, or resuming a running one, changes
 nothing; either answers `409` while no re-read of the book is under way.
+
+Each of these actions, and the cancel below, names in its body the re-read it
+acts on, as the client saw it in the document's `reread`:
+
+```json
+{ "reread_id": 7 }
+```
+
+It answers `409`, and changes nothing, when the re-read under way is another
+one, so that a screen that still shows a re-read that ended, from another tab
+or device, never pauses, resumes or cancels the one launched since.
+
+`POST /api/documents/{id}/reread/cancel` ends the book's re-read, running or
+paused: the pages already re-read keep their new reading, and the others their
+old one, with no request left waiting. The page being read lands if it lands,
+and is then re-read too; if its attempt fails, or the api stops before it
+lands, it is not tried again, and the page keeps its reading. A page whose
+re-read failed keeps saying so in its `reread`. The re-read is over at once:
+`reread` is null, and a new launch takes the pages left stale. It answers
+`409` while no re-read of the book is under way, or another one than
+`reread_id`.
 
 `reread`, in `GET /api/documents/{id}` and the answers of the routes that give
 the document with its pages, follows the book's re-read while it is under
@@ -723,10 +746,13 @@ and nothing else.
   launch, so that two books launched together are read one after the other.
   A request that waits or is being read when its book's re-read is launched
   joins it, in its place. The requests of a paused book's re-read are skipped
-  until it is resumed. A scan that is unreadable or that the sandbox refuses
-  fails at once, its re-read likewise.
+  until it is resumed, and those of a canceled one are never read: those that
+  wait are dropped, at the cancel and whenever one would wait again. A scan
+  that is unreadable or that the sandbox refuses fails at once, its re-read
+  likewise.
 - On startup, pages left `processing` are re-queued, and re-reads left
-  `reading` wait again, in their place.
+  `reading` wait again, in their place, unless their book's re-read was
+  canceled, whose requests are dropped.
 - A re-read, of a page or of a whole book, never changes its document's
   `updated_at`, so a book keeps its place in `GET /api/documents`; a first reading, a change of rotation, an
   upload and every edit move it to the top.

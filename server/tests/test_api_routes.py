@@ -49,6 +49,7 @@ class TestTheRoutesOfTheApi:
             "POST /api/documents/{document_id}/reread",
             "POST /api/documents/{document_id}/reread/pause",
             "POST /api/documents/{document_id}/reread/resume",
+            "POST /api/documents/{document_id}/reread/cancel",
             "GET /api/documents/{document_id}/markdown",
             "GET /api/documents/{document_id}/html",
             "GET /api/documents/{document_id}/export.zip",

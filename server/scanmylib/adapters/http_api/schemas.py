@@ -88,3 +88,12 @@ class DocumentRereadBody(BaseModel):
 
     engine: EngineIdentityBody
     include_kept: bool = False
+
+
+class DocumentRereadActionBody(BaseModel):
+    """Body of POST /api/documents/{id}/reread/pause, /resume and /cancel: the re-read the owner saw, which the action
+    is to act on."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    reread_id: int = Field(ge=1)

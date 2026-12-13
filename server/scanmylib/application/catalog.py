@@ -1,7 +1,9 @@
 """Documents are listed most recently updated first, then by id, and the pages of a document by their rank in it, then
 by capture time, then by id; a list of ids comes in no particular order. A document or a page that does not exist reads
 as None. A slug is taken when a document has it, and a key when a page of the same document has it. The queue counts the
-pages in each status, zero for a status that no page has. Requeueing the interrupted pages queues again every page whose
+pages in each status, and the re-read requests in each state, with those of a paused book re-read among the waiting
+ones counted apart too, zero for a status or a state that none has. Requeueing
+the interrupted pages queues again every page whose
 reading was under way, makes wait again every re-read request that was being read, under the moment it was requested,
 and returns how many pages it queued again and how many re-reads wait again. Storing a layout gives each page of the
 document its placement, which the layout holds for every one of them, and the document its summary. Adding a document
@@ -112,6 +114,11 @@ class QueueCounts:
     processing_count: int
     error_count: int
     done_count: int
+    reread_waiting_count: int
+    reread_reading_count: int
+    reread_failed_count: int
+    document_reread_running_count: int
+    document_reread_paused_count: int
 
 
 @dataclass(frozen=True)

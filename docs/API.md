@@ -56,14 +56,23 @@ against its own.
 {
   "version": "0.2.3",
   "ocr": { "reachable": true, "state": "idle", "backend": "vllm", "last_error": null, "gpu": {…} },
-  "queue": { "queued": 3, "processing": 1, "error": 0, "done": 120 },
+  "queue": {
+    "queued": 3, "processing": 1, "error": 0, "done": 120,
+    "reread_waiting": 40, "reread_reading": 1, "reread_failed": 2,
+    "document_rereads_running": 1, "document_rereads_paused": 0
+  },
   "library_dir": "/home/user/Documents/ScanMyLib"
 }
 ```
 
 `ocr.state` is the sandbox engine state, or `"unreachable"` when the socket does not answer.
 `queue` counts the pages in each `status`, so a page that waits for its re-read, or is being re-read, counts as
-`done`.
+`done`. `reread_waiting`, `reread_reading` and `reread_failed` count the re-read requests in each state, its own or
+one page of a book's re-read, that of a paused book re-read included ([Re-reading a book](#re-reading-a-book)): a
+client that follows the queue sees a re-read move, though the status of its page does not.
+`document_rereads_running` and `document_rereads_paused` count the books' re-reads under way in each `state`
+([Re-reading a book](#re-reading-a-book)), a canceled or finished one in neither, so that a client also sees a book's
+re-read paused, resumed or canceled, which moves no request, even while its last page is being read.
 
 `GET /api/pairing` →
 `{"url": "http://192.168.1.10:8765", "token": "…", "pair_uri": "scanmylib://pair?…", "apk_available": true, "apk_url": "http://192.168.1.10:8765/download/scanmylib.apk"}`

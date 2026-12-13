@@ -541,6 +541,12 @@ class CurrentReadings:
     read_alone: list[ReadingRecord | None]
 
 
+@dataclass(frozen=True)
+class CanceledRequestsDeletion:
+    deleted_page_ids: frozenset[str]
+    request_rows: list[tuple[object, ...]]
+
+
 class TestTheSqliteCatalog:
     class TestTheOpenTransactionMethod:
         class TestWhenItsBlockRaises:
@@ -1202,6 +1208,23 @@ class TestTheSqliteCatalog:
                 self, claims_around_a_pause: ClaimsAroundAPause
             ) -> None:
                 assert claims_around_a_pause.page_id_claimed_once_resumed == FIRST_TIED_REREAD_PAGE_ID
+
+        class TestWhenOnlyTheRequestsOfACanceledBookReReadWait:
+            @pytest.fixture
+            def claim(self, tmp_path: Path) -> PageClaim | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    read_example_page(catalog, FIRST_TIED_REREAD_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    document_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, FIRST_MOMENT, document_reread_id)
+                    catalog.cancel_document_reread(document_reread_id, LATER_MOMENT)
+                    return catalog.claim_next_page()
+
+            def test_should_claim_none_so_that_a_canceled_re_read_reads_no_page_again(
+                self, claim: PageClaim | None
+            ) -> None:
+                assert claim is None
 
         class TestWhenAReReadWaitsOnAPageThatIsNotRead:
             @pytest.fixture
@@ -2346,6 +2369,61 @@ class TestTheSqliteCatalog:
 
             def test_should_record_it_no_longer_paused(self, reread: DocumentRereadRecord | None) -> None:
                 assert reread is not None and reread.paused_at is None
+
+    class TestTheCancelDocumentRereadMethod:
+        class TestWhenTheReReadRuns:
+            @pytest.fixture
+            def reread(self, tmp_path: Path) -> DocumentRereadRecord | None:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    catalog.cancel_document_reread(launch_a_book_reread(catalog, started_at=FIRST_MOMENT), LATER_MOMENT)
+                    return catalog.get_latest_document_reread(DOCUMENT_ID)
+
+            def test_should_record_it_canceled_at_the_moment_given(self, reread: DocumentRereadRecord | None) -> None:
+                assert reread is not None and reread.canceled_at == LATER_MOMENT_TEXT
+
+    class TestTheDeleteCanceledRereadRequestsMethod:
+        class TestWhenACanceledReReadHasRequestsThatWaitAreReadOrFailedAndAnotherReReadHasOneThatWaits:
+            @pytest.fixture
+            def deletion(self, tmp_path: Path) -> CanceledRequestsDeletion:
+                with contextlib.closing(Database(tmp_path / "scanmylib.db")) as database:
+                    catalog = SqliteCatalog(database)
+                    add_example_document(catalog, DOCUMENT_ID, added_at=FIRST_MOMENT)
+                    add_example_page(catalog, NEW_PAGE_ID, uploaded_at=EARLIEST_UPLOAD_MOMENT)
+                    catalog.complete_page(claim_the_next_page(catalog), NEW_READING)
+                    read_example_page(catalog, EARLIER_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    read_example_page(catalog, FIRST_TIED_REREAD_PAGE_ID, uploaded_at=EARLIER_UPLOAD_MOMENT)
+                    read_example_page(catalog, SECOND_TIED_REREAD_PAGE_ID, uploaded_at=LATER_UPLOAD_MOMENT)
+                    canceled_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    other_reread_id = launch_a_book_reread(catalog, started_at=FIRST_MOMENT)
+                    catalog.request_reread(SECOND_TIED_REREAD_PAGE_ID, FIRST_MOMENT, canceled_reread_id)
+                    catalog.end_reread_attempt(reread_the_next_page(catalog), FAILED_REREAD)
+                    catalog.request_reread(EARLIER_REREAD_PAGE_ID, FIRST_MOMENT, canceled_reread_id)
+                    reread_the_next_page(catalog)
+                    catalog.request_reread(FIRST_TIED_REREAD_PAGE_ID, LATER_MOMENT, canceled_reread_id)
+                    catalog.request_reread(NEW_PAGE_ID, LATER_MOMENT, other_reread_id)
+                    catalog.cancel_document_reread(canceled_reread_id, LATER_MOMENT)
+                    deleted_page_ids = catalog.delete_canceled_reread_requests()
+                    reread_names: dict[object, str] = {canceled_reread_id: "canceled", other_reread_id: "other"}
+                    return CanceledRequestsDeletion(
+                        deleted_page_ids=deleted_page_ids,
+                        request_rows=[
+                            (row[0], row[1], reread_names.get(row[5])) for row in read_request_rows(database)
+                        ],
+                    )
+
+            def test_should_delete_only_the_canceled_re_read_s_request_that_waits(
+                self, deletion: CanceledRequestsDeletion
+            ) -> None:
+                assert deletion.request_rows == [
+                    (NEW_PAGE_ID, "waiting", "other"),
+                    (SECOND_TIED_REREAD_PAGE_ID, "failed", "canceled"),
+                    (EARLIER_REREAD_PAGE_ID, "reading", "canceled"),
+                ]
+
+            def test_should_return_the_page_whose_request_it_deleted(self, deletion: CanceledRequestsDeletion) -> None:
+                assert deletion.deleted_page_ids == {FIRST_TIED_REREAD_PAGE_ID}
 
     class TestTheCountRereadRequestsMethod:
         class TestWhenItsPagesWaitAreReadOrFailed:

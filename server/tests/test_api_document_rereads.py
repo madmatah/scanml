@@ -4,9 +4,12 @@ Unix socket, whose parses a test holds, fails or refuses, and whose engine a tes
 from __future__ import annotations
 
 import json
+import logging
+import re
 import sqlite3
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,13 +23,16 @@ from support import (
     AUTH,
     PENDING_REREAD_STATES,
     Answer,
+    build_client,
     capture_answer,
     create_document,
     has_pending_reread,
     new_id,
     page_image,
+    preparing_settings,
     read_until,
     running_api,
+    serving_fake_ocr,
     upload,
     wait_for,
     wait_until_processed,
@@ -37,6 +43,8 @@ SECOND_MODEL = "FakeOCR-2"
 SECOND_PIPELINE_VERSION = "1"
 SECOND_ENGINE_JSON = {"name": "fake-ocr", "model": SECOND_MODEL, "pipeline_version": SECOND_PIPELINE_VERSION}
 REFUSAL_STATUS = 415
+#: A failure that the OCR loop tries again.
+FAILURE_STATUS = 500
 QUARTER_TURN_DEGREES = 90
 STALE_PAGE_NUMBER = 1
 EXCLUDED_PAGE_NUMBER = 2
@@ -81,7 +89,47 @@ UNKNOWN_ENGINE_ANSWER = Answer(
 NO_REREAD_UNDER_WAY_ANSWER = Answer(409, {"detail": "no re-read of this book is under way"})
 UNKNOWN_DOCUMENT_ANSWER = Answer(404, {"detail": "document not found"})
 #: The actions on a re-read under way, each a route of its own.
-REREAD_ACTIONS = ("pause", "resume")
+REREAD_ACTIONS = ("pause", "resume", "cancel")
+OCR_LOOP_LOGGER = "scanmylib.application.ocr_loop"
+APP_LOGGER = "scanmylib.app"
+#: The count of interrupted re-reads that wait again, in the line that the api logs at its start.
+WAITING_AGAIN_PATTERN = re.compile(r"(\d+) interrupted re-read\(s\) waiting again")
+#: Where no re-read is under way, the one an action names changes nothing.
+ANY_REREAD_ID = 1
+OTHER_REREAD_UNDER_WAY_ANSWER = Answer(409, {"detail": "another re-read of this book is under way"})
+MALFORMED_BODY_STATUS = 422
+#: The bodies that name no re-read an action could act on, each under its row's name; `None` sends no body at all.
+MALFORMED_REREAD_ACTION_BODIES: dict[str, dict[str, object] | None] = {
+    "no body": None,
+    "an empty body": {},
+    "a re-read id of zero": {"reread_id": 0},
+    "a null re-read id": {"reread_id": None},
+    "a re-read id that is no number": {"reread_id": "first"},
+    "a fractional re-read id": {"reread_id": 1.5},
+}
+
+
+class MessageRecorder(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+@contextmanager
+def recording_messages(logger_name: str) -> Iterator[list[str]]:
+    logger = logging.getLogger(logger_name)
+    recorder = MessageRecorder()
+    level = logger.level
+    logger.addHandler(recorder)
+    logger.setLevel(logging.INFO)
+    try:
+        yield recorder.messages
+    finally:
+        logger.removeHandler(recorder)
+        logger.setLevel(level)
 
 
 def measure_page_height(page_number: int) -> int:
@@ -118,8 +166,19 @@ def launch(client: TestClient, document_id: str, engine: dict[str, Any], *, incl
     )
 
 
-def act_on_the_reread(client: TestClient, document_id: str, action: str) -> Answer:
-    return capture_answer(client.post(f"/api/documents/{document_id}/reread/{action}", headers=AUTH))
+def launch_and_read_its_id(client: TestClient, document_id: str, engine: dict[str, Any]) -> int:
+    reread_id: int = launch(client, document_id, engine).body["reread"]["id"]
+    return reread_id
+
+
+def act_on_the_reread(client: TestClient, document_id: str, action: str, reread_id: int) -> Answer:
+    return capture_answer(
+        client.post(f"/api/documents/{document_id}/reread/{action}", json={"reread_id": reread_id}, headers=AUTH)
+    )
+
+
+def send_reread_action_body(client: TestClient, document_id: str, action: str, body: dict[str, object] | None) -> int:
+    return client.post(f"/api/documents/{document_id}/reread/{action}", json=body, headers=AUTH).status_code
 
 
 def preview(client: TestClient, document_id: str) -> Answer:
@@ -543,16 +602,16 @@ def paused_reread(tmp_path_factory: pytest.TempPathFactory) -> PausedReread:
         reading_count_before = len(fake_ocr.requests)
         fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
         try:
-            launch(client, document_id, SECOND_ENGINE_JSON)
+            reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
             wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
-            pause_answer = act_on_the_reread(client, document_id, "pause")
-            second_pause_answer = act_on_the_reread(client, document_id, "pause")
+            pause_answer = act_on_the_reread(client, document_id, "pause", reread_id)
+            second_pause_answer = act_on_the_reread(client, document_id, "pause", reread_id)
         finally:
             fake_ocr.hold_parses_of_heights([])
         reread_once_the_page_being_read_landed = read_until_done(client, document_id, 1)["reread"]
         upload_and_read(client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
         heights_read_while_paused = list_request_heights(fake_ocr, after=reading_count_before)
-        resume_answer = act_on_the_reread(client, document_id, "resume")
+        resume_answer = act_on_the_reread(client, document_id, "resume", reread_id)
         wait_until_processed(client, document_id)
         return PausedReread(
             pause_answer=pause_answer,
@@ -584,9 +643,9 @@ def page_reread_during_a_pause(tmp_path_factory: pytest.TempPathFactory) -> Page
         reading_count_before = len(fake_ocr.requests)
         fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
         try:
-            launch(client, document_id, SECOND_ENGINE_JSON)
+            reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
             wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
-            act_on_the_reread(client, document_id, "pause")
+            act_on_the_reread(client, document_id, "pause", reread_id)
         finally:
             fake_ocr.hold_parses_of_heights([])
         read_until_done(client, document_id, 1)
@@ -598,7 +657,7 @@ def page_reread_during_a_pause(tmp_path_factory: pytest.TempPathFactory) -> Page
         ]
         read_until(lambda: read_document(client, document_id), lambda document: map_rereads(document)[page_id] is None)
         heights_read_while_paused = list_request_heights(fake_ocr, after=reading_count_while_paused)
-        act_on_the_reread(client, document_id, "resume")
+        act_on_the_reread(client, document_id, "resume", reread_id)
         wait_until_processed(client, document_id)
         return PageRereadDuringAPause(
             reread_id=read_document_reread_ids(api.settings, document_id)[0],
@@ -625,19 +684,143 @@ def paused_reread_restarted(tmp_path_factory: pytest.TempPathFactory) -> PausedR
         other_document_id = create_document(api.client, "Another Example Book", kind="book")
         switch_to_the_second_engine(api.fake_ocr)
         api.fake_ocr.unavailable = True
-        launch(api.client, document_id, SECOND_ENGINE_JSON)
-        act_on_the_reread(api.client, document_id, "pause")
+        reread_id = launch_and_read_its_id(api.client, document_id, SECOND_ENGINE_JSON)
+        act_on_the_reread(api.client, document_id, "pause", reread_id)
     with running_api(directory) as api:
         switch_to_the_second_engine(api.fake_ocr)
         upload_and_read(api.client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
         reread_after_the_restart = read_document(api.client, document_id)["reread"]
         heights_read_after_the_restart = list_request_heights(api.fake_ocr, after=0)
-        act_on_the_reread(api.client, document_id, "resume")
+        act_on_the_reread(api.client, document_id, "resume", reread_id)
         wait_until_processed(api.client, document_id)
         return PausedRereadRestarted(
             reread_after_the_restart=reread_after_the_restart,
             heights_read_after_the_restart=heights_read_after_the_restart,
             heights_read_once_resumed=list_request_heights(api.fake_ocr, after=len(heights_read_after_the_restart)),
+        )
+
+
+@dataclass(frozen=True)
+class CanceledReread:
+    page_ids: dict[int, str]
+    cancel_answer: Answer
+    reading_engines_once_over: dict[str, dict[str, Any] | None]
+    requests_once_over: dict[object, tuple[object, ...]]
+    heights_read: list[int]
+    answers_once_canceled: dict[str, Answer]
+
+
+@pytest.fixture(scope="module")
+def canceled_reread(tmp_path_factory: pytest.TempPathFactory) -> CanceledReread:
+    """Canceled while its second page is read, once its first one landed; the scan uploaded into another book then,
+    once read, shows whether the loop read a page of the canceled re-read before it."""
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        page_ids = {number: upload_and_read(client, document_id, number) for number in BOOK_PAGE_NUMBERS}
+        other_document_id = create_document(client, "Another Example Book", kind="book")
+        switch_to_the_second_engine(fake_ocr)
+        reading_count_before = len(fake_ocr.requests)
+        held_page_id = page_ids[BOOK_PAGE_NUMBERS[1]]
+        fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[1])])
+        try:
+            reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
+            wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before + 1)
+            cancel_answer = act_on_the_reread(client, document_id, "cancel", reread_id)
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        read_until(
+            lambda: read_document(client, document_id),
+            lambda document: map_reading_engines(document)[held_page_id] == SECOND_ENGINE_JSON,
+        )
+        upload_and_read(client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
+        return CanceledReread(
+            page_ids=page_ids,
+            cancel_answer=cancel_answer,
+            reading_engines_once_over=map_reading_engines(read_document(client, document_id)),
+            requests_once_over=read_requests(api.settings),
+            heights_read=list_request_heights(fake_ocr, after=reading_count_before),
+            answers_once_canceled={
+                action: act_on_the_reread(client, document_id, action, reread_id) for action in REREAD_ACTIONS
+            },
+        )
+
+
+@dataclass(frozen=True)
+class RereadCanceledWhileItsPageFails:
+    failure_messages: list[str]
+    reading_engine_once_over: dict[str, Any] | None
+    requests_once_over: dict[object, tuple[object, ...]]
+    heights_read: list[int]
+
+
+@pytest.fixture(scope="module")
+def reread_canceled_while_its_page_fails(tmp_path_factory: pytest.TempPathFactory) -> RereadCanceledWhileItsPageFails:
+    with recording_messages(OCR_LOOP_LOGGER) as loop_messages, running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        page_ids = {number: upload_and_read(client, document_id, number) for number in BOOK_PAGE_NUMBERS}
+        other_document_id = create_document(client, "Another Example Book", kind="book")
+        switch_to_the_second_engine(fake_ocr)
+        reading_count_before = len(fake_ocr.requests)
+        fake_ocr.fail_next(FAILURE_STATUS)
+        fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
+        try:
+            reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
+            wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
+            act_on_the_reread(client, document_id, "cancel", reread_id)
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        upload_and_read(client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
+        return RereadCanceledWhileItsPageFails(
+            failure_messages=[message for message in loop_messages if "OCR failed" in message],
+            reading_engine_once_over=map_reading_engines(read_document(client, document_id))[
+                page_ids[BOOK_PAGE_NUMBERS[0]]
+            ],
+            requests_once_over=read_requests(api.settings),
+            heights_read=list_request_heights(fake_ocr, after=reading_count_before),
+        )
+
+
+@dataclass(frozen=True)
+class CanceledRereadRestarted:
+    rereads_waiting_again_at_the_restart: list[int]
+    reading_engine_after_the_restart: dict[str, Any] | None
+    requests_after_the_restart: dict[object, tuple[object, ...]]
+    heights_read_after_the_restart: list[int]
+
+
+@pytest.fixture(scope="module")
+def canceled_reread_restarted(tmp_path_factory: pytest.TempPathFactory) -> CanceledRereadRestarted:
+    """The api stops while the page of the canceled re-read is read, so that its request, left being read, waits again
+    at the next start."""
+    directory: Path = tmp_path_factory.mktemp("api")
+    with preparing_settings(directory) as settings, serving_fake_ocr(settings.ocr_socket) as fake_ocr:
+        try:
+            with build_client(settings) as client:
+                document_id = create_document(client, kind="book")
+                page_ids = {number: upload_and_read(client, document_id, number) for number in BOOK_PAGE_NUMBERS}
+                other_document_id = create_document(client, "Another Example Book", kind="book")
+                switch_to_the_second_engine(fake_ocr)
+                reading_count_before = len(fake_ocr.requests)
+                fake_ocr.hold_parses_of_heights([measure_page_height(BOOK_PAGE_NUMBERS[0])])
+                reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
+                wait_until_the_sandbox_holds_a_parse(fake_ocr, after=reading_count_before)
+                act_on_the_reread(client, document_id, "cancel", reread_id)
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+    with recording_messages(APP_LOGGER) as app_messages, running_api(directory) as api:
+        switch_to_the_second_engine(api.fake_ocr)
+        upload_and_read(api.client, other_document_id, FRESH_SCAN_PAGE_NUMBER)
+        return CanceledRereadRestarted(
+            rereads_waiting_again_at_the_restart=[
+                int(match.group(1)) for message in app_messages if (match := WAITING_AGAIN_PATTERN.search(message))
+            ],
+            reading_engine_after_the_restart=map_reading_engines(read_document(api.client, document_id))[
+                page_ids[BOOK_PAGE_NUMBERS[0]]
+            ],
+            requests_after_the_restart=read_requests(api.settings),
+            heights_read_after_the_restart=list_request_heights(api.fake_ocr, after=0),
         )
 
 
@@ -655,11 +838,84 @@ def refused_reread_actions(tmp_path_factory: pytest.TempPathFactory) -> RefusedR
         unknown_document_id = new_id()
         return RefusedRereadActions(
             on_a_book_without_a_reread_under_way={
-                action: act_on_the_reread(api.client, document_id, action) for action in REREAD_ACTIONS
+                action: act_on_the_reread(api.client, document_id, action, ANY_REREAD_ID) for action in REREAD_ACTIONS
             },
             on_an_unknown_book={
-                action: act_on_the_reread(api.client, unknown_document_id, action) for action in REREAD_ACTIONS
+                action: act_on_the_reread(api.client, unknown_document_id, action, ANY_REREAD_ID)
+                for action in REREAD_ACTIONS
             },
+        )
+
+
+@dataclass(frozen=True)
+class ActionsOnAnEarlierReread:
+    later_reread_id: int
+    answers: dict[str, Answer]
+    later_reread_once_acted_on: dict[str, Any] | None
+
+
+@pytest.fixture(scope="module")
+def actions_on_an_earlier_reread(tmp_path_factory: pytest.TempPathFactory) -> ActionsOnAnEarlierReread:
+    """The earlier re-read is canceled and the later one launched, as from another tab, while every page is held, so
+    that the later one still runs when a screen that shows the earlier one acts on it."""
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(client, document_id, number)
+        switch_to_the_second_engine(fake_ocr)
+        fake_ocr.hold_parses_of_heights([measure_page_height(number) for number in BOOK_PAGE_NUMBERS])
+        try:
+            earlier_reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
+            act_on_the_reread(client, document_id, "cancel", earlier_reread_id)
+            later_reread_id = launch_and_read_its_id(client, document_id, SECOND_ENGINE_JSON)
+            answers = {
+                action: act_on_the_reread(client, document_id, action, earlier_reread_id) for action in REREAD_ACTIONS
+            }
+            later_reread_once_acted_on = read_document(client, document_id)["reread"]
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        wait_until_processed(client, document_id)
+        return ActionsOnAnEarlierReread(
+            later_reread_id=later_reread_id,
+            answers=answers,
+            later_reread_once_acted_on=later_reread_once_acted_on,
+        )
+
+
+@dataclass(frozen=True)
+class ActionsWithMalformedBodies:
+    statuses: dict[tuple[str, str], int]
+    reread_before: dict[str, Any] | None
+    reread_once_acted_on: dict[str, Any] | None
+
+
+@pytest.fixture(scope="module")
+def actions_with_malformed_bodies(tmp_path_factory: pytest.TempPathFactory) -> ActionsWithMalformedBodies:
+    """Every page is held, so that the re-read stays as it was launched unless an action changes it."""
+    with running_api(tmp_path_factory.mktemp("api")) as api:
+        client, fake_ocr = api.client, api.fake_ocr
+        document_id = create_document(client, kind="book")
+        for number in BOOK_PAGE_NUMBERS:
+            upload_and_read(client, document_id, number)
+        switch_to_the_second_engine(fake_ocr)
+        fake_ocr.hold_parses_of_heights([measure_page_height(number) for number in BOOK_PAGE_NUMBERS])
+        try:
+            launch(client, document_id, SECOND_ENGINE_JSON)
+            reread_before = read_document(client, document_id)["reread"]
+            statuses = {
+                (action, row): send_reread_action_body(client, document_id, action, body)
+                for action in REREAD_ACTIONS
+                for row, body in MALFORMED_REREAD_ACTION_BODIES.items()
+            }
+            reread_once_acted_on = read_document(client, document_id)["reread"]
+        finally:
+            fake_ocr.hold_parses_of_heights([])
+        wait_until_processed(client, document_id)
+        return ActionsWithMalformedBodies(
+            statuses=statuses,
+            reread_before=reread_before,
+            reread_once_acted_on=reread_once_acted_on,
         )
 
 
@@ -1119,6 +1375,85 @@ class TestABookReRead:
                 measure_page_height(number) for number in BOOK_PAGE_NUMBERS
             ]
 
+    class TestWhenItIsCanceled:
+        def test_should_answer_the_book_without_a_re_read_under_way(self, canceled_reread: CanceledReread) -> None:
+            answer = canceled_reread.cancel_answer
+            assert (answer.status, answer.body["reread"]) == (200, None)
+
+        def test_should_leave_the_pages_re_read_the_one_being_read_included_with_their_new_reading_and_the_others_as_is(
+            self, canceled_reread: CanceledReread
+        ) -> None:
+            assert [
+                canceled_reread.reading_engines_once_over[canceled_reread.page_ids[number]]
+                for number in BOOK_PAGE_NUMBERS
+            ] == [SECOND_ENGINE_JSON, SECOND_ENGINE_JSON, FIRST_ENGINE_JSON]
+
+        def test_should_read_no_page_after_the_one_being_read_while_a_scan_uploaded_meanwhile_is_read(
+            self, canceled_reread: CanceledReread
+        ) -> None:
+            assert canceled_reread.heights_read == [
+                measure_page_height(BOOK_PAGE_NUMBERS[0]),
+                measure_page_height(BOOK_PAGE_NUMBERS[1]),
+                measure_page_height(FRESH_SCAN_PAGE_NUMBER),
+            ]
+
+        def test_should_leave_no_request(self, canceled_reread: CanceledReread) -> None:
+            assert canceled_reread.requests_once_over == {}
+
+        def test_should_refuse_each_action_on_it_since_it_is_no_longer_under_way(
+            self, canceled_reread: CanceledReread
+        ) -> None:
+            answers = canceled_reread.answers_once_canceled
+            mismatched_actions = [action for action, answer in answers.items() if answer != NO_REREAD_UNDER_WAY_ANSWER]
+            assert len(answers) == len(REREAD_ACTIONS)
+            assert mismatched_actions == []
+
+        class TestWhenThePageBeingReadFailsAndWouldBeTriedAgain:
+            def test_should_log_its_failure_without_saying_that_it_will_be_tried_again(
+                self, reread_canceled_while_its_page_fails: RereadCanceledWhileItsPageFails
+            ) -> None:
+                failure_messages = reread_canceled_while_its_page_fails.failure_messages
+                assert [message.endswith(", will retry") for message in failure_messages] == [False]
+
+            def test_should_leave_no_request(
+                self, reread_canceled_while_its_page_fails: RereadCanceledWhileItsPageFails
+            ) -> None:
+                assert reread_canceled_while_its_page_fails.requests_once_over == {}
+
+            def test_should_leave_the_page_its_reading(
+                self, reread_canceled_while_its_page_fails: RereadCanceledWhileItsPageFails
+            ) -> None:
+                assert reread_canceled_while_its_page_fails.reading_engine_once_over == FIRST_ENGINE_JSON
+
+            def test_should_not_read_the_page_again_while_a_scan_uploaded_meanwhile_is_read(
+                self, reread_canceled_while_its_page_fails: RereadCanceledWhileItsPageFails
+            ) -> None:
+                assert reread_canceled_while_its_page_fails.heights_read == [
+                    measure_page_height(BOOK_PAGE_NUMBERS[0]),
+                    measure_page_height(FRESH_SCAN_PAGE_NUMBER),
+                ]
+
+        class TestWhenTheApiStopsWhileItsPageIsReadThenStartsAgain:
+            def test_should_count_no_interrupted_re_read_waiting_again_since_its_request_is_deleted(
+                self, canceled_reread_restarted: CanceledRereadRestarted
+            ) -> None:
+                assert canceled_reread_restarted.rereads_waiting_again_at_the_restart == [0]
+
+            def test_should_leave_no_request(self, canceled_reread_restarted: CanceledRereadRestarted) -> None:
+                assert canceled_reread_restarted.requests_after_the_restart == {}
+
+            def test_should_leave_the_page_its_reading(
+                self, canceled_reread_restarted: CanceledRereadRestarted
+            ) -> None:
+                assert canceled_reread_restarted.reading_engine_after_the_restart == FIRST_ENGINE_JSON
+
+            def test_should_not_read_the_page_again_while_a_scan_uploaded_meanwhile_is_read(
+                self, canceled_reread_restarted: CanceledRereadRestarted
+            ) -> None:
+                assert canceled_reread_restarted.heights_read_after_the_restart == [
+                    measure_page_height(FRESH_SCAN_PAGE_NUMBER)
+                ]
+
     class TestWhenNoneIsUnderWay:
         def test_should_refuse_each_action_on_it_with_the_reason(
             self, refused_reread_actions: RefusedRereadActions
@@ -1135,6 +1470,41 @@ class TestABookReRead:
             mismatched_actions = [action for action, answer in answers.items() if answer != UNKNOWN_DOCUMENT_ANSWER]
             assert len(answers) == len(REREAD_ACTIONS)
             assert mismatched_actions == []
+
+    class TestWhenAnActionNamesAnEarlierReReadOfTheBook:
+        def test_should_refuse_each_action_with_the_reason(
+            self, actions_on_an_earlier_reread: ActionsOnAnEarlierReread
+        ) -> None:
+            answers = actions_on_an_earlier_reread.answers
+            mismatched_actions = [
+                action for action, answer in answers.items() if answer != OTHER_REREAD_UNDER_WAY_ANSWER
+            ]
+            assert len(answers) == len(REREAD_ACTIONS)
+            assert mismatched_actions == []
+
+        def test_should_leave_the_later_re_read_running_so_that_a_screen_left_behind_never_stops_it(
+            self, actions_on_an_earlier_reread: ActionsOnAnEarlierReread
+        ) -> None:
+            reread = actions_on_an_earlier_reread.later_reread_once_acted_on
+            assert reread is not None and (reread["id"], reread["state"]) == (
+                actions_on_an_earlier_reread.later_reread_id,
+                "running",
+            )
+
+    class TestWhenAnActionNamesNoReReadInItsBody:
+        def test_should_refuse_each_action_as_a_malformed_request(
+            self, actions_with_malformed_bodies: ActionsWithMalformedBodies
+        ) -> None:
+            statuses = actions_with_malformed_bodies.statuses
+            mismatched_rows = [row for row, status in statuses.items() if status != MALFORMED_BODY_STATUS]
+            assert len(statuses) == len(REREAD_ACTIONS) * len(MALFORMED_REREAD_ACTION_BODIES)
+            assert mismatched_rows == []
+
+        def test_should_leave_the_re_read_under_way_as_it_was(
+            self, actions_with_malformed_bodies: ActionsWithMalformedBodies
+        ) -> None:
+            reread = actions_with_malformed_bodies.reread_once_acted_on
+            assert reread is not None and reread == actions_with_malformed_bodies.reread_before
 
     class TestWhenItCannotBeLaunched:
         def test_should_refuse_an_unknown_book(self, refused_launches: RefusedLaunches) -> None:

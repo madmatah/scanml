@@ -17,6 +17,10 @@ Every mutation goes through `LibraryService`:
   change of rotation and a page queued again take no document's lock;
 * a kept page stops being kept when a reading that its owner asked for
   becomes its current one, in the transaction that makes it current;
+* a re-read request of a canceled book re-read that waits again, after an
+  attempt retried or released, or at the start, after a request left being
+  read waits again, is deleted in the same transaction, so that a canceled
+  re-read never reads a page again;
 * document.md / document.json / INDEX.md / library.json are rewritten by a
   debounced background batch (`schedule`), or immediately via `flush`;
 * each rewrite of a document first puts back the names that its pages lost
@@ -130,6 +134,7 @@ class LibraryService:
         self._thumbnails.prepare()
         with self._catalog.open_transaction():
             interrupted_readings = self._catalog.requeue_interrupted_pages()
+            deleted_page_ids = self._catalog.delete_canceled_reread_requests()
             document_ids = self._catalog.list_document_ids()
             for document_id in document_ids:
                 self._refresh_layout(document_id)
@@ -137,7 +142,11 @@ class LibraryService:
         for document_id in document_ids:
             self._assembly.schedule(document_id)
         self._assembly.schedule()
-        return interrupted_readings
+        # A request of a canceled book re-read that waited again is deleted, and so no longer waits.
+        return replace(
+            interrupted_readings,
+            waiting_again_reread_count=interrupted_readings.waiting_again_reread_count - len(deleted_page_ids),
+        )
 
     async def aclose(self) -> None:
         await self._assembly.aclose()
@@ -569,15 +578,17 @@ class LibraryService:
         """Record a failed attempt; returns True if the page will be retried."""
         if claim.is_reread:
             reread_outcome = conclude_failed_reread(claim.attempts, message, is_retryable=retry)
-            self._end_reread_attempt(claim, reread_outcome)
-            return reread_outcome.is_retried
+            is_still_requested = self._end_reread_attempt(claim, reread_outcome)
+            return reread_outcome.is_retried and is_still_requested
         outcome = conclude_failed_attempt(claim.attempts, message, is_retryable=retry)
         self._end_attempt(claim, outcome)
         return outcome.status == "queued"
 
-    def _end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> None:
+    def _end_reread_attempt(self, claim: PageClaim, outcome: RereadOutcome) -> bool:
+        """False once the request, made to wait again, is deleted as one of a canceled book re-read."""
         with self._catalog.open_transaction():
             self._catalog.end_reread_attempt(claim, outcome)
+            return claim.page_id not in self._catalog.delete_canceled_reread_requests()
 
     def _end_attempt(self, claim: PageClaim, outcome: AttemptOutcome) -> None:
         with self._catalog.open_transaction():

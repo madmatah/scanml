@@ -31,6 +31,7 @@ import { type StatTone, statTiles } from './document-text.ts';
 import { PageFilterButtons } from './page-filter-buttons.tsx';
 import { PageGrid } from './page-grid.tsx';
 import { ReadingsCard } from './readings-card.tsx';
+import { RereadDialog } from './reread-dialog.tsx';
 import { useDocumentScreen } from './use-document-screen.ts';
 
 export interface DocumentScreenProps {
@@ -86,6 +87,10 @@ const DocumentView: FC<DocumentViewProps> = ({
     onSaveDetails,
     onEditClosed,
     onDeleteClosed,
+    onReread,
+    onReadRereadPreview,
+    onLaunchReread,
+    onRereadClosed,
     onOrganize,
     onSaveOrder,
     onResetOrder,
@@ -172,6 +177,7 @@ const DocumentView: FC<DocumentViewProps> = ({
         uuids={uuids}
         onIncludesScansChange={onIncludesScansChange}
         onCopyFolder={onCopyFolder}
+        onReread={onReread}
       />
       <PagesSection
         document={shown}
@@ -214,6 +220,15 @@ const DocumentView: FC<DocumentViewProps> = ({
           onClosed={(isConfirmed) => onDeleteClosed(isConfirmed, shown.title)}
         />
       )}
+      {openDialog === 'reread' && (
+        <RereadDialog
+          documentTitle={shown.title}
+          formatting={formatting}
+          readPreview={onReadRereadPreview}
+          launch={onLaunchReread}
+          onClosed={onRereadClosed}
+        />
+      )}
     </section>
   );
 };
@@ -228,6 +243,7 @@ interface DocumentOverviewProps {
   readonly uuids: UuidSource;
   readonly onIncludesScansChange: (includesScans: boolean) => void;
   readonly onCopyFolder: (folder: string) => void;
+  readonly onReread: () => void;
 }
 
 const DocumentOverview: FC<DocumentOverviewProps> = ({
@@ -240,6 +256,7 @@ const DocumentOverview: FC<DocumentOverviewProps> = ({
   uuids,
   onIncludesScansChange,
   onCopyFolder,
+  onReread,
 }) => {
   const { t } = useTranslation();
   const withScansId = useId();
@@ -263,7 +280,7 @@ const DocumentOverview: FC<DocumentOverviewProps> = ({
         </dl>
       </section>
       <div className="doc-side">
-        {hasReadings(document.readings) && <ReadingsCard readings={document.readings} />}
+        {hasReadings(document.readings) && <ReadingsCard readings={document.readings} onReread={onReread} />}
         <section className="card" aria-labelledby="upload-title">
           <h2 id="upload-title" className="card-title">
             {t('Add pages')}

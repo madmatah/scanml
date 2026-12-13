@@ -204,6 +204,10 @@ and served as hashed files that the browser keeps until the next deployment chan
   unknown while the engine cannot be reached), a mark on each page that an older engine read and a filter that shows
   those pages alone, with their count, a filter "Kept by you" that shows the pages whose reading you chose, with their
   count, the downloads of `document.md` and of a `.zip` archive, and:
+  - **Re-read**, under the readings, unavailable while the OCR engine cannot be reached: reads the pages that an older
+    engine read again with the current one, once you have seen which engines the pages leave, how many pages, the time
+    and the disk space it takes, and the pages kept by you that it leaves out unless you tick "Re-read them too". A
+    restore point of the book is saved before it starts, and the book keeps its text until each page is re-read.
   - **Read document**: the whole document in reading order, as in `document.md`, with its formulas typeset. A marker at
     the start of each page opens that page, and a list of the pages jumps to any of them.
   - **Organize**: reorder the pages by hand (see "Page order").

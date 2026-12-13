@@ -98,6 +98,11 @@ def _build_queue_counts_json(queue_counts: QueueCounts) -> dict[str, int]:
         "processing": queue_counts.processing_count,
         "error": queue_counts.error_count,
         "done": queue_counts.done_count,
+        "reread_waiting": queue_counts.reread_waiting_count,
+        "reread_reading": queue_counts.reread_reading_count,
+        "reread_failed": queue_counts.reread_failed_count,
+        "document_rereads_running": queue_counts.document_reread_running_count,
+        "document_rereads_paused": queue_counts.document_reread_paused_count,
     }
 
 

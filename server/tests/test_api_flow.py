@@ -1189,7 +1189,17 @@ class TestABookScannedOutOfOrderAcrossSessions:
             assert book.library["documents"][0]["pages_scanned"] == 5
 
         def test_should_report_a_queue_of_pages_all_read(self, book: BookScannedOutOfOrder) -> None:
-            assert book.status["queue"] == {"queued": 0, "processing": 0, "error": 0, "done": 5}
+            assert book.status["queue"] == {
+                "queued": 0,
+                "processing": 0,
+                "error": 0,
+                "done": 5,
+                "reread_waiting": 0,
+                "reread_reading": 0,
+                "reread_failed": 0,
+                "document_rereads_running": 0,
+                "document_rereads_paused": 0,
+            }
 
         def test_should_report_the_engine_ready(self, book: BookScannedOutOfOrder) -> None:
             ocr = book.status["ocr"]

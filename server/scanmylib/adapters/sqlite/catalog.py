@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
@@ -18,7 +19,12 @@ from ...application.catalog import (
     QueueCounts,
 )
 from ...domain import timestamps
-from ...domain.document_rereads import DocumentRereadRecord, RereadRequestCounts
+from ...domain.document_rereads import (
+    DocumentRereadRecord,
+    DocumentRereadState,
+    RereadRequestCounts,
+    derive_reread_state,
+)
 from ...domain.documents import LayoutSummary, NewDocument
 from ...domain.ordering import Placement
 from ...domain.pages import AttemptOutcome
@@ -34,6 +40,7 @@ from ...domain.records import (
     PageRecord,
     ReadingRecord,
     ReadingSettings,
+    RereadState,
     ScanRecord,
 )
 from ...domain.reread_estimates import ReadingCost
@@ -86,6 +93,11 @@ _SELECT_NEXT_WAITING_REREAD = (
     " AND NOT EXISTS (SELECT 1 FROM document_rereads b WHERE b.id = r.document_reread_id"
     " AND (b.paused_at IS NOT NULL OR b.canceled_at IS NOT NULL))"
     " ORDER BY r.requested_ts, r.document_reread_id, p.rank, r.page_id LIMIT 1"
+)
+#: Only these can run or be paused: a book's re-read without a pending request is over, whatever its moments say.
+_SELECT_DOCUMENT_REREADS_WITH_PENDING_REQUESTS = (
+    "SELECT b.*, COUNT(*) AS pending_count FROM document_rereads b JOIN rereads r ON r.document_reread_id = b.id"
+    " WHERE r.state IN ('waiting', 'reading') GROUP BY b.id"
 )
 _SELECT_READING_CHANGES = (
     "SELECT c.page_id, c.from_reading_id, c.to_reading_id, c.cause, c.changed_at,"
@@ -156,11 +168,23 @@ class SqliteCatalog:
         counts = dict.fromkeys(("queued", "processing", "error", "done"), 0)
         for row in self._database.all("SELECT status, COUNT(*) AS n FROM pages GROUP BY status"):
             counts[row["status"]] = row["n"]
+        reread_counts = dict.fromkeys(RereadState, 0)
+        for row in self._database.all("SELECT state, COUNT(*) AS n FROM rereads GROUP BY state"):
+            reread_counts[RereadState(row["state"])] = row["n"]
+        document_reread_states = Counter(
+            derive_reread_state(build_document_reread_record(row), row["pending_count"])
+            for row in self._database.all(_SELECT_DOCUMENT_REREADS_WITH_PENDING_REQUESTS)
+        )
         return QueueCounts(
             queued_count=counts["queued"],
             processing_count=counts["processing"],
             error_count=counts["error"],
             done_count=counts["done"],
+            reread_waiting_count=reread_counts[RereadState.WAITING],
+            reread_reading_count=reread_counts[RereadState.READING],
+            reread_failed_count=reread_counts[RereadState.FAILED],
+            document_reread_running_count=document_reread_states[DocumentRereadState.RUNNING],
+            document_reread_paused_count=document_reread_states[DocumentRereadState.PAUSED],
         )
 
     def requeue_interrupted_pages(self) -> InterruptedReadings:

@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import { before, beforeEach, describe, it } from 'node:test';
 
 import type { TFunction } from 'i18next';
+import type { PageMark } from '../../../domain/document-rereads.ts';
 import { sampleDocumentReadings, sampleEngine } from '../../../domain/reading-engines.test-support.ts';
-import type { DocumentReadings } from '../../../domain/reading-engines.ts';
+import type { DocumentReadings, StalePageMark } from '../../../domain/reading-engines.ts';
 import { CATALOGS } from '../../i18next/catalogs.ts';
 import { createLocalizationFor } from '../../i18next/localization.test-support.ts';
 import {
   engineLabelText,
   type PageFilterButton,
+  type PageMarkText,
   pageFilterButtons,
+  pageMarkText,
   type ReadingLine,
   readingLines,
   readingsNotice,
@@ -320,6 +323,75 @@ describe('The readings text', () => {
         assert.deepEqual(markText, { text: '[unknown engine]', title: 'Read by [unknown engine], an older engine' });
       });
     });
+  });
+
+  describe('The pageMarkText() function', () => {
+    const olderMark: StalePageMark = { version: '1.6', label: { engineName: 'PaddleOCR-VL 1.6', details: [] } };
+    const situations: { situation: string; mark: PageMark; rule: string; expected: PageMarkText }[] = [
+      {
+        situation: 'When the page is being re-read',
+        mark: { kind: 'rereading' },
+        rule: 'should say so, as a pending mark',
+        expected: { text: 're-reading', title: 'Being re-read', tone: 'pending' },
+      },
+      {
+        situation: 'When the page waits for its re-read, with the text of an older engine',
+        mark: { kind: 'waiting', reading: olderMark },
+        rule: 'should say that it waits, with the version of the older engine, and name it in full in its title',
+        expected: {
+          text: 'waiting · 1.6',
+          title: 'Waiting for its re-read, with the text of PaddleOCR-VL 1.6 meanwhile',
+          tone: 'pending',
+        },
+      },
+      {
+        situation: 'When the page waits for its re-read, with the text of the current engine',
+        mark: { kind: 'waiting', reading: null },
+        rule: 'should say that it waits, without an engine',
+        expected: { text: 'waiting', title: 'Waiting for its re-read', tone: 'pending' },
+      },
+      {
+        situation: 'When the re-read of the page failed',
+        mark: { kind: 'failed', reading: olderMark },
+        rule: 'should say that it failed, with the older engine whose text the page keeps',
+        expected: {
+          text: 're-read failed · 1.6',
+          title: 'Its re-read failed: it keeps the text of PaddleOCR-VL 1.6',
+          tone: 'failed',
+        },
+      },
+      {
+        situation: 'When the re-read of a page read by the current engine failed',
+        mark: { kind: 'failed', reading: null },
+        rule: 'should say that it failed, without an engine',
+        expected: { text: 're-read failed', title: 'Its re-read failed: it keeps its text', tone: 'failed' },
+      },
+      {
+        situation: 'When the engine of the book’s re-read read the page',
+        mark: { kind: 'reread', engineName: '1.8', label: { engineName: 'PaddleOCR-VL 1.8', details: [] } },
+        rule: 'should show the engine by its short name, and name it in full in its title',
+        expected: { text: '1.8', title: 'Read by PaddleOCR-VL 1.8, which re-reads the book', tone: 'reread' },
+      },
+      {
+        situation: 'When an older engine read the page',
+        mark: { kind: 'stale', reading: olderMark },
+        rule: 'should show the older engine as a stale mark',
+        expected: { text: '1.6', title: 'Read by PaddleOCR-VL 1.6, an older engine', tone: 'stale' },
+      },
+    ];
+
+    for (const { situation, mark, rule, expected } of situations) {
+      describe(situation, () => {
+        let markText: PageMarkText;
+        beforeEach(() => {
+          markText = pageMarkText(englishT, mark);
+        });
+
+        it(rule, () => {
+          assert.deepEqual(markText, expected);
+        });
+      });
+    }
   });
 
   describe('The pageFilterButtons() function', () => {

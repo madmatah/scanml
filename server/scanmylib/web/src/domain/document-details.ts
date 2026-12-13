@@ -1,4 +1,4 @@
-import type { DocumentReread } from './document-rereads.ts';
+import type { DocumentReread, PageReread } from './document-rereads.ts';
 import type { DocumentStats, DocumentSummary } from './document-summary.ts';
 import type { DocumentReadings, EngineIdentity } from './reading-engines.ts';
 
@@ -29,6 +29,7 @@ export interface PageSummary {
   // until the page has a reading.
   readonly readingEngine: EngineIdentity | null;
   readonly isKept: boolean;
+  readonly reread: PageReread | null;
 }
 
 // The api lists the pages in reading order (the placed pages, then those it could not place), then the pages waiting

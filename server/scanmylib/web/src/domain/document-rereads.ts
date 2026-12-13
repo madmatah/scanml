@@ -5,9 +5,26 @@ import {
   engineIdentityKey,
   engineNameOf,
   labelEngineReadings,
+  markStalePages,
+  type ReadPage,
+  type StalePageMark,
+  type StalePageMarks,
   shownNameOf,
+  stalePageMarkOf,
   versionBesideCurrent,
 } from './reading-engines.ts';
+
+export const REREAD_STATES = ['waiting', 'reading', 'failed'] as const;
+
+export type RereadState = (typeof REREAD_STATES)[number];
+
+// The request to read a page again, its own or one page of its book's re-read.
+export interface PageReread {
+  readonly state: RereadState;
+  readonly error: string | null;
+  // The book's re-read that the request is one page of, null for the page's own.
+  readonly documentRereadId: number | null;
+}
 
 export interface RereadSource {
   readonly engine: EngineIdentity;
@@ -169,4 +186,58 @@ export const rereadSourcesOf = (reread: DocumentReread, readings: DocumentReadin
   return readings.engines
     .filter(({ engine }) => engineIdentityKey(engine) !== rereadKey)
     .map(({ engine, pageCount }) => ({ engine, pageCount }));
+};
+
+export interface MarkedPage extends ReadPage {
+  readonly reread: PageReread | null;
+}
+
+export interface RereadEngineMark {
+  readonly key: string;
+  readonly engineName: string | null;
+  readonly label: EngineLabel;
+}
+
+export interface PageMarks {
+  readonly staleMarks: StalePageMarks;
+  readonly rereadEngine: RereadEngineMark | null;
+}
+
+export type PageMark =
+  | { readonly kind: 'stale'; readonly reading: StalePageMark }
+  | { readonly kind: 'rereading' }
+  | { readonly kind: 'waiting' | 'failed'; readonly reading: StalePageMark | null }
+  | { readonly kind: 'reread'; readonly engineName: string | null; readonly label: EngineLabel };
+
+const markRereadEngine = (reread: DocumentReread, readings: DocumentReadings): RereadEngineMark => {
+  const sources = rereadSourcesOf(reread, readings);
+  return {
+    key: engineIdentityKey(reread.engine),
+    engineName: shortEngineName(
+      reread.engine,
+      sources.map(({ engine }) => engine),
+    ),
+    label: labelRereadEngines(reread.engine, sources).engine,
+  };
+};
+
+export const markPages = (readings: DocumentReadings, reread: DocumentReread | null): PageMarks => {
+  return {
+    staleMarks: markStalePages(readings),
+    rereadEngine: reread === null ? null : markRereadEngine(reread, readings),
+  };
+};
+
+// A page's request says more than the engine of its reading, and the engine of a re-read is marked only while it runs.
+export const pageMarkOf = (page: MarkedPage, marks: PageMarks): PageMark | null => {
+  const reading = stalePageMarkOf(page, marks.staleMarks);
+  if (page.reread?.state === 'reading') return { kind: 'rereading' };
+  if (page.reread?.state === 'waiting' || page.reread?.state === 'failed') return { kind: page.reread.state, reading };
+  if (reading !== null) return { kind: 'stale', reading };
+  const { rereadEngine } = marks;
+  const isReadByTheRereadEngine =
+    rereadEngine !== null && page.readingEngine !== null && engineIdentityKey(page.readingEngine) === rereadEngine.key;
+  return isReadByTheRereadEngine
+    ? { kind: 'reread', engineName: rereadEngine.engineName, label: rereadEngine.label }
+    : null;
 };

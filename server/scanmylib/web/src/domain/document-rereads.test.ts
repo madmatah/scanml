@@ -6,6 +6,10 @@ import {
   countKeptStalePages,
   type DocumentReread,
   labelRereadEngines,
+  type MarkedPage,
+  markPages,
+  type PageMark,
+  pageMarkOf,
   type RereadEngineLabels,
   type RereadGroup,
   type RereadOffer,
@@ -20,7 +24,7 @@ import {
   shownRereadSources,
 } from './document-rereads.ts';
 import { sampleDocumentReadings, sampleEngine } from './reading-engines.test-support.ts';
-import type { DocumentReadings, EngineIdentity } from './reading-engines.ts';
+import type { DocumentReadings, EngineIdentity, StalePageMark } from './reading-engines.ts';
 
 const OLDER_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.6', pipelineVersion: 'v1.6' });
 const OLDEST_ENGINE = sampleEngine({ name: 'paddleocr-vl', model: 'PaddleOCR-VL-1.5', pipelineVersion: 'v1.5' });
@@ -452,5 +456,98 @@ describe('The re-reads of a document', () => {
         ]);
       });
     });
+  });
+
+  describe('The pageMarkOf() function', () => {
+    const olderMark: StalePageMark = { version: '1.6', label: { engineName: 'PaddleOCR-VL 1.6', details: [] } };
+    const rereadEngineMark: PageMark = {
+      kind: 'reread',
+      engineName: '1.8',
+      label: { engineName: 'PaddleOCR-VL 1.8', details: [] },
+    };
+    const situations: {
+      situation: string;
+      page: MarkedPage;
+      reread: DocumentReread | null;
+      rule: string;
+      expected: PageMark | null;
+    }[] = [
+      {
+        situation: 'When the page is being re-read',
+        page: { readingEngine: OLDER_ENGINE, reread: { state: 'reading', error: null, documentRereadId: null } },
+        reread: sampleReread(),
+        rule: 'should mark it as being re-read',
+        expected: { kind: 'rereading' },
+      },
+      {
+        situation: 'When the page waits for its re-read',
+        page: { readingEngine: OLDER_ENGINE, reread: { state: 'waiting', error: null, documentRereadId: null } },
+        reread: sampleReread(),
+        rule: 'should mark it as waiting, with the older engine whose text it keeps meanwhile',
+        expected: { kind: 'waiting', reading: olderMark },
+      },
+      {
+        situation: 'When the re-read of the page failed',
+        page: { readingEngine: OLDER_ENGINE, reread: { state: 'failed', error: 'refused', documentRereadId: null } },
+        reread: null,
+        rule: 'should mark it as failed, with the older engine whose text it keeps, even once the book’s re-read is over',
+        expected: { kind: 'failed', reading: olderMark },
+      },
+      {
+        situation: 'When the page waits for a re-read by the engine that read it',
+        page: { readingEngine: CURRENT_ENGINE, reread: { state: 'waiting', error: null, documentRereadId: null } },
+        reread: null,
+        rule: 'should mark it as waiting, without an older engine',
+        expected: { kind: 'waiting', reading: null },
+      },
+      {
+        situation: 'When an older engine read the page, and no re-read of it is asked',
+        page: { readingEngine: OLDER_ENGINE, reread: null },
+        reread: sampleReread(),
+        rule: 'should mark it with the older engine',
+        expected: { kind: 'stale', reading: olderMark },
+      },
+      {
+        situation: 'When the engine of the book’s re-read read the page, while the re-read runs',
+        page: { readingEngine: CURRENT_ENGINE, reread: null },
+        reread: sampleReread(),
+        rule: 'should mark it with the engine of the re-read, by its version beside its family',
+        expected: rereadEngineMark,
+      },
+      {
+        situation: 'When the engine of the book’s re-read read the page, while the re-read is paused',
+        page: { readingEngine: CURRENT_ENGINE, reread: null },
+        reread: sampleReread({ state: 'paused' }),
+        rule: 'should mark it with the engine of the re-read',
+        expected: rereadEngineMark,
+      },
+      {
+        situation: 'When the current engine read the page, and no re-read of the book is under way',
+        page: { readingEngine: CURRENT_ENGINE, reread: null },
+        reread: null,
+        rule: 'should not mark it',
+        expected: null,
+      },
+      {
+        situation: 'When the page has no reading',
+        page: { readingEngine: null, reread: null },
+        reread: sampleReread(),
+        rule: 'should not mark it',
+        expected: null,
+      },
+    ];
+
+    for (const { situation, page, reread, rule, expected } of situations) {
+      describe(situation, () => {
+        let mark: PageMark | null;
+        beforeEach(() => {
+          mark = pageMarkOf(page, markPages(staleReadings(), reread));
+        });
+
+        it(rule, () => {
+          assert.deepEqual(mark, expected);
+        });
+      });
+    }
   });
 });

@@ -138,11 +138,11 @@ describe('The page details decoder', () => {
     describe('When the read page waits for its re-read', () => {
       let page: PageDetails;
       beforeEach(() => {
-        page = decodePageDetails({ ...pageBody(), reread: { state: 'waiting', error: null } });
+        page = decodePageDetails({ ...pageBody(), reread: { state: 'waiting', error: null, document_reread_id: 7 } });
       });
 
-      it('should give its re-read as waiting, with no error', () => {
-        assert.deepEqual(page.reread, { state: 'waiting', error: null });
+      it('should give its re-read as waiting, with no error, and the book re-read it is one page of', () => {
+        assert.deepEqual(page.reread, { state: 'waiting', error: null, documentRereadId: 7 });
       });
     });
 
@@ -150,11 +150,11 @@ describe('The page details decoder', () => {
       const error = 'The engine stopped before the end of this page.';
       let page: PageDetails;
       beforeEach(() => {
-        page = decodePageDetails({ ...pageBody(), reread: { state: 'failed', error } });
+        page = decodePageDetails({ ...pageBody(), reread: { state: 'failed', error, document_reread_id: null } });
       });
 
-      it('should give its re-read as failed, with the reason the api gives', () => {
-        assert.deepEqual(page.reread, { state: 'failed', error });
+      it('should give its re-read as failed, with the reason the api gives, as the page’s own', () => {
+        assert.deepEqual(page.reread, { state: 'failed', error, documentRereadId: null });
       });
     });
 

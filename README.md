@@ -201,16 +201,18 @@ and served as hashed files that the browser keeps until the next deployment chan
 - **Library**: every document with its cover, its pages and its coverage.
 - **Document**: the grid of pages (in the document, unnumbered, waiting to be read or failed, excluded, duplicates), the
   coverage, the readings (how many pages each OCR engine read, and which one is the current engine and which are older,
-  unknown while the engine cannot be reached), a mark on each page that an older engine read and a filter that shows
-  those pages alone, with their count, a filter "Kept by you" that shows the pages whose reading you chose, with their
-  count, the downloads of `document.md` and of a `.zip` archive, and:
+  unknown while the engine cannot be reached), a mark on each page that an older engine read, is being re-read, waits
+  for its re-read or whose re-read failed, a filter that shows the pages an older engine read alone, with their count,
+  a filter "Kept by you" that shows the pages whose reading you chose, with their count, the downloads of `document.md`
+  and of a `.zip` archive, and:
   - **Re-read**, under the readings, unavailable while the OCR engine cannot be reached: reads the pages that an older
     engine read again with the current one, once you have seen which engines the pages leave, how many pages, the time
     and the disk space it takes, and the pages kept by you that it leaves out unless you tick "Re-read them too". A
     restore point of the book is saved before it starts, and the book keeps its text until each page is re-read.
     While it runs, the readings show its progress, the time left and the pages whose re-read failed, with **Pause**,
     then **Resume**, and **Cancel**: a paused re-read stays paused, even after a restart, and a cancel keeps the pages
-    already re-read.
+    already re-read. A page that waits for the book's re-read, running or paused, can still be read again from its
+    own screen, which takes it out of the book's re-read.
   - **Read document**: the whole document in reading order, as in `document.md`, with its formulas typeset. A marker at
     the start of each page opens that page, and a list of the pages jumps to any of them.
   - **Organize**: reorder the pages by hand (see "Page order").

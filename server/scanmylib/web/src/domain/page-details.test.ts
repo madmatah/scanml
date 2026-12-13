@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { samplePage } from './document-details.test-support.ts';
 import { samplePageDetails } from './page-details.test-support.ts';
 import {
+  canReadAgain,
   hasPendingReading,
   isBeingRead,
   type PageDetails,
@@ -66,19 +67,19 @@ describe('The page details', () => {
       },
       {
         situation: 'When the read page waits for its re-read',
-        changes: { status: 'done', reread: { state: 'waiting', error: null } },
+        changes: { status: 'done', reread: { state: 'waiting', error: null, documentRereadId: null } },
         expected: true,
         rule: 'should be true, since its new reading comes on its own',
       },
       {
         situation: 'When the read page is being re-read',
-        changes: { status: 'done', reread: { state: 'reading', error: null } },
+        changes: { status: 'done', reread: { state: 'reading', error: null, documentRereadId: null } },
         expected: true,
         rule: 'should be true, since its new reading comes on its own',
       },
       {
         situation: 'When the re-read of the read page failed',
-        changes: { status: 'done', reread: { state: 'failed', error: 'The engine stopped.' } },
+        changes: { status: 'done', reread: { state: 'failed', error: 'The engine stopped.', documentRereadId: null } },
         expected: false,
         rule: 'should be false, since it waits for the user to try again',
       },
@@ -93,6 +94,60 @@ describe('The page details', () => {
 
         it(rule, () => {
           assert.equal(isPending, expected);
+        });
+      });
+    }
+  });
+
+  describe('The canReadAgain() function', () => {
+    const rows: { situation: string; changes: Partial<PageDetails>; expected: boolean; rule: string }[] = [
+      {
+        situation: 'When the page is read and has no re-read',
+        changes: { status: 'done', reread: null },
+        expected: true,
+        rule: 'should be true',
+      },
+      {
+        situation: 'When the page waits for its text',
+        changes: { status: 'queued', reading: null, readingEngine: null },
+        expected: false,
+        rule: 'should be false, since its text comes on its own',
+      },
+      {
+        situation: 'When the read page waits for its own re-read',
+        changes: { status: 'done', reread: { state: 'waiting', error: null, documentRereadId: null } },
+        expected: false,
+        rule: 'should be false, since its new reading comes on its own',
+      },
+      {
+        situation: 'When the read page waits as one page of its book’s re-read',
+        changes: { status: 'done', reread: { state: 'waiting', error: null, documentRereadId: 7 } },
+        expected: true,
+        rule: 'should be true, so that the owner reads it now while the book’s re-read waits or is paused',
+      },
+      {
+        situation: 'When the read page is being re-read as one page of its book’s re-read',
+        changes: { status: 'done', reread: { state: 'reading', error: null, documentRereadId: 7 } },
+        expected: false,
+        rule: 'should be false, since its new reading is on its way',
+      },
+      {
+        situation: 'When the re-read of the read page failed as one page of its book’s re-read',
+        changes: { status: 'done', reread: { state: 'failed', error: 'The engine stopped.', documentRereadId: 7 } },
+        expected: true,
+        rule: 'should be true, since it waits for the user to try again',
+      },
+    ];
+
+    for (const { situation, changes, expected, rule } of rows) {
+      describe(situation, () => {
+        let isAvailable: boolean;
+        beforeEach(() => {
+          isAvailable = canReadAgain(samplePageDetails(changes));
+        });
+
+        it(rule, () => {
+          assert.equal(isAvailable, expected);
         });
       });
     }

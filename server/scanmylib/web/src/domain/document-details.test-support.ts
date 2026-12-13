@@ -18,6 +18,7 @@ export const samplePage = (id: string, changes: Partial<PageSummary> = {}): Page
     readAt: null,
     readingEngine: null,
     isKept: false,
+    reread: null,
     ...changes,
   };
 };

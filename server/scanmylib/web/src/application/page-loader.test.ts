@@ -190,7 +190,7 @@ describe('The page loader', () => {
     });
 
     describe('When the read page waits for its re-read', () => {
-      const waitingReread = { state: 'waiting', error: null } as const;
+      const waitingReread = { state: 'waiting', error: null, documentRereadId: null } as const;
       let arrangement: Arrangement;
       beforeEach(async () => {
         arrangement = arrange();
@@ -269,7 +269,7 @@ describe('The page loader', () => {
         beforeEach(async () => {
           arrangement.scheduler.runPending();
           await settle();
-          const failedReread = { state: 'failed', error: 'The engine stopped.' } as const;
+          const failedReread = { state: 'failed', error: 'The engine stopped.', documentRereadId: null } as const;
           await arrangement.pageReads.calls[1]?.answer(samplePageDetails({ reread: failedReread }));
           await arrangement.documentReads.calls[1]?.answer(documentWith('Math Notes'));
         });

@@ -1,10 +1,5 @@
-import {
-  type PageDetails,
-  type PageKept,
-  type PageReading,
-  type PageReread,
-  REREAD_STATES,
-} from '../../domain/page-details.ts';
+import { type PageReread, REREAD_STATES } from '../../domain/document-rereads.ts';
+import type { PageDetails, PageKept, PageReading } from '../../domain/page-details.ts';
 import { readEngineIdentity, readNullableEngineIdentity } from './engine-identity-decoder.ts';
 import { type ResponseFields, readResponseFields } from './response-fields.ts';
 
@@ -18,10 +13,11 @@ const readPageReading = (reading: ResponseFields): PageReading => {
   };
 };
 
-const readPageReread = (reread: ResponseFields): PageReread => {
+export const readPageReread = (reread: ResponseFields): PageReread => {
   return {
     state: reread.oneOf('state', REREAD_STATES),
     error: reread.nullableString('error'),
+    documentRereadId: reread.nullableNumber('document_reread_id'),
   };
 };
 

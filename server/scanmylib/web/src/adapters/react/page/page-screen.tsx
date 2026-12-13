@@ -10,7 +10,7 @@ import type { Scheduler } from '../../../application/scheduler.ts';
 import { groupPages, hasPlacedPages, type PageSummary } from '../../../domain/document-details.ts';
 import type { DateFormatting, NumberFormatting } from '../../../domain/formatting.ts';
 import {
-  hasPendingReading,
+  canReadAgain,
   type PageDetails,
   type PageNeighbors,
   turnedLeft,
@@ -444,7 +444,7 @@ const PageToolbar: FC<PageToolbarProps> = ({
             {t('Compare readings')}
           </Link>
         )}
-        <ActionButton className="btn" isUnavailable={isBusy || hasPendingReading(page)} onActivate={onReadAgain}>
+        <ActionButton className="btn" isUnavailable={isBusy || !canReadAgain(page)} onActivate={onReadAgain}>
           <Icon name="refresh" />
           {t('Read the text again')}
         </ActionButton>

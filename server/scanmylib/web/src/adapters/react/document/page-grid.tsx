@@ -8,28 +8,23 @@ import {
   hasPlacedPages,
   type PageSummary,
 } from '../../../domain/document-details.ts';
-import {
-  type DocumentReadings,
-  filterPages,
-  markStalePages,
-  type PageFilter,
-  type StalePageMarks,
-  stalePageMarkOf,
-} from '../../../domain/reading-engines.ts';
+import { type DocumentReread, markPages, type PageMarks, pageMarkOf } from '../../../domain/document-rereads.ts';
+import { type DocumentReadings, filterPages, type PageFilter } from '../../../domain/reading-engines.ts';
 import { numberSourceLabel, pageShortLabel, pageStatusLabel } from '../../i18next/page-labels.ts';
 import { pagePath } from '../shell/navigation.ts';
 import { versionedUrl } from '../shell/versioned-url.ts';
 import { pageGroupHeading } from './document-text.ts';
 import { PlacementChip } from './placement-chip.tsx';
-import { stalePageMarkText } from './readings-text.ts';
+import { pageMarkText } from './readings-text.ts';
 
 export interface PageGridProps {
   readonly pages: readonly PageSummary[];
   readonly readings: DocumentReadings;
+  readonly reread: DocumentReread | null;
   readonly pageFilter: PageFilter;
 }
 
-export const PageGrid: FC<PageGridProps> = ({ pages, readings, pageFilter }) => {
+export const PageGrid: FC<PageGridProps> = ({ pages, readings, reread, pageFilter }) => {
   const { t } = useTranslation();
   const documentGroups = groupPages(pages);
   // The headings and the badges describe the whole document, whichever of its pages the filter shows.
@@ -37,8 +32,8 @@ export const PageGrid: FC<PageGridProps> = ({ pages, readings, pageFilter }) => 
     hasPlacedPages: hasPlacedPages(documentGroups),
     hasPagesPlacedByHand: hasPagesPlacedByHand(pages),
   };
-  const staleMarks = markStalePages(readings);
-  const groups = pageFilter === 'all' ? documentGroups : groupPages(filterPages(pages, pageFilter, staleMarks));
+  const marks = markPages(readings, reread);
+  const groups = pageFilter === 'all' ? documentGroups : groupPages(filterPages(pages, pageFilter, marks.staleMarks));
   return (
     <div className="page-groups">
       {groups.map((group) => {
@@ -52,7 +47,7 @@ export const PageGrid: FC<PageGridProps> = ({ pages, readings, pageFilter }) => 
             {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops the role of a list drawn without its markers. */}
             <ul className="page-grid" role="list">
               {group.pages.map((page) => (
-                <PageCard key={page.id} page={page} showsUnplaced={situation.hasPlacedPages} staleMarks={staleMarks} />
+                <PageCard key={page.id} page={page} showsUnplaced={situation.hasPlacedPages} marks={marks} />
               ))}
             </ul>
           </section>
@@ -65,14 +60,14 @@ export const PageGrid: FC<PageGridProps> = ({ pages, readings, pageFilter }) => 
 interface PageCardProps {
   readonly page: PageSummary;
   readonly showsUnplaced: boolean;
-  readonly staleMarks: StalePageMarks;
+  readonly marks: PageMarks;
 }
 
-const PageCard: FC<PageCardProps> = ({ page, showsUnplaced, staleMarks }) => {
+const PageCard: FC<PageCardProps> = ({ page, showsUnplaced, marks }) => {
   const { t } = useTranslation();
-  const staleMarkDescriptionId = useId();
-  const staleMark = stalePageMarkOf(page, staleMarks);
-  const staleMarkText = staleMark === null ? null : stalePageMarkText(t, staleMark);
+  const markDescriptionId = useId();
+  const mark = pageMarkOf(page, marks);
+  const markText = mark === null ? null : pageMarkText(t, mark);
   const status = pageStatusLabel(t, page.status);
   const source = numberSourceLabel(t, page.numberSource);
   const isDuplicate = page.duplicateOf !== null;
@@ -82,12 +77,12 @@ const PageCard: FC<PageCardProps> = ({ page, showsUnplaced, staleMarks }) => {
       <Link
         className="page-card-link"
         to={pagePath(page.id)}
-        aria-describedby={staleMarkText === null ? undefined : staleMarkDescriptionId}
+        aria-describedby={markText === null ? undefined : markDescriptionId}
       >
         <span className="page-thumb">
           {/* The api draws the thumbnail of a rotated page again at the same address. */}
           <img src={versionedUrl(page.thumbnailUrl, String(page.rotation))} alt="" loading="lazy" decoding="async" />
-          {page.status === 'processing' && (
+          {(page.status === 'processing' || mark?.kind === 'rereading') && (
             <span className="page-thumb-busy" aria-hidden="true">
               <span className="spinner" />
             </span>
@@ -96,17 +91,17 @@ const PageCard: FC<PageCardProps> = ({ page, showsUnplaced, staleMarks }) => {
         <span className="page-card-body">
           <span className="page-card-label">{pageShortLabel(t, { page_label: page.pageLabel })}</span>
           {/* The compact mark is for the eye: the link's description says it in full, and shows it on focus. */}
-          {staleMarkText !== null && (
+          {markText !== null && (
             <>
-              <span className="page-card-stale-mark" title={staleMarkText.title} aria-hidden="true">
-                {staleMarkText.text}
+              <span className={`page-card-mark mark-${markText.tone}`} title={markText.title} aria-hidden="true">
+                {markText.text}
               </span>
               <span
-                id={staleMarkDescriptionId}
-                className="page-card-stale-description visually-hidden"
+                id={markDescriptionId}
+                className={`page-card-mark-description mark-${markText.tone} visually-hidden`}
                 aria-hidden="true"
               >
-                {staleMarkText.title}
+                {markText.title}
               </span>
             </>
           )}
